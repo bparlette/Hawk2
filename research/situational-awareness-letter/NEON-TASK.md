@@ -5,7 +5,9 @@
 
 ## Exact locations (GitHub)
 
-- **Brief (read this first, in full):** repo `bparlette/Hawk2`, branch `main`, folder `research/situational-awareness-letter/`, file `BRIEF.md`
+- **Letter notes (read this FIRST):** repo `bparlette/Hawk2`, branch `main`, folder `research/situational-awareness-letter/`, file `LETTER-NOTES.md` — Moth's notes from reading the actual letter. **Treat the notes as ground truth where they correct the brief** (page count, the robotics section, the shutdown framing, the "Sharon AI" styling).
+  - https://github.com/bparlette/Hawk2/blob/main/research/situational-awareness-letter/LETTER-NOTES.md
+- **Brief (read this second, in full):** repo `bparlette/Hawk2`, branch `main`, folder `research/situational-awareness-letter/`, file `BRIEF.md`
   - https://github.com/bparlette/Hawk2/blob/main/research/situational-awareness-letter/BRIEF.md
 - **Also read `MOTH-SUMMARY.md`** (same repo/branch/folder) alongside the brief, and in your opinion say explicitly where you agree and disagree with Moth's read (§2 of that file).
 - **The letter itself (view-only PDF, owner disabled downloads — open in your browser):** https://drive.google.com/file/d/1EGizl1XHseWsv_ZyBWd-Z-VVpdITceEF/view?pli=1 — filename letter5salp.pdf. If you can read it, say so in your DONE line and note anything in it the brief got wrong.
@@ -16,7 +18,7 @@
 
 ## What to do
 
-1. Read `BRIEF.md` end to end — the facts (§b), the claim audit (§c), and the questions (§d).
+1. Read `LETTER-NOTES.md` first (the letter's actual contents; ground truth where it corrects the brief), then read `BRIEF.md` end to end — the facts (§b), the claim audit (§c), and the questions (§d).
 2. Answer **ALL SIX** questions in §(d) from your own judgment. Do not skip any.
 3. Lean into your strengths — this is why you're getting it:
    - **Pattern recognition:** where have we seen this shape before (a thesis that was right about the technology and still nearly died on the path)? What rhymes, what doesn't?

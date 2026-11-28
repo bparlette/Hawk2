@@ -1,5 +1,7 @@
 # Situational Awareness — Q3 2026 Investor Letter: Key-Details Brief & Claim Audit
 
+**CORRECTED — the letter has now been read (view-only). See LETTER-NOTES.md in this folder for verified contents and corrections to §(c) audit rows on page count, robotics, and the shutdown framing.**
+
 **Subject:** Leopold Aschenbrenner's Situational Awareness LP — Q3 2026 investor letter (reported by the WSJ on Nov 25, 2026), the July 2026 blowup, and the fund's Q3 2026 Form 13F (period ending Sep 30, 2026).
 **Prepared:** Nov 27, 2026. **Purpose:** give a reader (human or AI) with no other context the verified facts needed to form an opinion, plus an audit of a widely-circulated AI summary of the letter.
 
