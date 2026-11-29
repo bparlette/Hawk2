@@ -128,6 +128,15 @@
     return loadPromise;
   }
 
+  // Additive (Viral pack): register a runtime fighter built from other fighters' sprite URIs + a roster config (used by Frankenfighter mashups)
+  function registerFighter(id, uriMap, cfg) {
+    if (spritesByFighter[id]) return Promise.resolve(true);
+    spritesByFighter[id] = {}; ROSTER[id] = Object.assign({}, cfg, { id: id });
+    return Promise.all(Object.entries(uriMap).map(([key, uri]) => new Promise((res) => {
+      const img = new Image(); img.onload = () => { spritesByFighter[id][key] = img; res(); }; img.onerror = () => res(); img.src = uri;
+    }))).then(() => true);
+  }
+
   function createActor(fighterId, x, y) {
     const cfg = ROSTER[fighterId] || ROSTER.ranger;
     const hair = [];
@@ -549,7 +558,7 @@
   };
 
   window.SquadRig = {
-    ROSTER, ROSTER_IDS, loadSprites, createActor, stepActor, drawActor,
+    ROSTER, ROSTER_IDS, loadSprites, registerFighter, createActor, stepActor, drawActor,
     getMuzzle, drawBackdrop, sfx, clamp, lerp, LDX, LDY,
     isReady: () => ready,
   };
