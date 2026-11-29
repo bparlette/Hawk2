@@ -1,6 +1,6 @@
-// ABYSSAL CITADEL — Game Controller, Scoring, HUD, Input & Telemetry API
+// SOLARIS CATHEDRAL — Game Controller, Scoring, HUD, Input & QA Telemetry API
 
-import { buildMachine, TIER_THEMES, tierTopY } from './levels.js';
+import { buildMachine, TIER_THEMES, tierTopY, PLAYFIELD_CX } from './levels.js';
 import { PhysicsWorld } from './physics.js';
 import { Renderer } from './renderer.js';
 import { SoundEngine } from './audio.js';
@@ -11,14 +11,16 @@ class Game {
     this.machine = buildMachine();
     this.audio = new SoundEngine();
 
-    this.mode = 'attract'; // 'attract' | 'playing' | 'paused' | 'gameover'
+    this.mode = 'attract';
     this.score = 0;
     this.ballsLeft = 3;
     this.multiplier = 1;
+    this.combo = 1;
+    this.comboTimer = 0;
     this.activeTier = 1;
     this.peakTier = 1;
     this.ballSaverTimer = 0;
-    this.pearlHits = 0;
+    this.crownHits = 0;
     this.multiballTriggered = false;
     this.focusTierOverride = null;
     this.attractTime = 0;
@@ -39,6 +41,15 @@ class Game {
     requestAnimationFrame(this.loop);
   }
 
+  advanceCombo(popupX = null, popupY = null) {
+    this.combo = Math.min(8, this.combo + 1);
+    this.comboTimer = 4.5;
+    if (this.combo >= 2 && popupX !== null) {
+      this.renderer.spawnPopup(popupX, popupY - 26, `COMBO ${this.combo}X!`, '#fef08a', true);
+    }
+    this.refreshHUD();
+  }
+
   createCallbacks() {
     return {
       onFlipper: (side, up) => {
@@ -46,14 +57,25 @@ class Game {
       },
       onLaunch: (charge, ball) => {
         this.audio.playLaunch(charge);
-        this.ballSaverTimer = 8.0;
-        this.renderer.spawnSparks(ball.x, ball.y + 8, '#5eead4', 18, 220);
-        this.showCallout('LAUNCHED INTO THE ABYSS');
+        this.ballSaverTimer = 9.0;
+        window.__SOLARIS_BALL_SAVE__ = true;
+        this.renderer.spawnSparks(ball.x, ball.y + 8, '#fde047', 18, 220);
+        this.showCallout('LAUNCHED INTO THE CATHEDRAL');
+      },
+      onSkillShot: (ball) => {
+        const pts = Math.round(5000 * this.multiplier);
+        this.addScore(pts);
+        this.advanceCombo(ball.x, ball.y);
+        this.audio.playSkillShot();
+        this.renderer.addShake(5);
+        this.renderer.spawnRing(ball.x, ball.y, 78, '#fef08a', 4);
+        this.renderer.spawnPopup(ball.x, ball.y - 16, `SKILL SHOT +${pts}`, '#fef08a', true);
+        this.showCallout('CATHEDRAL SKILL SHOT!');
       },
       onNudge: (dirX) => {
         this.renderer.addShake(5);
         this.audio.playSling();
-        this.renderer.spawnPopup(300, this.renderer.camY + 420, dirX < 0 ? '« NUDGE' : dirX > 0 ? 'NUDGE »' : 'NUDGE ▲', '#cbd5e1');
+        this.renderer.spawnPopup(PLAYFIELD_CX, this.renderer.camY + 420, dirX < 0 ? '« NUDGE' : dirX > 0 ? 'NUDGE »' : 'NUDGE ▲', '#fde68a');
       },
       onBumperHit: (b, ball) => {
         const pts = Math.round(b.score * this.multiplier);
@@ -62,32 +84,107 @@ class Game {
         this.renderer.spawnRing(b.x, b.y, b.r + 44, b.ring, 3.2);
         this.renderer.spawnSparks(ball.x, ball.y, b.ring, 10, 220);
         this.renderer.spawnPopup(b.x, b.y - 16, `+${pts}`, b.ring);
-
-        if (b.isPearlCore) {
-          this.pearlHits++;
-          if (this.pearlHits >= 4 && this.physics.balls.length < 3) {
-            this.pearlHits = 0;
-            this.triggerCrownMultiball();
-          } else {
-            this.showCallout(`PEARL CORE ${this.pearlHits}/4`);
-          }
-        }
       },
       onSling: (s, ball) => {
-        const pts = Math.round(150 * this.multiplier);
+        const pts = Math.round(180 * this.multiplier);
         this.addScore(pts);
         this.audio.playSling();
-        this.renderer.spawnSparks(ball.x, ball.y, '#fda4af', 9, 200);
+        this.renderer.spawnSparks(ball.x, ball.y, '#fbbf24', 9, 200);
         this.renderer.spawnPopup(ball.x, ball.y - 10, `+${pts}`, '#fda4af');
       },
       onGearHit: (g, ball) => {
-        const pts = Math.round(300 * this.multiplier);
+        const pts = Math.round(350 * this.multiplier);
         this.addScore(pts);
         this.audio.playBumper(g.tier, 0.9);
         this.renderer.spawnSparks(ball.x, ball.y, g.color, 12, 240);
         this.renderer.spawnPopup(ball.x, ball.y - 14, `+${pts}`, g.color);
       },
-      onTargetHit: (tgt, ball) => {
+      onDropTarget: (t, bank, ball) => {
+        const pts = Math.round(600 * this.multiplier);
+        this.addScore(pts);
+        this.audio.playDropTarget(false);
+        this.renderer.spawnSparks(t.cx, t.cy, bank.color, 12, 220);
+        this.renderer.spawnPopup(t.cx, t.cy - 12, `+${pts}`, bank.color);
+      },
+      onDropBankComplete: (bank) => {
+        const pts = Math.round(3000 * bank.tier * this.multiplier);
+        this.addScore(pts);
+        this.advanceCombo();
+        this.audio.playDropTarget(true);
+        this.renderer.addShake(6);
+        this.showCallout(bank.relightKickback ? 'BANK CLEARED · KICKBACK LIT!' : 'DROP BANK CLEARED!');
+        this.refreshHUD();
+      },
+      onSpinnerTick: (sp) => {
+        const pts = Math.round(sp.score * this.multiplier);
+        this.addScore(pts);
+        this.audio.playSpinnerTick(Math.min(1, Math.abs(sp.omega) / 55));
+        if (sp.totalRevs % 3 === 0) {
+          this.renderer.spawnSparks(sp.cx, sp.cy, sp.color, 6, 160);
+          this.renderer.spawnPopup(sp.cx, sp.cy - 14, `+${pts}`, sp.color);
+        }
+      },
+      onCaptiveImpact: (cb, ball) => {
+        const pts = Math.round(450 * this.multiplier);
+        this.addScore(pts);
+        this.audio.playCaptiveHit(false);
+        this.renderer.spawnSparks(ball.x, ball.y, cb.color, 10, 210);
+      },
+      onCaptiveTarget: (cb) => {
+        const pts = Math.round(cb.score * this.multiplier);
+        this.addScore(pts);
+        this.advanceCombo(cb.x2, cb.y2);
+        this.audio.playCaptiveHit(true);
+        this.renderer.addShake(5.5);
+        this.renderer.spawnRing(cb.x2, cb.y2, 56, cb.targetColor, 3.2);
+        this.renderer.spawnPopup(cb.x2, cb.y2 - 14, `CAPTIVE +${pts}`, cb.targetColor, true);
+        this.showCallout(`${cb.label} CRUSHED SEAL!`);
+        this.refreshHUD();
+      },
+      onBashToy: (toy, ball) => {
+        const pts = Math.round(toy.score * this.multiplier);
+        this.addScore(pts);
+        this.audio.playBashToy(toy.kind === 'bell');
+        this.renderer.addShake(4.5);
+        this.renderer.spawnRing(toy.x, toy.y, toy.r + 48, toy.color, 3.5);
+        this.renderer.spawnSparks(ball.x, ball.y, toy.ring, 16, 260);
+        this.renderer.spawnPopup(toy.x, toy.y - 20, `${toy.label} +${pts}`, toy.color, true);
+
+        if (toy.triggersHiveMultiball && toy.hits >= toy.hitsNeeded && this.physics.balls.length < 2) {
+          toy.hits = 0;
+          this.triggerBelltowerMultiball(toy.tier);
+        } else if (toy.triggersCrownMultiball) {
+          this.crownHits = toy.hits % toy.hitsNeeded;
+          if (toy.hits >= toy.hitsNeeded && this.physics.balls.length < 3) {
+            toy.hits = 0;
+            this.crownHits = 0;
+            this.triggerCrownMultiball();
+          } else {
+            this.showCallout(`SOLSTICE CORE ${toy.hits % toy.hitsNeeded}/${toy.hitsNeeded}`);
+          }
+          this.refreshHUD();
+        }
+      },
+      onKickback: (kb, ball) => {
+        const pts = Math.round(1200 * this.multiplier);
+        this.addScore(pts);
+        this.audio.playKickback();
+        this.renderer.addShake(6);
+        this.renderer.spawnRing(kb.x, kb.y, 58, '#34d399', 3.5);
+        this.renderer.spawnSparks(kb.x, kb.y, '#fef08a', 22, 320);
+        this.renderer.spawnPopup(kb.x + 18, kb.y - 22, 'KICKBACK SAVE!', '#34d399', true);
+        this.showCallout('OUTLANE KICKBACK SAVE!');
+      },
+      onSaverPostHit: (sp) => {
+        this.addScore(250);
+        this.audio.playTarget(2);
+        this.renderer.spawnSparks(sp.x, sp.y, '#fbbf24', 10, 190);
+        this.renderer.spawnPopup(sp.x, sp.y - 16, 'GATE SAVE', '#fde047');
+      },
+      onDiverterToggle: () => {
+        this.audio.playTarget(5);
+      },
+      onTargetHit: (tgt) => {
         const pts = Math.round(tgt.score * this.multiplier);
         this.addScore(pts);
         this.audio.playTarget(tgt.tier);
@@ -95,40 +192,33 @@ class Game {
         this.renderer.spawnSparks(tgt.x, tgt.y, tgt.color, 14, 240);
         this.renderer.spawnPopup(tgt.x, tgt.y - 14, tgt.isAxe ? 'AXE STRUCK!' : `+${pts}`, tgt.color, tgt.isAxe);
       },
-      onRollover: (r, ball) => {
+      onRollover: (r) => {
         const pts = Math.round(r.score * this.multiplier);
         this.addScore(pts);
         this.audio.playTarget(r.tier + 2);
         this.renderer.spawnRing(r.x, r.y, 38, r.color, 2.5);
         this.renderer.spawnPopup(r.x, r.y - 12, `+${pts}`, r.color);
 
-        // Check all rollovers lit on that tier
-        const tierR = this.machine.rollovers.filter(x => x.tier === r.tier);
-        if (tierR.length > 0 && tierR.every(x => x.lit)) {
-          tierR.forEach(x => { x.lit = false; });
+        const groupR = this.machine.rollovers.filter((x) => x.group === r.group && !x.isSkillShot);
+        if (groupR.length > 0 && groupR.every((x) => x.lit)) {
+          groupR.forEach((x) => { x.lit = false; });
           this.multiplier = Math.min(8, this.multiplier + 1);
           const bonus = 1500 * r.tier;
           this.addScore(bonus);
-          this.showCallout(`${this.multiplier}X MULTIPLIER!`);
+          this.showCallout(`${this.multiplier}X BONUS MULTIPLIER!`);
+          if (r.group === 'sola') this.physics.relightKickbacks();
           if (r.tier === 10 && this.physics.balls.length < 3) {
             this.triggerCrownMultiball();
           }
+          this.refreshHUD();
         }
       },
-      onGeyser: (gy, ball) => {
-        const pts = Math.round(450 * this.multiplier);
-        this.addScore(pts);
-        this.audio.playTubeRide(0.35);
-        this.renderer.spawnRing(gy.x, gy.y, 64, gy.color, 3.4);
-        this.renderer.spawnSparks(ball.x, ball.y, '#e0f2fe', 16, 260);
-        this.renderer.spawnPopup(gy.x, gy.y - 20, 'GEYSER SURGE!', '#67e8f9');
-      },
-      onSaucerCapture: (s, ball) => {
+      onSaucerCapture: (s) => {
         this.audio.playSaucerCapture();
         this.renderer.spawnRing(s.x, s.y, 52, s.color, 2.8);
         this.renderer.spawnPopup(s.x, s.y - 24, s.label, s.color);
       },
-      onSaucerEject: (s, ball) => {
+      onSaucerEject: (s) => {
         const pts = Math.round(s.score * this.multiplier);
         this.addScore(pts);
         this.audio.playLaunch(0.95);
@@ -137,45 +227,75 @@ class Game {
         this.renderer.spawnSparks(s.x, s.y, s.color, 20, 320);
         this.renderer.spawnPopup(s.x, s.y - 24, `+${pts}`, '#fde047', true);
       },
-      onTubeEnter: (tube, ball, isOpen) => {
+      onRampEnter: (ramp, ball, isOpen) => {
         this.audio.playTubeRide(0.65);
-        this.renderer.spawnRing(tube.entry.x, tube.entry.y, 58, tube.glow, 3);
+        this.advanceCombo(ramp.entry.x, ramp.entry.y);
+        this.renderer.spawnRing(ramp.entry.x, ramp.entry.y, 58, ramp.glow, 3);
         this.renderer.spawnPopup(
-          tube.entry.x, tube.entry.y - 22,
-          isOpen ? `${tube.label} → T${tube.toTier}` : `${tube.label} · GATE`,
-          tube.glow
+          ramp.entry.x, ramp.entry.y - 22,
+          isOpen ? `${ramp.label} → T${ramp.toTier}` : ramp.label,
+          ramp.glow
         );
       },
-      onTubeExit: (tube, ball, isOpen) => {
-        const pts = Math.round((isOpen ? 1200 : 500) * this.multiplier);
+      onRampComplete: (ramp, ball, isOpen) => {
+        const pts = Math.round((isOpen ? 1600 : 900) * this.combo * this.multiplier);
         this.addScore(pts);
-        this.renderer.spawnRing(ball.x, ball.y, 62, tube.glow, 3);
-        this.renderer.spawnSparks(ball.x, ball.y, tube.glow, 18, 280);
+        this.renderer.spawnRing(ball.x, ball.y, 62, ramp.glow, 3);
+        this.renderer.spawnSparks(ball.x, ball.y, ramp.glow, 18, 280);
+      },
+      onRampReject: (ramp, ball) => {
+        this.renderer.spawnPopup(ball.x, ball.y - 14, 'WEAK SHOT', '#fda4af');
+      },
+      onWireformEnter: (wf) => {
+        this.audio.playWireformRoll();
+        this.renderer.spawnSparks(wf.spline.points[0].x, wf.spline.points[0].y, wf.color, 12, 200);
+      },
+      onWireformExit: (wf, ball) => {
+        this.addScore(500 * this.multiplier);
+        this.renderer.spawnSparks(ball.x, ball.y, wf.color, 12, 180);
+      },
+      onTunnelEnter: (tun) => {
+        this.audio.playTunnelSubway();
+        this.advanceCombo(tun.entry.x, tun.entry.y);
+        this.renderer.spawnRing(tun.entry.x, tun.entry.y, 52, tun.color, 3);
+        this.renderer.spawnPopup(tun.entry.x, tun.entry.y - 20, `${tun.label}!`, tun.color);
+      },
+      onTunnelExit: (tun, ball) => {
+        const pts = Math.round(1500 * this.multiplier * this.combo);
+        this.addScore(pts);
+        this.audio.playLaunch(0.9);
+        this.renderer.addShake(5);
+        this.renderer.spawnRing(tun.exit.x, tun.exit.y, 68, '#fef08a', 3.5);
+        this.renderer.spawnSparks(tun.exit.x, tun.exit.y, tun.color, 22, 300);
+        this.renderer.spawnPopup(tun.exit.x, tun.exit.y - 22, `HATCH EJECT +${pts}`, '#fef08a', true);
       },
       onBarrierCrack: (bar) => {
-        const pts = Math.round(500 * this.multiplier);
+        const pts = Math.round(750 * this.multiplier);
         this.addScore(pts);
         this.audio.playBarrierCrack();
         this.renderer.addShake(4);
-        this.renderer.spawnSparks(300, bar.y, bar.color, 18, 280);
-        this.renderer.spawnPopup(300, bar.y - 22, `SEAL ${bar.hp} HP LEFT`, '#fda4af');
+        this.renderer.spawnSparks(PLAYFIELD_CX, bar.y, bar.color, 18, 280);
+        this.renderer.spawnPopup(PLAYFIELD_CX, bar.y - 24, `SEAL ${bar.hp} HP LEFT`, '#fda4af');
         this.refreshHUD();
       },
       onBarrierShatter: (bar, ball, fromAxe) => {
-        const bonus = Math.round(2500 * bar.tier * this.multiplier);
+        const bonus = Math.round(3000 * bar.tier * this.multiplier);
         this.addScore(bonus);
         this.audio.playBarrierShatter();
         this.renderer.addShake(11);
-        this.renderer.spawnShards(300, bar.y, bar.color, 34);
-        this.renderer.spawnRing(300, bar.y, 130, '#ffffff', 4.5);
-        this.renderer.spawnPopup(300, bar.y - 26, `+${bonus} SHATTERED!`, '#fef08a', true);
+        this.renderer.spawnShards(PLAYFIELD_CX, bar.y, bar.color, 34);
+        this.renderer.spawnRing(PLAYFIELD_CX, bar.y, 130, '#ffffff', 4.5);
+        this.renderer.spawnPopup(PLAYFIELD_CX, bar.y - 28, `+${bonus} SHATTERED!`, '#fef08a', true);
         this.showCallout(fromAxe ? 'BRIDGE AXED — GATE OPEN!' : `${bar.name.toUpperCase()} SHATTERED!`);
         this.refreshHUD();
       },
       onAscentFlap: (f, ball) => {
-        this.renderer.spawnSparks(ball.x, f.py, '#5eead4', 10, 180);
+        this.renderer.spawnSparks(ball.x, f.py, '#fde047', 10, 180);
       },
-      onTierChange: (newTier, up, ball) => {
+      onUnstick: (ball) => {
+        this.renderer.spawnSparks(ball.x, ball.y, '#fef08a', 14, 210);
+      },
+      onTierChange: (newTier, up) => {
         const prevPeak = this.peakTier;
         let topActive = 1;
         for (const b of this.physics.balls) {
@@ -184,7 +304,7 @@ class Game {
         this.activeTier = topActive;
         if (newTier > this.peakTier) {
           this.peakTier = newTier;
-          const tierBonus = 2000 * newTier;
+          const tierBonus = 2500 * newTier;
           this.addScore(tierBonus);
           this.showCallout(`TIER ${newTier}: ${TIER_THEMES[newTier - 1].name.toUpperCase()}`);
           if (newTier === 10 && prevPeak < 10) {
@@ -197,25 +317,25 @@ class Game {
         this.audio.playTierShift(newTier, up);
         this.refreshHUD();
       },
-      onBallDrained: (ball) => {
+      onBallDrained: () => {
         if (this.physics.balls.length > 0) {
-          // Multiball orb lost while another ball still lives
           this.showCallout(`${this.physics.balls.length} ORBS IN PLAY`);
           this.refreshHUD();
           return;
         }
         if (this.ballSaverTimer > 0) {
-          this.showCallout('ABYSSAL SAVER RELAUNCH!');
-          this.physics.spawnBallOnPlunger();
+          this.showCallout('SOLARIS BALL SAVER RELAUNCH!');
+          this.physics.spawnBallOnPlunger(false);
           this.refreshHUD();
           return;
         }
         this.ballsLeft--;
         if (this.ballsLeft > 0) {
           this.multiplier = 1;
+          this.combo = 1;
           this.activeTier = 1;
           this.audio.setTier(1);
-          this.physics.spawnBallOnPlunger();
+          this.physics.spawnBallOnPlunger(true);
           this.showCallout(`BALL ${4 - this.ballsLeft} READY — HOLD SPACE`);
         } else {
           this.endGame();
@@ -225,18 +345,29 @@ class Game {
     };
   }
 
+  triggerBelltowerMultiball(tier) {
+    const topT = tierTopY(tier);
+    this.physics.spawnBonusBall(PLAYFIELD_CX, topT + 260, -240, -320);
+    this.addScore(8000);
+    this.audio.playJackpotFanfare();
+    this.renderer.addShake(8);
+    this.renderer.spawnRing(PLAYFIELD_CX, topT + 460, 150, '#fbbf24', 4);
+    this.showCallout('ROTUNDA 2-BALL MULTIBALL!');
+    this.refreshHUD();
+  }
+
   triggerCrownMultiball() {
     this.multiballTriggered = true;
     const top10 = tierTopY(10);
     const needed = 3 - this.physics.balls.length;
     for (let i = 0; i < needed; i++) {
-      this.physics.spawnBonusBall(270 + i * 60, top10 + 215, (i === 0 ? -240 : 240), -340);
+      this.physics.spawnBonusBall(PLAYFIELD_CX - 30 + i * 60, top10 + 215, (i === 0 ? -240 : 240), -340);
     }
-    this.addScore(15000);
+    this.addScore(20000);
     this.audio.playJackpotFanfare();
-    this.renderer.addShake(10);
-    this.renderer.spawnRing(300, top10 + 320, 180, '#fde047', 4.5);
-    this.showCallout('TIDAL CROWN MULTIBALL! 3 ORBS!');
+    this.renderer.addShake(11);
+    this.renderer.spawnRing(PLAYFIELD_CX, top10 + 325, 180, '#fde047', 4.5);
+    this.showCallout('SOLSTICE CROWN 3-BALL MULTIBALL!');
     this.refreshHUD();
   }
 
@@ -308,7 +439,6 @@ class Game {
     bindHold(tRight, () => { this.touch.right = true; }, () => { this.touch.right = false; });
     bindHold(tLaunch, () => { this.physics.startPlunger(); }, () => { this.physics.releasePlunger(); });
 
-    // Also allow tapping canvas halves cleanly for flipper play
     this.canvas.addEventListener('pointerdown', (e) => {
       if (this.mode !== 'playing') return;
       this.audio.init();
@@ -357,7 +487,7 @@ class Game {
           <div class="rail-title">${th.name}</div>
           <div class="rail-sub">${th.homage}</div>
         </div>
-        ${t < 10 ? `<div class="rail-gate" title="${th.barrierName}"></div>` : `<div class="rail-gate open" title="Summit Core"></div>`}
+        ${t < 10 ? `<div class="rail-gate" title="${th.barrierName}"></div>` : `<div class="rail-gate open" title="Solstice Core"></div>`}
       `;
       rail.appendChild(node);
     }
@@ -372,20 +502,23 @@ class Game {
     this.score = 0;
     this.ballsLeft = 3;
     this.multiplier = 1;
+    this.combo = 1;
+    this.comboTimer = 0;
     this.activeTier = 1;
     this.peakTier = 1;
     this.ballSaverTimer = 0;
-    this.pearlHits = 0;
+    window.__SOLARIS_BALL_SAVE__ = false;
+    this.crownHits = 0;
     this.multiballTriggered = false;
     this.focusTierOverride = null;
 
-    this.physics.spawnBallOnPlunger();
-    this.renderer.camY = this.machine.totalH - this.renderer.viewWorldH;
+    this.physics.spawnBallOnPlunger(true);
+    this.renderer.updateCamera(0.016, 'playing', 0, 1);
 
     document.getElementById('overlay').classList.remove('visible');
     document.getElementById('overlay-summary').style.display = 'none';
     this.audio.setTier(1);
-    this.showCallout('HOLD TO LAUNCH');
+    this.showCallout('HOLD SPACE OR LAUNCH');
     this.refreshHUD();
   }
 
@@ -401,12 +534,12 @@ class Game {
 
   endGame() {
     this.mode = 'gameover';
-    document.getElementById('overlay-title').textContent = 'RUN COMPLETE';
+    document.getElementById('overlay-title').textContent = 'CATHEDRAL ASCENSION COMPLETE';
     document.getElementById('overlay-desc').textContent =
-      `You ascended to Tier ${this.peakTier} (${TIER_THEMES[this.peakTier - 1].name}) inside the Abyssal Citadel.`;
+      `You climbed to Tier ${this.peakTier} (${TIER_THEMES[this.peakTier - 1].name}) inside Solaris Cathedral.`;
     const sum = document.getElementById('overlay-summary');
     sum.style.display = 'block';
-    sum.innerHTML = `FINAL SCORE: <strong>${this.score.toLocaleString()}</strong><br/>PEAK ALTITUDE: <strong>TIER ${this.peakTier} / 10</strong>`;
+    sum.innerHTML = `FINAL SCORE: <strong>${this.score.toLocaleString()}</strong><br/>PEAK TIER: <strong>TIER ${this.peakTier} / 10</strong>`;
     document.getElementById('btn-play').textContent = 'PLAY AGAIN';
     document.getElementById('overlay').classList.add('visible');
   }
@@ -416,7 +549,7 @@ class Game {
     document.getElementById('ui-score').textContent = scoreStr;
     document.getElementById('hud-score').textContent = scoreStr;
     document.getElementById('ui-peak').textContent = `${this.peakTier} / 10`;
-    document.getElementById('ui-mult').textContent = `${this.multiplier}x`;
+    document.getElementById('ui-mult').textContent = this.combo > 1 ? `${this.multiplier}x · C${this.combo}` : `${this.multiplier}x`;
 
     const mbRow = document.getElementById('ui-multiball-row');
     if (this.physics.balls.length > 1) {
@@ -426,7 +559,6 @@ class Game {
       mbRow.style.display = 'none';
     }
 
-    // Ball pips
     const uiBalls = document.getElementById('ui-balls');
     uiBalls.innerHTML = '';
     for (let i = 0; i < 3; i++) {
@@ -443,7 +575,7 @@ class Game {
 
     const barEl = document.getElementById('hud-barrier-state');
     if (curT === 10) {
-      barEl.textContent = `PEARL CORE · ${this.pearlHits}/4`;
+      barEl.textContent = `SOLSTICE CORE · ${this.crownHits}/4`;
       barEl.classList.remove('sealed');
     } else {
       const bar = this.physics.barrierByTier.get(curT);
@@ -456,7 +588,6 @@ class Game {
       }
     }
 
-    // Update right rail
     const nodes = document.querySelectorAll('#tier-rail .rail-node');
     for (const node of nodes) {
       const tNum = Number(node.dataset.tier);
@@ -480,9 +611,19 @@ class Game {
         document.getElementById('callout').classList.remove('show');
       }
     }
+    if (this.comboTimer > 0) {
+      this.comboTimer -= dt;
+      if (this.comboTimer <= 0) {
+        this.combo = 1;
+        this.refreshHUD();
+      }
+    }
 
     if (this.mode === 'playing') {
-      if (this.ballSaverTimer > 0) this.ballSaverTimer = Math.max(0, this.ballSaverTimer - dt);
+      if (this.ballSaverTimer > 0) {
+        this.ballSaverTimer = Math.max(0, this.ballSaverTimer - dt);
+        window.__SOLARIS_BALL_SAVE__ = this.ballSaverTimer > 0;
+      }
       this.physics.setInputs({
         left: this.keys.left || this.touch.left,
         right: this.keys.right || this.touch.right,
@@ -501,7 +642,6 @@ class Game {
     requestAnimationFrame(this.loop);
   }
 
-  // Deterministic QA / Playwright inspection API
   getQA() {
     const b0 = this.physics.balls[0] || null;
     const barriers = {};
@@ -514,18 +654,30 @@ class Game {
       ballsLeft: this.ballsLeft,
       activeBalls: this.physics.balls.length,
       multiplier: this.multiplier,
+      combo: this.combo,
       activeTier: this.activeTier,
       peakTier: this.peakTier,
       camY: +this.renderer.camY.toFixed(1),
       flippers: this.machine.flippers.length,
-      ball0: b0 ? { x: +b0.x.toFixed(1), y: +b0.y.toFixed(1), vx: +b0.vx.toFixed(1), vy: +b0.vy.toFixed(1), tier: b0.tier, inPlunger: b0.inPlunger, inTube: !!b0.tubeState } : null,
+      ball0: b0 ? {
+        x: +b0.x.toFixed(1),
+        y: +b0.y.toFixed(1),
+        z: +b0.z.toFixed(2),
+        vx: +b0.vx.toFixed(1),
+        vy: +b0.vy.toFixed(1),
+        tier: b0.tier,
+        inPlunger: b0.inPlunger,
+        onRamp: !!b0.rampState,
+        onWireform: !!b0.wireformState,
+        inTunnel: !!b0.tunnelState,
+      } : null,
       barriers,
     };
   }
 }
 
 const game = new Game();
-window.__pinball = {
+const debugHandle = {
   start: () => game.startGame(),
   firePlunger: (charge = 0.85) => {
     game.physics.plungerCharging = true;
@@ -534,11 +686,16 @@ window.__pinball = {
   },
   placeBall: (x, y, vx = 0, vy = 0) => {
     let b = game.physics.balls[0];
-    if (!b) b = game.physics.spawnBallOnPlunger();
+    if (!b) b = game.physics.spawnBallOnPlunger(false);
     b.inPlunger = false;
-    b.tubeState = null;
+    b.rampState = null;
+    b.wireformState = null;
+    b.tunnelState = null;
     b.saucerState = null;
+    b.tunnelCooldown = 0;
+    b.z = 0;
     b.x = x; b.y = y; b.vx = vx; b.vy = vy;
+    b.anchorX = x; b.anchorY = y; b.anchorTime = 0;
     b.trail = [];
     b.tier = Math.max(1, Math.min(10, 10 - Math.floor(y / 920)));
     game.activeTier = b.tier;
@@ -583,3 +740,6 @@ window.__pinball = {
   },
   getState: () => game.getQA(),
 };
+window.__pinball = debugHandle;
+window.__SOLARIS_DEBUG__ = debugHandle;
+window.__ABYSSAL_DEBUG__ = debugHandle;

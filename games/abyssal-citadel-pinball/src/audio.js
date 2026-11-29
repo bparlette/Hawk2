@@ -1,5 +1,6 @@
-// Procedural Abyssal Biolume WebAudio Synthesizer
-// Hypnotic ambient harmonic pad shifting gently by tier + melodic glass bumpers & crisp mechanical solenoids.
+// Procedural Solaris Cathedral WebAudio Synthesizer
+// Warm pipe-organ harmonic drone ascending across Tiers 1..10 + resonant cathedral bell bumpers +
+// tactile solenoid SFX for spinners, drop targets, kickbacks, brass wireforms, captive balls, and bash toys.
 
 const TIER_ROOT_MIDI = [38, 40, 42, 43, 45, 47, 48, 50, 52, 55]; // D2 -> G3 gradual ascent
 const LYDIAN_SCALE = [0, 2, 4, 6, 7, 9, 11, 12, 14, 16, 18, 19];
@@ -65,25 +66,24 @@ export class SoundEngine {
     const ctx = this.ctx;
     this.droneFilter = ctx.createBiquadFilter();
     this.droneFilter.type = 'lowpass';
-    this.droneFilter.frequency.value = 260;
-    this.droneFilter.Q.value = 1.8;
+    this.droneFilter.frequency.value = 280;
+    this.droneFilter.Q.value = 1.6;
 
     this.droneGain = ctx.createGain();
-    this.droneGain.gain.value = 0.14;
+    this.droneGain.gain.value = 0.13;
 
     this.droneOsc1 = ctx.createOscillator();
     this.droneOsc2 = ctx.createOscillator();
     this.droneSub = ctx.createOscillator();
 
-    this.droneOsc1.type = 'sine';
+    this.droneOsc1.type = 'sawtooth';
     this.droneOsc2.type = 'triangle';
     this.droneSub.type = 'sine';
+    this.droneOsc2.detune.value = 6;
 
-    this.droneOsc2.detune.value = 7;
-
-    const g1 = ctx.createGain(); g1.gain.value = 0.45;
-    const g2 = ctx.createGain(); g2.gain.value = 0.28;
-    const gSub = ctx.createGain(); gSub.gain.value = 0.35;
+    const g1 = ctx.createGain(); g1.gain.value = 0.28;
+    const g2 = ctx.createGain(); g2.gain.value = 0.34;
+    const gSub = ctx.createGain(); gSub.gain.value = 0.42;
 
     this.droneOsc1.connect(g1); g1.connect(this.droneFilter);
     this.droneOsc2.connect(g2); g2.connect(this.droneFilter);
@@ -114,7 +114,7 @@ export class SoundEngine {
     this.droneOsc1.frequency.setTargetAtTime(rootHz, t, 0.45);
     this.droneOsc2.frequency.setTargetAtTime(fifthHz, t, 0.45);
     this.droneSub.frequency.setTargetAtTime(subHz, t, 0.45);
-    this.droneFilter.frequency.setTargetAtTime(220 + this.currentTier * 58, t, 0.5);
+    this.droneFilter.frequency.setTargetAtTime(240 + this.currentTier * 56, t, 0.5);
   }
 
   playFlipper(up = true) {
@@ -125,12 +125,12 @@ export class SoundEngine {
     const gain = ctx.createGain();
     osc.type = 'triangle';
     if (up) {
-      osc.frequency.setValueAtTime(165, t);
-      osc.frequency.exponentialRampToValueAtTime(52, t + 0.065);
+      osc.frequency.setValueAtTime(175, t);
+      osc.frequency.exponentialRampToValueAtTime(54, t + 0.065);
       gain.gain.setValueAtTime(0.32, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
     } else {
-      osc.frequency.setValueAtTime(92, t);
+      osc.frequency.setValueAtTime(94, t);
       osc.frequency.exponentialRampToValueAtTime(42, t + 0.04);
       gain.gain.setValueAtTime(0.14, t);
       gain.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
@@ -150,32 +150,160 @@ export class SoundEngine {
     this.bumperStep++;
     const hz = midiToHz(root + interval);
 
-    // Warm marimba fundamental + shimmering glass overtone
+    // Cathedral Chime Fundamental + Shimmering Bronze Bell Partial
     const o1 = ctx.createOscillator();
     const o2 = ctx.createOscillator();
     const g = ctx.createGain();
     o1.type = 'sine';
     o2.type = 'triangle';
     o1.frequency.setValueAtTime(hz, t);
-    o2.frequency.setValueAtTime(hz * 2.003, t);
+    o2.frequency.setValueAtTime(hz * 2.41, t);
 
     const amp = Math.min(0.45, 0.24 + intensity * 0.14);
     g.gain.setValueAtTime(0.001, t);
     g.gain.linearRampToValueAtTime(amp, t + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.36);
 
     const g2 = ctx.createGain();
-    g2.gain.value = 0.28;
+    g2.gain.value = 0.24;
 
     o1.connect(g);
     o2.connect(g2);
     g2.connect(g);
     g.connect(this.master);
 
-    o1.start(t);
-    o2.start(t);
-    o1.stop(t + 0.36);
-    o2.stop(t + 0.28);
+    o1.start(t); o2.start(t);
+    o1.stop(t + 0.38); o2.stop(t + 0.3);
+  }
+
+  playSpinnerTick(speedRatio = 0.6) {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'triangle';
+    const baseHz = 950 + Math.min(1, speedRatio) * 650;
+    o.frequency.setValueAtTime(baseHz, t);
+    o.frequency.exponentialRampToValueAtTime(420, t + 0.025);
+    g.gain.setValueAtTime(0.11, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.03);
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.035);
+  }
+
+  playDropTarget(complete = false) {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'square';
+    o.frequency.setValueAtTime(complete ? 520 : 280, t);
+    o.frequency.exponentialRampToValueAtTime(complete ? 880 : 120, t + (complete ? 0.18 : 0.08));
+    g.gain.setValueAtTime(0.18, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + (complete ? 0.2 : 0.09));
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.21);
+  }
+
+  playKickback() {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(140, t);
+    o.frequency.exponentialRampToValueAtTime(620, t + 0.14);
+    g.gain.setValueAtTime(0.28, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.19);
+  }
+
+  playWireformRoll() {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(420, t);
+    o.frequency.linearRampToValueAtTime(680, t + 0.25);
+    o.frequency.linearRampToValueAtTime(340, t + 0.55);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.14, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.58);
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.6);
+  }
+
+  playTunnelSubway() {
+    if (!this.ctx || this.muted || !this.noiseBuf) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    const flt = ctx.createBiquadFilter();
+    flt.type = 'lowpass';
+    flt.frequency.setValueAtTime(320, t);
+    flt.frequency.exponentialRampToValueAtTime(110, t + 0.55);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.01, t);
+    g.gain.linearRampToValueAtTime(0.28, t + 0.08);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.62);
+    src.connect(flt); flt.connect(g); g.connect(this.master);
+    src.start(t); src.stop(t + 0.64);
+  }
+
+  playCaptiveHit(hitSwitch = false) {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(hitSwitch ? 1480 : 620, t);
+    o.frequency.exponentialRampToValueAtTime(hitSwitch ? 960 : 280, t + 0.12);
+    g.gain.setValueAtTime(0.24, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    o.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.15);
+  }
+
+  playBashToy(isBell = false) {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const partials = isBell ? [440, 659, 880] : [220, 330, 550];
+    partials.forEach((hz, idx) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = isBell ? 'sine' : 'triangle';
+      o.frequency.setValueAtTime(hz, t);
+      g.gain.setValueAtTime(0.16 / (idx + 1), t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + (isBell ? 0.65 : 0.26));
+      o.connect(g); g.connect(this.master);
+      o.start(t); o.stop(t + (isBell ? 0.68 : 0.28));
+    });
+  }
+
+  playSkillShot() {
+    if (!this.ctx || this.muted) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    [523.25, 659.25, 783.99, 1046.5].forEach((hz, idx) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'triangle';
+      const st = t + idx * 0.045;
+      o.frequency.setValueAtTime(hz, st);
+      g.gain.setValueAtTime(0.22, st);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.35);
+      o.connect(g); g.connect(this.master);
+      o.start(st); o.stop(st + 0.37);
+    });
   }
 
   playSling() {
@@ -228,7 +356,7 @@ export class SoundEngine {
     flt.frequency.exponentialRampToValueAtTime(1950, t + durSec * 0.85);
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.01, t);
-    g.gain.linearRampToValueAtTime(0.26, t + 0.08);
+    g.gain.linearRampToValueAtTime(0.24, t + 0.08);
     g.gain.exponentialRampToValueAtTime(0.001, t + durSec);
     src.connect(flt); flt.connect(g); g.connect(this.master);
     src.start(t); src.stop(t + durSec + 0.05);
