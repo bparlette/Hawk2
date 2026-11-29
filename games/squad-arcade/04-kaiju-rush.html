@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>04 · Kaiju Mega-Boss Rush (5 Articulated Bosses)</title>
+  <title>04 · BREAK APART! Kaiju Mega-Boss Rush</title>
   <link rel="stylesheet" href="./engine/arcade.css" />
 </head>
 <body>
@@ -12,16 +12,26 @@
   <div class="hud-top">
     <div class="bar">
       <a class="btn" href="./index.html">◀ ARCADE</a>
-      <span class="badge" id="boss-name" style="color:#ffe494">IRON GOLIATH</span>
+      <span class="badge" id="boss-name" style="color:#ffe494">1/5 IRON GOLIATH</span>
       <span class="score-text" id="hud-lives">SQUAD 8</span>
     </div>
     <div class="bar">
-      <div class="boss-bar-wrap"><div class="boss-bar-fill" id="boss-fill"></div></div>
-      <button class="btn cyan" id="btn-next-boss" title="Switch Mega-Boss">NEXT BOSS ▶</button>
+      <div class="boss-bar-wrap" style="position:relative;">
+        <div class="boss-bar-fill" id="boss-fill"></div>
+        <!-- 4 limb-break notch markers on Boss HP bar -->
+        <div style="position:absolute;inset:0;pointer-events:none;display:flex;justify-content:space-evenly;">
+          <span style="width:1px;height:100%;background:rgba(12,15,24,0.8)"></span>
+          <span style="width:1px;height:100%;background:rgba(12,15,24,0.8)"></span>
+          <span style="width:1px;height:100%;background:rgba(12,15,24,0.8)"></span>
+          <span style="width:1px;height:100%;background:rgba(12,15,24,0.8)"></span>
+        </div>
+      </div>
+      <span class="badge" id="hud-stage" style="color:#ff8844;font-size:9.5px">INTACT</span>
+      <button class="btn cyan" id="btn-next-boss" title="Switch Mega-Boss">NEXT ▶</button>
       <button class="btn" id="btn-restart">↻</button>
     </div>
   </div>
-  <div class="banner" id="banner">RESCUE! +1 SQUAD</div>
+  <div class="banner" id="banner">LEFT LEG BLOWN OFF!</div>
   <div class="hud-bottom">
     <div class="pad-group">
       <button class="touch-btn fire" id="btn-burst">BURST!</button>
@@ -54,7 +64,6 @@
     }
     window.addEventListener('resize', resize); resize();
 
-    // Decode all 5 articulated Mega-Boss sprite sets
     const bossSprites = {};
     let bossesReady = false;
     function loadBossSprites() {
@@ -76,10 +85,15 @@
 
     const CAST = ['ranger', 'roo', 'bones', 'chonk', 'shark', 'glitch', 'paws', 'fox'];
     const BOSS_IDS = window.MEGA_BOSS_IDS || ['goliath'];
+    const COLS_X = [24, 62, 100];
+    const TIER_STEP = 38;
+
     let bossIdx = 0;
-    let squad = [], shots = [], drones = [], lasers = [], parts = [], capsule = null;
+    let squad = [], shots = [], drones = [], lasers = [], parts = [], flyingParts = [], capsule = null;
     let focusY = 216, bossHp = 440, bossMax = 440, bossFlash = 0, bossPhase = 0, bossRecoil = 0;
-    let time = 0, shake = 0, laserT = 2.6, droneT = 1.8, burstCd = 0, bannerT = 0;
+    let bossTilt = 0, targetTilt = 0, bossDrop = 0, targetDrop = 0;
+    let bossIntact = {}, breakStage = 0, nextBossTimer = 0;
+    let time = 0, shake = 0, hitStop = 0, laserT = 2.4, droneT = 1.8, burstCd = 0, bannerT = 0;
     const keys = { up: false, down: false };
 
     function currentBossId() { return BOSS_IDS[bossIdx % BOSS_IDS.length]; }
@@ -87,7 +101,12 @@
 
     function showBanner(msg) {
       const el = document.getElementById('banner');
-      el.textContent = msg; el.classList.add('show'); bannerT = 1.8;
+      el.textContent = msg; el.classList.add('show'); bannerT = 1.9;
+    }
+
+    function updateStageLabel() {
+      const labels = ['INTACT', '1 LEG OFF', 'CLAW OFF', 'NO ARMS', 'TOPPLED!', 'KO!'];
+      document.getElementById('hud-stage').textContent = labels[Math.min(5, breakStage)];
     }
 
     function loadBoss(idx, announce = false) {
@@ -96,56 +115,176 @@
       bossMax = def.meta.hp;
       bossHp = bossMax;
       bossFlash = 0; bossRecoil = 0;
+      bossTilt = 0; targetTilt = 0; bossDrop = 0; targetDrop = 0;
+      breakStage = 0; nextBossTimer = 0;
+      bossIntact = { leg_left: true, far_arm: true, near_arm: true, leg_right: true, backpack: true, torso: true, head: true };
       lasers = [];
       document.getElementById('boss-name').textContent = `${bossIdx + 1}/5 ${def.meta.name}`;
+      updateStageLabel();
       if (announce) showBanner(`WARNING: ${def.meta.name} (${def.meta.sub})!`);
     }
 
-    // 6-tier wide scaffolding slot offsets (spread out width-wise across 3 columns!)
-    const COLS_X = [24, 62, 100];
-    const TIER_STEP = 38;
-
     function reset() {
-      squad = CAST.map((fid, i) => {
-        const col = i % 3;
-        const row = Math.floor(i / 3);
-        return SquadRig.createActor(fid, COLS_X[col], 148 + row * TIER_STEP);
-      });
-      shots = []; drones = []; lasers = []; parts = [];
-      laserT = 2.4; droneT = 1.4; burstCd = 0;
+      squad = CAST.map((fid, i) => SquadRig.createActor(fid, COLS_X[i % 3], 148 + Math.floor(i / 3) * TIER_STEP));
+      shots = []; drones = []; lasers = []; parts = []; flyingParts = [];
+      laserT = 2.2; droneT = 1.4; burstCd = 0; hitStop = 0;
       capsule = { x: 144, y: 122, fid: 'capy', hp: 4, phase: 0 };
       drones.push({ x: 178, y: 162, vx: -16, hp: 6, flash: 0, phase: 0 });
       drones.push({ x: 186, y: 238, vx: -14, hp: 6, flash: 0, phase: 2 });
       loadBoss(bossIdx, false);
     }
 
-    function burstFx(x, y, col, n) {
+    function burstFx(x, y, col, n, big = false) {
       for (let i = 0; i < n; i++) {
-        const ang = Math.random() * Math.PI * 2, spd = 22 + Math.random() * 64;
-        parts.push({ x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 12, col, life: 0.24 + Math.random() * 0.22, sz: i < 5 ? 2 : 1 });
+        const ang = Math.random() * Math.PI * 2;
+        const spd = (big ? 36 : 20) + Math.random() * (big ? 92 : 58);
+        parts.push({
+          x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - (big ? 32 : 14),
+          col, life: (big ? 0.36 : 0.22) + Math.random() * 0.26, sz: i < (big ? 10 : 4) ? 3 : 2,
+          smoke: false,
+        });
+      }
+    }
+
+    // Launch an actual severed pixel-art boss part spinning through the air!
+    function tearOffPart(partKey, vx, vy, vrot) {
+      if (!bossIntact[partKey]) return;
+      bossIntact[partKey] = false;
+      const bid = currentBossId();
+      const def = currentBossDef();
+      const sp = bossSprites[bid] && bossSprites[bid][partKey];
+      const bo = getBossOrigin();
+      const lay = def.layout[partKey] || [40, 40];
+      const wx = bo.x + lay[0] * BOSS_SCALE + (sp ? sp.width * BOSS_SCALE * 0.5 : 16);
+      const wy = bo.y + lay[1] * BOSS_SCALE + (sp ? sp.height * BOSS_SCALE * 0.5 : 16);
+
+      if (sp) {
+        flyingParts.push({
+          img: sp, x: wx, y: wy,
+          vx: vx + (Math.random() - 0.5) * 28,
+          vy: vy - Math.random() * 25,
+          rot: bossTilt, vrot: vrot || ((Math.random() > 0.5 ? 1 : -1) * 7.5),
+          life: 2.6, bounces: 0,
+        });
+      }
+      // Big multi-tone fireball + flying hot sparks at the torn joint!
+      burstFx(wx, wy, '#ffba38', 16, true);
+      burstFx(wx, wy, '#ff4824', 12, true);
+      burstFx(wx, wy, '#98f6ff', 8, false);
+      SquadRig.sfx.explode(true);
+    }
+
+    function checkBreakApart() {
+      const pct = bossHp / bossMax;
+      // Stage 1 (82%): Lose LEFT LEG -> boss limps & tilts!
+      if (breakStage < 1 && pct <= 0.82) {
+        breakStage = 1;
+        tearOffPart('leg_left', -72, -135, -8.5);
+        targetTilt = -0.17; targetDrop = 16;
+        hitStop = 0.075; shake = 5.0;
+        showBanner('LEFT LEG BLOWN OFF!');
+        updateStageLabel();
+      }
+      // Stage 2 (64%): Lose FAR ARM (claw/blade)
+      if (breakStage < 2 && pct <= 0.64) {
+        breakStage = 2;
+        tearOffPart('far_arm', -105, -145, -10.5);
+        hitStop = 0.075; shake = 5.2;
+        showBanner('CLAW ARM TORN OFF!');
+        updateStageLabel();
+      }
+      // Stage 3 (46%): Lose NEAR WEAPON ARM (cannon)
+      if (breakStage < 3 && pct <= 0.46) {
+        breakStage = 3;
+        tearOffPart('near_arm', -55, -165, 9.5);
+        hitStop = 0.085; shake = 5.8;
+        showBanner('CANNON ARM SHATTERED!');
+        updateStageLabel();
+      }
+      // Stage 4 (26%): Lose OTHER LEG + BACKPACK -> BOSS TOPPLES OVER ON THE GROUND & KEEPS SHOOTING!
+      if (breakStage < 4 && pct <= 0.26) {
+        breakStage = 4;
+        tearOffPart('leg_right', 45, -145, 9.0);
+        tearOffPart('backpack', 68, -165, 7.2);
+        targetTilt = -1.24; // ~ -71 deg sideways crash onto the catwalk!
+        targetDrop = 104;
+        hitStop = 0.11; shake = 7.2;
+        showBanner('TOPPLED OVER! FINISH THE HEAD!');
+        updateStageLabel();
+      }
+      // Stage 5 (0%): FINALLY KILL THE HEAD!
+      if (breakStage < 5 && bossHp <= 0) {
+        breakStage = 5;
+        tearOffPart('head', -42, -210, -13.0);
+        tearOffPart('torso', 30, -130, 6.0);
+        hitStop = 0.14; shake = 8.5;
+        nextBossTimer = 1.65;
+        showBanner(`${currentBossDef().meta.name} HEAD DESTROYED! KO!`);
+        updateStageLabel();
       }
     }
 
     function triggerBurst() {
       if (burstCd > 0) return;
-      burstCd = 3.5; shake = 3.4;
+      burstCd = 3.2; shake = Math.max(shake, 3.4);
       for (const a of squad) {
         const cfg = SquadRig.ROSTER[a.id];
         a.recoil = cfg.recoil * 1.2;
         const m = SquadRig.getMuzzle(a, time);
-        shots.push({ x: m.x, y: m.y, vx: m.vx * cfg.spd * 1.15, vy: m.vy * cfg.spd * 1.15, col: cfg.color, core: cfg.core, dmg: cfg.dmg * 2.5, life: 1.0 });
+        shots.push({ x: m.x, y: m.y, vx: m.vx * cfg.spd * 1.15, vy: m.vy * cfg.spd * 1.15, col: cfg.color, core: cfg.core, dmg: cfg.dmg * 2.6, life: 1.2 });
       }
       SquadRig.sfx.explode(true);
     }
 
     function getBossOrigin() {
       const def = currentBossDef();
-      const hover = def.meta.name === 'HIVE-MOTHER' || def.meta.name === 'KRAKEN-9';
+      const hover = (def.meta.name === 'HIVE-MOTHER' || def.meta.name === 'KRAKEN-9') && breakStage < 4;
       const bobY = hover ? Math.round(Math.sin(bossPhase * 2.2) * 6) : 0;
-      return { x: VW - 160, y: GY - Math.round(124 * BOSS_SCALE) + bobY };
+      const limpY = breakStage >= 1 && breakStage < 4 ? Math.round(Math.abs(Math.sin(bossPhase * 4.5)) * 4) : 0;
+      return { x: VW - 160, y: GY - Math.round(124 * BOSS_SCALE) + bobY + limpY + Math.round(bossDrop) };
+    }
+
+    function getBossTargetPoint() {
+      const def = currentBossDef();
+      const bo = getBossOrigin();
+      if (breakStage >= 4) {
+        // Aim right at the toppled head/core on the floor!
+        return { x: bo.x + 28, y: GY - 34 };
+      }
+      return { x: bo.x + def.coreRel[0] * BOSS_SCALE, y: bo.y + def.coreRel[1] * BOSS_SCALE };
+    }
+
+    function emitSeveredJointSparks(bo) {
+      if (breakStage === 0 || breakStage >= 5) return;
+      const sockets = [];
+      if (!bossIntact.leg_left) sockets.push([34, 82]);
+      if (!bossIntact.far_arm) sockets.push([26, 52]);
+      if (!bossIntact.near_arm) sockets.push([66, 54]);
+      if (!bossIntact.leg_right) sockets.push([62, 82]);
+
+      const cx = bo.x + 52 * BOSS_SCALE, cy = bo.y + 72 * BOSS_SCALE;
+      const cosT = Math.cos(bossTilt), sinT = Math.sin(bossTilt);
+
+      for (const [sx, sy] of sockets) {
+        const lx = (sx - 52) * BOSS_SCALE, ly = (sy - 72) * BOSS_SCALE;
+        const wx = cx + lx * cosT - ly * sinT;
+        const wy = cy + lx * sinT + ly * cosT;
+        // Rising dark smoke
+        if (Math.random() < 0.28) {
+          parts.push({ x: wx, y: wy, vx: -10 + (Math.random() - 0.5) * 10, vy: -22 - Math.random() * 18, col: '#484d5e', life: 0.48, sz: 3, smoke: true });
+        }
+        // Electric blue/yellow severed-wire sparks!
+        if (Math.random() < 0.32) {
+          parts.push({
+            x: wx, y: wy, vx: (Math.random() - 0.5) * 76, vy: -25 - Math.random() * 45,
+            col: Math.random() < 0.5 ? '#72f6ff' : '#ffe278', life: 0.18 + Math.random() * 0.12, sz: 2, smoke: false,
+          });
+        }
+      }
     }
 
     function step(dt) {
+      if (hitStop > 0) { hitStop -= dt; return; }
       time += dt; bossPhase += dt;
       bossFlash = Math.max(0, bossFlash - dt);
       bossRecoil = Math.max(0, bossRecoil - dt * 18);
@@ -153,20 +292,32 @@
       burstCd = Math.max(0, burstCd - dt);
       if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) document.getElementById('banner').classList.remove('show'); }
 
+      // Smooth heavy topple physics!
+      const prevDrop = bossDrop;
+      bossTilt = SquadRig.lerp(bossTilt, targetTilt, Math.min(1, dt * (breakStage === 4 ? 7.5 : 10)));
+      bossDrop = SquadRig.lerp(bossDrop, targetDrop, Math.min(1, dt * (breakStage === 4 ? 8.5 : 10)));
+      if (breakStage === 4 && prevDrop < 92 && bossDrop >= 92) {
+        // Heavy ground slam shockwave dust!
+        shake = 6.5;
+        burstFx(VW - 110, GY - 6, '#96a0b0', 18, true);
+        SquadRig.sfx.explode(true);
+      }
+
+      if (nextBossTimer > 0) {
+        nextBossTimer -= dt;
+        if (nextBossTimer <= 0) loadBoss(bossIdx + 1, true);
+      }
+
       if (keys.up) focusY = Math.max(116, focusY - 108 * dt);
       if (keys.down) focusY = Math.min(314, focusY + 108 * dt);
 
       const def = currentBossDef();
       const bo = getBossOrigin();
-      const coreX = bo.x + def.coreRel[0] * BOSS_SCALE;
-      const coreY = bo.y + def.coreRel[1] * BOSS_SCALE;
+      const tgt = getBossTargetPoint();
 
-      // Damage smoke when boss < 50% HP
-      if (bossHp < bossMax * 0.5 && Math.random() < 0.25) {
-        parts.push({ x: coreX + (Math.random() - 0.5) * 38, y: coreY - 18, vx: -8, vy: -20 - Math.random() * 16, col: '#565c6c', life: 0.45, sz: 2 });
-      }
+      emitSeveredJointSparks(bo);
 
-      // STACK-ONLY wide 3-column x multi-tier formation!
+      // STACK-ONLY wide 3-column x multi-tier formation
       const rows = Math.ceil(squad.length / 3);
       squad.forEach((a, i) => {
         const col = i % 3;
@@ -177,30 +328,32 @@
         a.y = SquadRig.lerp(a.y, ty, Math.min(1, dt * 9));
         a.onGround = true;
 
-        const dx = coreX - a.x, dy = coreY - (a.y - 20);
-        const deg = SquadRig.clamp(Math.atan2(-dy, Math.max(8, dx)) * (180 / Math.PI), -35, 52);
+        const dx = tgt.x - a.x, dy = tgt.y - (a.y - 20);
+        const deg = SquadRig.clamp(Math.atan2(-dy, Math.max(8, dx)) * (180 / Math.PI), -50, 52);
         a.aimDeg = SquadRig.lerp(a.aimDeg, deg, Math.min(1, dt * 16));
         SquadRig.stepActor(a, dt, a.y, time);
 
-        if (a.fireCd <= 0) {
+        if (a.fireCd <= 0 && breakStage < 5) {
           const cfg = SquadRig.ROSTER[a.id];
-          a.fireCd = cfg.cd * 1.25;
+          a.fireCd = cfg.cd * 1.2;
           a.recoil = cfg.recoil * 0.85;
           const m = SquadRig.getMuzzle(a, time);
-          shots.push({ x: m.x, y: m.y, vx: m.vx * cfg.spd, vy: m.vy * cfg.spd, col: cfg.color, core: cfg.core, dmg: cfg.dmg, life: 1.2 });
+          shots.push({ x: m.x, y: m.y, vx: m.vx * cfg.spd, vy: m.vy * cfg.spd, col: cfg.color, core: cfg.core, dmg: cfg.dmg, life: 1.25 });
         }
       });
 
+      // Boss keeps shooting even when toppled over on the ground (desperate eye/head beam!)
       laserT -= dt;
-      if (laserT <= 0) {
-        laserT = 3.0;
-        lasers.push({ y: 136 + Math.random() * 160, warn: 0.85, active: 0.55, col: def.meta.beamCol });
+      if (laserT <= 0 && breakStage < 5) {
+        laserT = breakStage >= 4 ? 1.85 : 2.9;
+        const beamY = breakStage >= 4 ? (GY - 34 + (Math.random() - 0.5) * 26) : (136 + Math.random() * 160);
+        lasers.push({ y: beamY, warn: 0.78, active: 0.52, col: def.meta.beamCol, fromToppled: breakStage >= 4 });
       }
       for (let i = lasers.length - 1; i >= 0; i--) {
         const l = lasers[i];
         if (l.warn > 0) l.warn -= dt;
         else {
-          if (l.active === 0.55) bossRecoil = 5.5;
+          if (l.active === 0.52) bossRecoil = 5.5;
           l.active -= dt;
           if (l.active > 0) {
             shake = Math.max(shake, 1.4);
@@ -210,9 +363,9 @@
       }
 
       droneT -= dt;
-      if (droneT <= 0) {
-        droneT = 2.0;
-        drones.push({ x: bo.x + 12, y: 128 + Math.random() * 160, vx: -20, hp: 5, flash: 0, phase: Math.random() * 6 });
+      if (droneT <= 0 && breakStage < 5) {
+        droneT = 2.1;
+        drones.push({ x: bo.x + 12, y: 128 + Math.random() * 155, vx: -20, hp: 6, flash: 0, phase: Math.random() * 6 });
       }
       for (let i = drones.length - 1; i >= 0; i--) {
         const d = drones[i];
@@ -222,9 +375,10 @@
 
       if (capsule) {
         capsule.phase += dt * 3;
-        capsule.y = 158 + Math.sin(capsule.phase) * 7;
+        capsule.y = 122 + Math.sin(capsule.phase) * 7;
       }
 
+      // Shots vs Capsule, Drones, and Boss (every hit chips armor scrap!)
       for (let i = shots.length - 1; i >= 0; i--) {
         const s = shots[i];
         s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
@@ -242,28 +396,57 @@
         if (!hit) {
           for (let j = drones.length - 1; j >= 0; j--) {
             const d = drones[j];
-            if (Math.abs(s.x - d.x) < 11 && Math.abs(s.y - d.y) < 11) {
+            if (Math.abs(s.x - d.x) < 12 && Math.abs(s.y - d.y) < 11) {
               d.hp -= s.dmg; d.flash = 0.1; hit = true; burstFx(s.x, s.y, s.col, 4);
               if (d.hp <= 0) { burstFx(d.x, d.y, '#ffba38', 12); SquadRig.sfx.explode(false); drones.splice(j, 1); }
               break;
             }
           }
         }
-        if (!hit && s.x >= bo.x + 24 && s.y > bo.y + 8 && s.y < bo.y + 122 * BOSS_SCALE) {
-          const isCrit = Math.hypot(s.x - coreX, s.y - coreY) < 22;
-          bossHp -= s.dmg * (isCrit ? 1.85 : 0.7);
-          bossFlash = 0.06; hit = true;
-          burstFx(s.x, s.y, isCrit ? '#ffda68' : s.col, isCrit ? 6 : 3);
-          if (bossHp <= 0) {
-            burstFx(coreX, coreY, '#ffba38', 30); SquadRig.sfx.explode(true); shake = 4.5;
-            loadBoss(bossIdx + 1, true);
+        if (!hit && breakStage < 5) {
+          const hitToppled = breakStage >= 4 && s.x >= bo.x - 10 && s.y >= GY - 82;
+          const hitStanding = breakStage < 4 && s.x >= bo.x + 24 && s.y > bo.y + 8 && s.y < bo.y + 122 * BOSS_SCALE;
+          if (hitToppled || hitStanding) {
+            const isCrit = Math.hypot(s.x - tgt.x, s.y - tgt.y) < 26;
+            bossHp = Math.max(0, bossHp - s.dmg * (isCrit ? 1.85 : 0.85));
+            bossFlash = 0.06; hit = true;
+            // Chip off visible metallic armor scrap on every hit!
+            burstFx(s.x, s.y, isCrit ? '#ffda68' : s.col, isCrit ? 6 : 3);
+            parts.push({ x: s.x, y: s.y, vx: -35 - Math.random() * 45, vy: -35 - Math.random() * 40, col: '#9aa8ba', life: 0.35, sz: 2, smoke: false });
+            checkBreakApart();
           }
         }
         if (hit || s.life <= 0 || s.x > VW + 10 || s.y < -10 || s.y > VH + 10) shots.splice(i, 1);
       }
 
+      // Update severed flying pixel-art limbs!
+      for (let i = flyingParts.length - 1; i >= 0; i--) {
+        const fp = flyingParts[i];
+        fp.vy += 380 * dt;
+        fp.x += fp.vx * dt; fp.y += fp.vy * dt;
+        fp.rot += fp.vrot * dt;
+        fp.life -= dt;
+        if (Math.random() < 0.45) {
+          parts.push({ x: fp.x, y: fp.y, vx: -fp.vx * 0.1, vy: -12, col: Math.random() < 0.5 ? '#ff9428' : '#586072', life: 0.28, sz: 2, smoke: true });
+        }
+        if (fp.y >= GY - 10 && fp.vy > 0) {
+          fp.y = GY - 10;
+          fp.vy = -fp.vy * 0.44;
+          fp.vx *= 0.68;
+          fp.vrot *= 0.65;
+          if (fp.bounces < 2) {
+            fp.bounces++;
+            burstFx(fp.x, GY - 4, '#ffe284', 6);
+            SquadRig.sfx.hit();
+          }
+        }
+        if (fp.life <= 0) flyingParts.splice(i, 1);
+      }
+
       for (let i = parts.length - 1; i >= 0; i--) {
-        const p = parts[i]; p.vy += 110 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+        const p = parts[i];
+        p.vy += (p.smoke ? -12 : 140) * dt;
+        p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
         if (p.life <= 0) parts.splice(i, 1);
       }
 
@@ -272,66 +455,59 @@
     }
 
     function drawArticulatedBoss() {
-      if (!bossesReady) return;
+      if (!bossesReady || breakStage >= 5) return;
       const bid = currentBossId();
       const def = currentBossDef();
       const sp = bossSprites[bid];
       if (!sp) return;
       const bo = getBossOrigin();
       const lay = def.layout;
-      ctx.save();
-      ctx.translate(bo.x, bo.y);
-      ctx.scale(BOSS_SCALE, BOSS_SCALE);
 
-      // Pixel-rounded per-part breathing phases
+      ctx.save();
+      // Rotate entire boss smoothly around hip/torso center for limping & sideways topple!
+      const pivX = bo.x + 52 * BOSS_SCALE;
+      const pivY = bo.y + 72 * BOSS_SCALE;
+      ctx.translate(pivX, pivY);
+      ctx.rotate(bossTilt);
+      ctx.scale(BOSS_SCALE, BOSS_SCALE);
+      ctx.translate(-52, -72);
+
       const bwTorso = Math.round(Math.sin(time * 2.2) * 1.2);
       const bwHead = Math.round(Math.sin(time * 2.2 + 0.6) * 1.4);
       const bwBack = Math.round(Math.sin(time * 2.2 - 0.5) * 1.6);
       const bwArm = Math.round(Math.sin(time * 2.2 + 0.3) * 1.2);
 
-      if (def.meta.tail === 'tentacle') {
-        for (let k = 0; k < 2; k++) {
-          const sx = 28 + k * 24, sy = 92;
-          for (let seg = 0; seg < 6; seg++) {
-            const tx = sx - seg * 4 + Math.sin(time * 4 + seg * 0.8 + k * 2) * 4;
-            const ty = sy + seg * 5;
-            ctx.fillStyle = '#0f0b14'; ctx.fillRect(Math.round(tx) - 3, Math.round(ty) - 3, 7, 7);
-            ctx.fillStyle = seg % 2 === 0 ? '#4e4076' : '#2aa8bc'; ctx.fillRect(Math.round(tx) - 2, Math.round(ty) - 2, 5, 5);
-          }
-        }
-      } else if (def.meta.tail === 'banner') {
-        for (let seg = 0; seg < 6; seg++) {
-          const tx = 86 + seg * 3;
-          const ty = 18 + seg * 5 + Math.sin(time * 5 + seg * 0.7) * 3;
-          ctx.fillStyle = '#0f0b14'; ctx.fillRect(Math.round(tx) - 1, Math.round(ty) - 1, 5, 6);
-          ctx.fillStyle = '#f2263e'; ctx.fillRect(Math.round(tx), Math.round(ty), 3, 4);
-        }
+      if (bossIntact.backpack && sp.backpack) ctx.drawImage(sp.backpack, lay.backpack[0], lay.backpack[1] + bwBack);
+      if (bossIntact.far_arm && sp.far_arm) ctx.drawImage(sp.far_arm, lay.far_arm[0] + Math.round(Math.sin(time * 3) * 2), lay.far_arm[1] + bwArm);
+      if (bossIntact.leg_left && sp.leg_left) ctx.drawImage(sp.leg_left, lay.leg_left[0], lay.leg_left[1]);
+      if (bossIntact.leg_right && sp.leg_right) ctx.drawImage(sp.leg_right, lay.leg_right[0], lay.leg_right[1]);
+      if (bossIntact.torso && sp.torso) ctx.drawImage(sp.torso, lay.torso[0], lay.torso[1] + bwTorso);
+
+      // Pulsing chest reactor weak point
+      if (bossIntact.torso && sp.core) {
+        ctx.save(); ctx.globalAlpha = 0.85 + Math.sin(time * 7) * 0.15;
+        ctx.drawImage(sp.core, lay.core[0], lay.core[1] + bwTorso);
+        ctx.restore();
       }
 
-      ctx.drawImage(sp.backpack, lay.backpack[0], lay.backpack[1] + bwBack);
-      ctx.drawImage(sp.far_arm, lay.far_arm[0] + Math.round(Math.sin(time * 3) * 2), lay.far_arm[1] + bwArm);
-      ctx.drawImage(sp.legs, lay.legs[0], lay.legs[1]);
-      ctx.drawImage(sp.torso, lay.torso[0], lay.torso[1] + bwTorso);
+      if (bossIntact.head && sp.head) {
+        // Desperate jitter when toppled and fighting for its life!
+        const jx = breakStage === 4 ? Math.round((Math.random() - 0.5) * 1.4) : 0;
+        ctx.drawImage(sp.head, lay.head[0] + jx, lay.head[1] + bwHead);
+      }
 
-      const pulse = 0.85 + Math.sin(time * 7) * 0.15;
-      ctx.save(); ctx.globalAlpha = pulse;
-      ctx.drawImage(sp.core, lay.core[0], lay.core[1] + bwTorso);
-      ctx.restore();
+      if (bossIntact.near_arm && sp.near_arm) {
+        const [px, py] = def.armPivot;
+        const ax = lay.near_arm[0] + px + Math.round(bossRecoil);
+        const ay = lay.near_arm[1] + py + bwArm;
+        const aimRad = SquadRig.clamp(((focusY - bo.y) / BOSS_SCALE - ay) * 0.004, -0.28, 0.28);
+        ctx.save();
+        ctx.translate(ax, ay); ctx.rotate(-aimRad);
+        ctx.drawImage(sp.near_arm, -px, -py);
+        ctx.restore();
+      }
 
-      ctx.drawImage(sp.head, lay.head[0], lay.head[1] + bwHead);
-
-      const [px, py] = def.armPivot;
-      const ax = lay.near_arm[0] + px + Math.round(bossRecoil);
-      const ay = lay.near_arm[1] + py + bwArm;
-      const aimRad = SquadRig.clamp(((focusY - bo.y) / BOSS_SCALE - ay) * 0.004, -0.28, 0.28);
-      ctx.save();
-      ctx.translate(ax, ay);
-      ctx.rotate(-aimRad);
-      ctx.drawImage(sp.near_arm, -px, -py);
-      ctx.restore();
-
-      if (bossFlash > 0) {
-        // Crisp reactor hit-flash (no ugly bounding rectangle!)
+      if (bossFlash > 0 && bossIntact.torso) {
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(lay.core[0] + 4, lay.core[1] + 4 + bwTorso, 14, 12);
       }
@@ -339,7 +515,6 @@
     }
 
     function drawScaffolding() {
-      // Wide 6-tier cross-braced wooden/iron fortress scaffolding (plenty of width for spread-out heroes!)
       const cols = [8, 46, 84, 122];
       const tiers = [118, 158, 198, 238, 278, 322];
       for (const cx of cols) {
@@ -347,8 +522,7 @@
         ctx.fillStyle = '#4a3626'; ctx.fillRect(cx, 110, 3, GY - 110);
         ctx.fillStyle = '#785a3c'; ctx.fillRect(cx, 110, 1, GY - 110);
       }
-      ctx.strokeStyle = '#3d2c1f';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#3d2c1f'; ctx.lineWidth = 2;
       for (let t = 0; t < tiers.length - 1; t++) {
         for (let c = 0; c < cols.length - 1; c++) {
           ctx.beginPath();
@@ -361,9 +535,7 @@
         ctx.fillStyle = '#18120e'; ctx.fillRect(5, ty - 1, 124, 6);
         ctx.fillStyle = '#785a3a'; ctx.fillRect(6, ty, 122, 4);
         ctx.fillStyle = '#a88254'; ctx.fillRect(6, ty, 122, 1);
-        for (const cx of cols) {
-          ctx.fillStyle = '#9aa8b8'; ctx.fillRect(cx, ty + 1, 3, 2);
-        }
+        for (const cx of cols) { ctx.fillStyle = '#9aa8b8'; ctx.fillRect(cx, ty + 1, 3, 2); }
       }
     }
 
@@ -374,13 +546,25 @@
       drawScaffolding();
       drawArticulatedBoss();
 
+      // Render spinning severed pixel-art boss limbs flying through the air!
+      for (const fp of flyingParts) {
+        ctx.save();
+        ctx.globalAlpha = Math.min(1, fp.life * 1.4);
+        ctx.translate(Math.round(fp.x), Math.round(fp.y));
+        ctx.rotate(fp.rot);
+        ctx.scale(BOSS_SCALE, BOSS_SCALE);
+        ctx.drawImage(fp.img, -fp.img.width * 0.5, -fp.img.height * 0.5);
+        ctx.restore();
+      }
+
       for (const l of lasers) {
         const y = Math.round(l.y);
+        const endX = l.fromToppled ? VW - 122 : VW - 86;
         if (l.warn > 0) {
-          ctx.fillStyle = 'rgba(255, 66, 82, 0.5)'; ctx.fillRect(0, y - 1, VW - 86, 2);
+          ctx.fillStyle = 'rgba(255, 66, 82, 0.52)'; ctx.fillRect(0, y - 1, endX, 2);
         } else {
-          ctx.fillStyle = l.col; ctx.fillRect(0, y - 5, VW - 82, 10);
-          ctx.fillStyle = '#fff8d4'; ctx.fillRect(0, y - 2, VW - 82, 4);
+          ctx.fillStyle = l.col; ctx.fillRect(0, y - 5, endX, 10);
+          ctx.fillStyle = '#fff8d4'; ctx.fillRect(0, y - 2, endX, 4);
         }
       }
 
@@ -397,7 +581,6 @@
 
       for (const d of drones) {
         const x = Math.round(d.x), y = Math.round(d.y);
-        // Chunky unshrunk arcade enemy drone
         ctx.fillStyle = '#120e16'; ctx.fillRect(x - 10, y - 7, 20, 14);
         ctx.fillStyle = d.flash > 0 ? '#fff' : '#4e5d75'; ctx.fillRect(x - 9, y - 6, 18, 12);
         ctx.fillStyle = '#7a8ea8'; ctx.fillRect(x - 8, y - 6, 16, 3);
@@ -449,6 +632,18 @@
     window.__GAME_DEBUG = {
       isReady: () => SquadRig.isReady() && bossesReady,
       setBoss: (idx) => { loadBoss(idx, false); render(); },
+      setDamageStage: (st) => {
+        loadBoss(bossIdx, false);
+        const pcts = [1.0, 0.80, 0.62, 0.44, 0.22, 0.0];
+        bossHp = bossMax * pcts[Math.min(5, st)];
+        checkBreakApart();
+        hitStop = 0;
+        for (let i = 0; i < 16; i++) step(1 / 60);
+        if (st === 4) {
+          lasers.push({ y: GY - 34, warn: 0, active: 0.4, col: currentBossDef().meta.beamCol, fromToppled: true });
+        }
+        render();
+      },
       demoSnap: () => { triggerBurst(); for (let i = 0; i < 8; i++) step(1 / 60); render(); },
     };
 
@@ -462,10 +657,5 @@
     });
   })();
   </script>
-<script>/* touch standard (gamepress TOUCH.md): block iOS pinch + double-tap zoom */
-addEventListener('gesturestart',function(e){e.preventDefault()});
-addEventListener('gesturechange',function(e){e.preventDefault()});
-addEventListener('dblclick',function(e){e.preventDefault()},{passive:false});
-</script>
 </body>
 </html>

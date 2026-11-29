@@ -140,17 +140,20 @@ def build_goliath():
     add(far_arm, plate(44, 34, [(2, 9), (12, 12), (12, 17), (2, 15)], AH, AM, AS))
     add(far_arm, plate(44, 34, [(2, 22), (12, 20), (12, 25), (2, 28)], AH, AM, AS))
 
-    # 3. Legs: massive stomping piston mecha legs with hazard knee-guards
-    legs = new_part(66, 56)
-    add(legs, plate(66, 56, [(12, 2), (26, 2), (24, 24), (10, 24)], MID, SH, DEEP))
-    add(legs, plate(66, 56, [(10, 22), (25, 22), (23, 45), (6, 45)], HI, MID, SH, DEEP))
-    add(legs, plate(66, 56, [(2, 43), (25, 43), (27, 53), (2, 53)], HI, MID, SH, DEEP))
-    add(legs, plate(66, 56, [(34, 2), (50, 2), (54, 26), (36, 26)], OH, OM, OS, DEEP))
-    add(legs, plate(66, 56, [(36, 24), (54, 24), (58, 45), (38, 45)], HI, MID, SH, DEEP))
-    add(legs, plate(66, 56, [(32, 43), (60, 43), (62, 53), (32, 53)], HI, MID, SH, DEEP))
-    add(legs, plate(66, 56, [(33, 18), (48, 18), (46, 29), (31, 29)], AH, AM, AS))
-    add(legs, plate(66, 56, [(8, 18), (20, 18), (19, 28), (7, 28)], AM, AS, DEEP))
-    add_rivets(legs, [(10, 48), (20, 48), (38, 48), (54, 48)], HI)
+    # 3a. Left (far/front-angled) leg + 3b. Right (near/back-bracing) leg — separately destructible!
+    leg_left = new_part(34, 56)
+    add(leg_left, plate(34, 56, [(12, 2), (26, 2), (24, 24), (10, 24)], MID, SH, DEEP))
+    add(leg_left, plate(34, 56, [(10, 22), (25, 22), (23, 45), (6, 45)], HI, MID, SH, DEEP))
+    add(leg_left, plate(34, 56, [(2, 43), (25, 43), (27, 53), (2, 53)], HI, MID, SH, DEEP))
+    add(leg_left, plate(34, 56, [(8, 18), (20, 18), (19, 28), (7, 28)], AM, AS, DEEP))
+    add_rivets(leg_left, [(10, 48), (20, 48)], HI)
+
+    leg_right = new_part(36, 56)
+    add(leg_right, plate(36, 56, [(6, 2), (22, 2), (26, 26), (8, 26)], OH, OM, OS, DEEP))
+    add(leg_right, plate(36, 56, [(8, 24), (26, 24), (30, 45), (10, 45)], HI, MID, SH, DEEP))
+    add(leg_right, plate(36, 56, [(4, 43), (32, 43), (34, 53), (4, 53)], HI, MID, SH, DEEP))
+    add(leg_right, plate(36, 56, [(5, 18), (20, 18), (18, 29), (3, 29)], AH, AM, AS))
+    add_rivets(leg_right, [(10, 48), (26, 48)], HI)
 
     # 4. Torso: broad V-tapered siege armor with recessed reactor bay & hazard trim
     torso = new_part(60, 56)
@@ -209,9 +212,9 @@ def build_goliath():
     add_rivets(near_arm, [(39, 18), (50, 18), (44, 22)], HI)
 
     return {
-        "parts": {"backpack": bp, "far_arm": far_arm, "legs": legs, "torso": torso, "core": core, "head": head, "near_arm": near_arm},
+        "parts": {"backpack": bp, "far_arm": far_arm, "leg_left": leg_left, "leg_right": leg_right, "torso": torso, "core": core, "head": head, "near_arm": near_arm},
         "layout": {
-            "backpack": [44, 14], "far_arm": [2, 44], "legs": [18, 68],
+            "backpack": [44, 14], "far_arm": [2, 44], "leg_left": [18, 68], "leg_right": [46, 68],
             "torso": [20, 28], "core": [30, 44], "head": [24, 4], "near_arm": [24, 44],
         },
         "armPivot": [46, 12],
@@ -238,11 +241,11 @@ def build_kraken():
     for sx in (8, 15, 22):
         d.rectangle([sx, 21, sx + 3, 24], fill=CH)
 
-    legs = new_part(66, 56)
-    # Biomechanical tentacle-fins & armored stabilizers
-    add(legs, plate(66, 56, [(10, 4), (30, 4), (24, 32), (4, 52), (2, 42), (14, 24)], PH, PM, PS, PD))
-    add(legs, plate(66, 56, [(32, 4), (54, 4), (62, 48), (48, 54), (38, 30)], PH, PM, PS, PD))
-    add(legs, plate(66, 56, [(22, 14), (40, 14), (44, 46), (28, 52), (18, 34)], CH, CM, CS, CD))
+    leg_left = new_part(34, 56)
+    add(leg_left, plate(34, 56, [(10, 4), (30, 4), (24, 32), (4, 52), (2, 42), (14, 24)], PH, PM, PS, PD))
+    leg_right = new_part(38, 56)
+    add(leg_right, plate(38, 56, [(4, 4), (26, 4), (34, 48), (20, 54), (10, 30)], PH, PM, PS, PD))
+    add(leg_right, plate(38, 56, [(0, 14), (16, 14), (20, 46), (4, 52)], CH, CM, CS, CD))
 
     torso = new_part(58, 54)
     add(torso, plate(58, 54, [(8, 8), (46, 6), (54, 26), (44, 46), (12, 46), (4, 26)], PH, PM, PS, PD))
@@ -276,9 +279,9 @@ def build_kraken():
     d.rectangle([2, 15, 7, 19], fill=EM); d.point((4, 16), fill=EL)
 
     return {
-        "parts": {"backpack": bp, "far_arm": far_arm, "legs": legs, "torso": torso, "core": core, "head": head, "near_arm": near_arm},
+        "parts": {"backpack": bp, "far_arm": far_arm, "leg_left": leg_left, "leg_right": leg_right, "torso": torso, "core": core, "head": head, "near_arm": near_arm},
         "layout": {
-            "backpack": [44, 10], "far_arm": [2, 46], "legs": [18, 66],
+            "backpack": [44, 10], "far_arm": [2, 46], "leg_left": [18, 66], "leg_right": [46, 66],
             "torso": [20, 26], "core": [30, 44], "head": [22, 2], "near_arm": [24, 46],
         },
         "armPivot": [46, 14],
@@ -305,14 +308,15 @@ def build_rex():
     add(far_arm, plate(38, 28, [(14, 6), (34, 6), (34, 18), (14, 20)], SM, SS, SD))
     add(far_arm, plate(38, 28, [(2, 12), (16, 10), (16, 20), (4, 22)], SH, SM, SS))
 
-    legs = new_part(66, 58)
-    # Powerful reverse-jointed dino legs with gleaming steel talons!
-    add(legs, plate(66, 58, [(10, 4), (28, 4), (22, 30), (8, 30)], RM, RS, RD))
-    add(legs, plate(66, 58, [(10, 28), (24, 28), (26, 48), (6, 48)], SH, SM, SS, SD))
-    add(legs, plate(66, 58, [(2, 46), (26, 46), (28, 55), (2, 55)], SH, SM, SS, SD))
-    add(legs, plate(66, 58, [(32, 2), (52, 4), (56, 30), (36, 30)], RH, RM, RS, RD))
-    add(legs, plate(66, 58, [(36, 28), (54, 28), (58, 48), (38, 48)], SH, SM, SS, SD))
-    add(legs, plate(66, 58, [(30, 46), (60, 46), (62, 55), (30, 55)], SH, SM, SS, SD))
+    leg_left = new_part(34, 58)
+    add(leg_left, plate(34, 58, [(10, 4), (28, 4), (22, 30), (8, 30)], RM, RS, RD))
+    add(leg_left, plate(34, 58, [(10, 28), (24, 28), (26, 48), (6, 48)], SH, SM, SS, SD))
+    add(leg_left, plate(34, 58, [(2, 46), (26, 46), (28, 55), (2, 55)], SH, SM, SS, SD))
+
+    leg_right = new_part(36, 58)
+    add(leg_right, plate(36, 58, [(4, 2), (24, 4), (28, 30), (8, 30)], RH, RM, RS, RD))
+    add(leg_right, plate(36, 58, [(8, 28), (26, 28), (30, 48), (10, 48)], SH, SM, SS, SD))
+    add(leg_right, plate(36, 58, [(2, 46), (32, 46), (34, 55), (2, 55)], SH, SM, SS, SD))
 
     torso = new_part(60, 54)
     add(torso, plate(60, 54, [(6, 12), (48, 6), (56, 28), (46, 46), (14, 46), (4, 28)], RH, RM, RS, RD))
@@ -352,9 +356,9 @@ def build_rex():
     d.rectangle([4, 14, 9, 17], fill=AM); d.rectangle([4, 19, 9, 22], fill=AM)
 
     return {
-        "parts": {"backpack": bp, "far_arm": far_arm, "legs": legs, "torso": torso, "core": core, "head": head, "near_arm": near_arm},
+        "parts": {"backpack": bp, "far_arm": far_arm, "leg_left": leg_left, "leg_right": leg_right, "torso": torso, "core": core, "head": head, "near_arm": near_arm},
         "layout": {
-            "backpack": [44, 12], "far_arm": [4, 46], "legs": [18, 66],
+            "backpack": [44, 12], "far_arm": [4, 46], "leg_left": [18, 66], "leg_right": [46, 66],
             "torso": [20, 28], "core": [30, 46], "head": [12, 2], "near_arm": [24, 44],
         },
         "armPivot": [46, 14],
@@ -382,13 +386,16 @@ def build_hive():
     add(far_arm, plate(44, 28, [(2, 10), (36, 8), (38, 18), (4, 18)], WM, WS, WD))
     ImageDraw.Draw(far_arm).rectangle([2, 12, 7, 16], fill=MH)
 
-    # Hovering thruster nacelle pod instead of ground legs!
-    legs = new_part(64, 52)
-    add(legs, plate(64, 52, [(14, 4), (48, 4), (54, 26), (40, 38), (22, 38), (10, 26)], WH, WM, WS, WD))
-    d = ImageDraw.Draw(legs)
-    for tx in (18, 30, 42):
-        d.rectangle([tx, 38, tx + 6, 46], fill=MM)
-        d.rectangle([tx + 1, 39, tx + 5, 43], fill=MH)
+    # Split hovering thruster nacelles (left + right pods)
+    leg_left = new_part(30, 52)
+    add(leg_left, plate(30, 52, [(8, 4), (28, 4), (28, 36), (14, 38), (4, 24)], WH, WM, WS, WD))
+    ImageDraw.Draw(leg_left).rectangle([12, 38, 19, 46], fill=MM)
+    ImageDraw.Draw(leg_left).rectangle([13, 39, 18, 43], fill=MH)
+
+    leg_right = new_part(32, 52)
+    add(leg_right, plate(32, 52, [(2, 4), (24, 4), (28, 26), (16, 38), (2, 36)], WH, WM, WS, WD))
+    ImageDraw.Draw(leg_right).rectangle([10, 38, 18, 46], fill=MM)
+    ImageDraw.Draw(leg_right).rectangle([11, 39, 17, 43], fill=MH)
 
     torso = new_part(58, 56)
     add(torso, plate(58, 56, [(10, 6), (46, 6), (54, 28), (44, 48), (12, 48), (4, 28)], WH, WM, WS, WD))
@@ -417,9 +424,9 @@ def build_hive():
     ImageDraw.Draw(near_arm).rectangle([2, 14, 7, 18], fill=MH)
 
     return {
-        "parts": {"backpack": bp, "far_arm": far_arm, "legs": legs, "torso": torso, "core": core, "head": head, "near_arm": near_arm},
+        "parts": {"backpack": bp, "far_arm": far_arm, "leg_left": leg_left, "leg_right": leg_right, "torso": torso, "core": core, "head": head, "near_arm": near_arm},
         "layout": {
-            "backpack": [42, 6], "far_arm": [2, 42], "legs": [18, 68],
+            "backpack": [42, 6], "far_arm": [2, 42], "leg_left": [22, 68], "leg_right": [48, 68],
             "torso": [20, 26], "core": [30, 44], "head": [22, 4], "near_arm": [24, 46],
         },
         "armPivot": [46, 14],
@@ -446,13 +453,14 @@ def build_shogun():
     add(far_arm, plate(46, 34, [(2, 14), (26, 10), (28, 18), (2, 18)], RH, RM, GS))
     add(far_arm, plate(46, 34, [(24, 8), (42, 8), (42, 22), (24, 22)], LH, LM, LS, LD))
 
-    legs = new_part(66, 56)
-    # Layered samurai kusazuri armor greaves with gold trim
-    add(legs, plate(66, 56, [(10, 2), (28, 2), (26, 46), (6, 46)], LH, LM, LS, LD))
-    add(legs, plate(66, 56, [(2, 44), (26, 44), (28, 54), (2, 54)], GH, GM, GS))
-    add(legs, plate(66, 56, [(32, 2), (52, 2), (56, 46), (36, 46)], LH, LM, LS, LD))
-    add(legs, plate(66, 56, [(30, 44), (58, 44), (60, 54), (30, 54)], GH, GM, GS))
-    add(legs, plate(66, 56, [(33, 18), (50, 18), (48, 26), (32, 26)], GH, GM, GS))
+    leg_left = new_part(34, 56)
+    add(leg_left, plate(34, 56, [(10, 2), (28, 2), (26, 46), (6, 46)], LH, LM, LS, LD))
+    add(leg_left, plate(34, 56, [(2, 44), (26, 44), (28, 54), (2, 54)], GH, GM, GS))
+
+    leg_right = new_part(36, 56)
+    add(leg_right, plate(36, 56, [(4, 2), (24, 2), (28, 46), (8, 46)], LH, LM, LS, LD))
+    add(leg_right, plate(36, 56, [(2, 44), (30, 44), (32, 54), (2, 54)], GH, GM, GS))
+    add(leg_right, plate(36, 56, [(5, 18), (22, 18), (20, 26), (4, 26)], GH, GM, GS))
 
     torso = new_part(60, 54)
     add(torso, plate(60, 54, [(6, 8), (48, 6), (54, 26), (46, 44), (12, 44), (4, 26)], LH, LM, LS, LD))
@@ -492,9 +500,9 @@ def build_shogun():
     d.rectangle([2, 17, 8, 21], fill=RM); d.point((4, 18), fill=RH)
 
     return {
-        "parts": {"backpack": bp, "far_arm": far_arm, "legs": legs, "torso": torso, "core": core, "head": head, "near_arm": near_arm},
+        "parts": {"backpack": bp, "far_arm": far_arm, "leg_left": leg_left, "leg_right": leg_right, "torso": torso, "core": core, "head": head, "near_arm": near_arm},
         "layout": {
-            "backpack": [42, 10], "far_arm": [0, 44], "legs": [18, 68],
+            "backpack": [42, 10], "far_arm": [0, 44], "leg_left": [18, 68], "leg_right": [46, 68],
             "torso": [20, 28], "core": [30, 46], "head": [18, 2], "near_arm": [24, 44],
         },
         "armPivot": [46, 14],
@@ -505,7 +513,7 @@ def build_shogun():
 
 def composite_boss(b: dict) -> Image.Image:
     im = Image.new("RGBA", (110, 128), (22, 13, 28, 255))
-    order = ["backpack", "far_arm", "legs", "torso", "core", "head", "near_arm"]
+    order = ["backpack", "far_arm", "leg_left", "leg_right", "torso", "core", "head", "near_arm"]
     for k in order:
         x, y = b["layout"][k]
         im.alpha_composite(b["parts"][k], (x, y))

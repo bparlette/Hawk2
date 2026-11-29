@@ -121,6 +121,15 @@ async function run() {
           fs.writeFileSync(path.join(STILLS_DIR, `megaboss-${b + 1}.png`), Buffer.from(shot.data, 'base64'));
           console.log('Captured megaboss-' + (b + 1) + '.png');
         }
+        // Capture 5-stage BREAK APART! destruction sequence on Iron Goliath
+        await cdp.send('Runtime.evaluate', { expression: 'window.__GAME_DEBUG.setBoss(0);' });
+        for (let st = 1; st <= 5; st++) {
+          await cdp.send('Runtime.evaluate', { expression: `window.__GAME_DEBUG.setDamageStage(${st});` });
+          await new Promise((r) => setTimeout(r, 90));
+          const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+          fs.writeFileSync(path.join(STILLS_DIR, `break-stage-${st}.png`), Buffer.from(shot.data, 'base64'));
+          console.log('Captured break-stage-' + st + '.png');
+        }
       }
     }
 
