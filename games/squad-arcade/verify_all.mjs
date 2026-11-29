@@ -113,6 +113,15 @@ async function run() {
       const { data } = await cdp.send('Page.captureScreenshot', { format: 'png' });
       fs.writeFileSync(path.join(STILLS_DIR, outPng), Buffer.from(data, 'base64'));
       console.log('Verified & captured', outPng);
+      if (file === '04-kaiju-rush.html') {
+        for (let b = 0; b < 5; b++) {
+          await cdp.send('Runtime.evaluate', { expression: `window.__GAME_DEBUG.setBoss(${b}); window.__GAME_DEBUG.demoSnap();` });
+          await new Promise((r) => setTimeout(r, 110));
+          const shot = await cdp.send('Page.captureScreenshot', { format: 'png' });
+          fs.writeFileSync(path.join(STILLS_DIR, `megaboss-${b + 1}.png`), Buffer.from(shot.data, 'base64'));
+          console.log('Captured megaboss-' + (b + 1) + '.png');
+        }
+      }
     }
 
     if (cdp.errors.length > 0) {

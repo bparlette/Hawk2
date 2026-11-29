@@ -446,15 +446,44 @@
     };
   }
 
+  function drawPalm(ctx, bx, by, h, flip) {
+    // Detailed 3-tone 16-bit tropical palm frond cluster framing foreground
+    const f = flip ? -1 : 1;
+    // Trunk
+    for (let i = 0; i < h; i++) {
+      const tx = bx + Math.round(Math.sin(i * 0.08) * 3 * f);
+      ctx.fillStyle = '#121814'; ctx.fillRect(tx - 2, by - i, 5, 1);
+      ctx.fillStyle = i % 3 === 0 ? '#4e3b2a' : '#36281c'; ctx.fillRect(tx - 1, by - i, 3, 1);
+    }
+    const cx = bx + Math.round(Math.sin(h * 0.08) * 3 * f);
+    const cy = by - h;
+    // 5 lush arching palm fronds
+    const fronds = [
+      [-18, -6, -24, 4], [-12, -14, -18, -6], [0, -16, 4, -10],
+      [14, -12, 22, -2], [18, -4, 24, 8],
+    ];
+    for (const [dx1, dy1, dx2, dy2] of fronds) {
+      for (let s = 0; s <= 10; s++) {
+        const t = s / 10;
+        const x = Math.round(cx + (dx1 * (1 - t) + dx2 * t) * t * f);
+        const y = Math.round(cy + dy1 * t + (dy2 - dy1) * t * t);
+        const w = s < 8 ? 3 : 2;
+        ctx.fillStyle = '#0e1a14'; ctx.fillRect(x - 1, y - 1, w + 2, 4);
+        ctx.fillStyle = s < 5 ? '#3e783c' : '#28522c'; ctx.fillRect(x, y, w, 2);
+        if (s < 6) { ctx.fillStyle = '#68a64c'; ctx.fillRect(x, y, w, 1); }
+      }
+    }
+  }
+
   function drawBackdrop(ctx, vw, vh, groundY, theme, scrollX, time) {
     scrollX = scrollX || 0;
     const isJungle = theme === 'jungle';
     const isBoss = theme === 'boss';
     const bands = isJungle
-      ? ['#142424', '#1d3632', '#294a3e', '#46684a', '#7c8452']
+      ? ['#0d1c22', '#142a2e', '#1d3c3a', '#2b5244', '#4b6c4c', '#7c8a56']
       : isBoss
-      ? ['#1a0d1c', '#2c142a', '#441c34', '#6b293c', '#a8443e']
-      : ['#12162b', '#1a2240', '#253156', '#3a466b', '#665470', '#a8695e'];
+      ? ['#0d0e20', '#161730', '#221f3f', '#35264c', '#563154', '#864252', '#bd6450']
+      : ['#0c1124', '#131b36', '#1c284d', '#293963', '#444b72', '#785a72', '#b87662'];
 
     const bh = Math.ceil(groundY / bands.length);
     for (let i = 0; i < bands.length; i++) {
@@ -462,53 +491,100 @@
       ctx.fillRect(0, i * bh, vw, bh + 1);
     }
 
-    // Sunset disc
-    const sx = Math.round(vw * 0.76), sy = Math.round(groundY * 0.34);
-    ctx.fillStyle = isBoss ? '#ff5844' : '#f8a846';
-    ctx.fillRect(sx - 9, sy - 11, 18, 22);
-    ctx.fillRect(sx - 11, sy - 9, 22, 18);
-    ctx.fillStyle = isBoss ? '#ffbe68' : '#ffe28a';
-    ctx.fillRect(sx - 6, sy - 8, 12, 16);
-    ctx.fillRect(sx - 8, sy - 6, 16, 12);
+    // Crisp twinkling night stars in upper sky
+    for (let i = 0; i < 36; i++) {
+      const sx = ((i * 67 + 19) % vw);
+      const sy = ((i * 29 + 7) % Math.max(24, Math.floor(groundY * 0.44)));
+      const tw = Math.sin((time || 0) * 3 + i * 1.7) > 0.35;
+      ctx.fillStyle = tw ? '#fff4d4' : '#7a8eb8';
+      ctx.fillRect(sx, sy, 1, 1);
+    }
 
-    // Parallax skyline / jungle silhouettes
-    const parallax = ((scrollX * 0.25) % 240 + 240) % 240;
-    for (let rep = -1; rep <= Math.ceil(vw / 240) + 1; rep++) {
-      const base = rep * 240 - parallax;
-      for (let i = 0; i < 8; i++) {
-        const tx = Math.round(base + i * 30);
-        const th = 26 + ((i * 19 + 7) % 34);
-        const tw = 22;
+    // Sunset / Moon disc with scanline cloud cuts
+    const sx = Math.round(vw * 0.72), sy = Math.round(groundY * 0.30);
+    ctx.fillStyle = isBoss ? '#ff6848' : '#f8a846';
+    ctx.fillRect(sx - 10, sy - 12, 20, 24);
+    ctx.fillRect(sx - 12, sy - 10, 24, 20);
+    ctx.fillStyle = isBoss ? '#ffd27a' : '#ffe694';
+    ctx.fillRect(sx - 7, sy - 9, 14, 18);
+    ctx.fillRect(sx - 9, sy - 7, 18, 14);
+    ctx.fillStyle = bands[2];
+    ctx.fillRect(sx - 13, sy + 3, 26, 2);
+    ctx.fillRect(sx - 11, sy + 7, 22, 1);
+
+    // Far hazy mountain / megastructure silhouette layer
+    const farOff = ((scrollX * 0.12) % 280 + 280) % 280;
+    for (let rep = -1; rep <= Math.ceil(vw / 280) + 1; rep++) {
+      const base = rep * 280 - farOff;
+      for (let i = 0; i < 10; i++) {
+        const tx = Math.round(base + i * 28);
+        const th = 52 + ((i * 23 + 11) % 56);
+        const tw = 24;
         if (tx + tw < 0 || tx > vw) continue;
-        ctx.fillStyle = isJungle ? '#182b24' : (isBoss ? '#22101e' : '#181e32');
+        ctx.fillStyle = isBoss ? '#221a34' : '#1b223d';
         ctx.fillRect(tx, groundY - th, tw, th);
-        ctx.fillStyle = isJungle ? '#243e30' : (isBoss ? '#34192a' : '#232c46');
+        // Rooftop spire / antenna
+        if (i % 2 === 0) {
+          ctx.fillRect(tx + 10, groundY - th - 12, 2, 12);
+          ctx.fillStyle = '#ff4252';
+          ctx.fillRect(tx + 10, groundY - th - 13, 2, 2);
+        }
+      }
+    }
+
+    // Mid-ground detailed cyberpunk/ruin city skyline with lit window grids
+    const parallax = ((scrollX * 0.25) % 260 + 260) % 260;
+    for (let rep = -1; rep <= Math.ceil(vw / 260) + 1; rep++) {
+      const base = rep * 260 - parallax;
+      for (let i = 0; i < 9; i++) {
+        const tx = Math.round(base + i * 29);
+        const th = 32 + ((i * 19 + 7) % 54);
+        const tw = 22 + (i % 3) * 4;
+        if (tx + tw < 0 || tx > vw) continue;
+        ctx.fillStyle = isJungle ? '#14241e' : (isBoss ? '#161124' : '#12182b');
+        ctx.fillRect(tx, groundY - th, tw, th);
+        ctx.fillStyle = isJungle ? '#1f362a' : (isBoss ? '#261c3a' : '#1e2844');
         ctx.fillRect(tx, groundY - th, 2, th);
+        ctx.fillRect(tx, groundY - th, tw, 2);
         if (!isJungle) {
-          for (let wy = groundY - th + 5; wy < groundY - 12; wy += 6) {
-            if ((i + wy) % 3 === 0) {
-              ctx.fillStyle = (i * wy) % 5 === 0 ? '#3a8690' : '#9c6e34';
-              ctx.fillRect(tx + 5, wy, 2, 2);
-              ctx.fillRect(tx + 12, wy, 2, 2);
+          for (let wy = groundY - th + 6; wy < groundY - 10; wy += 5) {
+            for (let wx = tx + 4; wx < tx + tw - 4; wx += 4) {
+              if (((wx * 7 + wy * 3 + i) % 5) < 2) {
+                ctx.fillStyle = ((wx + wy) % 7 === 0) ? '#54c8d8' : '#e6a84c';
+                ctx.fillRect(wx, wy, 2, 2);
+              }
             }
           }
         }
       }
     }
 
+    // Lush foreground jungle palm fronds framing lower edges (like the concept shot!)
+    if (vw >= 220) {
+      drawPalm(ctx, 10, groundY + 4, 34, false);
+      drawPalm(ctx, vw - 12, groundY + 4, 30, true);
+      // Low tropical fern bushes along horizon
+      for (let fx = 6; fx < vw; fx += 34) {
+        const fy = groundY - 2;
+        ctx.fillStyle = '#0e1a14'; ctx.fillRect(fx - 1, fy - 7, 16, 8);
+        ctx.fillStyle = '#244a2a'; ctx.fillRect(fx, fy - 6, 14, 6);
+        ctx.fillStyle = '#48823c'; ctx.fillRect(fx + 2, fy - 6, 10, 2);
+      }
+    }
+
     // Ground catwalk / jungle floor
     if (groundY < vh) {
-      ctx.fillStyle = isJungle ? '#17221d' : '#0f1421';
+      ctx.fillStyle = isJungle ? '#14201a' : '#0c101c';
       ctx.fillRect(0, groundY, vw, vh - groundY);
-      ctx.fillStyle = isJungle ? '#3a5232' : '#263246';
-      ctx.fillRect(0, groundY, vw, 7);
-      ctx.fillStyle = isJungle ? '#6c8c42' : '#536988';
+      ctx.fillStyle = isJungle ? '#3a5232' : '#243044';
+      ctx.fillRect(0, groundY, vw, 8);
+      ctx.fillStyle = isJungle ? '#6c8c42' : '#587296';
       ctx.fillRect(0, groundY, vw, 2);
       const tileOff = ((scrollX) % 12 + 12) % 12;
       for (let x = -tileOff; x < vw + 12; x += 12) {
-        ctx.fillStyle = isJungle ? '#263824' : '#182030';
+        ctx.fillStyle = isJungle ? '#263824' : '#161e2e';
         ctx.fillRect(Math.round(x), groundY + 3, 6, 3);
-        ctx.fillStyle = isBoss ? '#ff4a44' : (isJungle ? '#88b04b' : '#5ae0d8');
+        ctx.fillStyle = isBoss ? '#ff5848' : (isJungle ? '#88b04b' : '#5ce0f6');
         ctx.fillRect(Math.round(x + 2), groundY + 7, 2, 1);
       }
     }

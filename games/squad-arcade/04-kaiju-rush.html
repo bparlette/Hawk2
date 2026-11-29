@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
   <link rel="icon" href="data:," />
-  <title>04 · Kaiju Mega-Boss Hive-Mind Rush</title>
+  <title>04 · Kaiju Mega-Boss Rush (5 Articulated Bosses)</title>
   <link rel="stylesheet" href="./engine/arcade.css" />
 </head>
 <body>
@@ -12,12 +12,12 @@
   <div class="hud-top">
     <div class="bar">
       <a class="btn" href="./index.html">◀ ARCADE</a>
-      <span class="badge">04 · KAIJU RUSH</span>
+      <span class="badge" id="boss-name" style="color:#ffe494">IRON GOLIATH</span>
       <span class="score-text" id="hud-lives">SQUAD 8</span>
     </div>
     <div class="bar">
-      <span class="badge" style="color:#ff6470">BOSS HP</span>
       <div class="boss-bar-wrap"><div class="boss-bar-fill" id="boss-fill"></div></div>
+      <button class="btn cyan" id="btn-next-boss" title="Switch Mega-Boss">NEXT BOSS ▶</button>
       <button class="btn" id="btn-restart">↻</button>
     </div>
   </div>
@@ -36,13 +36,15 @@
 
   <script src="./engine/roster-data.js"></script>
   <script src="./engine/squad-rig.js"></script>
+  <script src="./bosses/boss-data.js"></script>
   <script>
   (() => {
     const stage = document.getElementById('stage');
     const sctx = stage.getContext('2d', { alpha: false });
     const vc = document.createElement('canvas');
     const ctx = vc.getContext('2d', { alpha: false });
-    const VW = 200, VH = 240, GY = 212;
+    const VW = 296, VH = 372, GY = 326;
+    const BOSS_SCALE = 1.35;
     vc.width = VW; vc.height = VH;
     ctx.imageSmoothingEnabled = false;
 
@@ -54,15 +56,40 @@
     }
     window.addEventListener('resize', resize); resize();
 
+    // Decode all 5 articulated Mega-Boss sprite sets
+    const bossSprites = {};
+    let bossesReady = false;
+    function loadBossSprites() {
+      const all = window.MEGA_BOSSES || {};
+      const ps = [];
+      for (const bid of Object.keys(all)) {
+        bossSprites[bid] = {};
+        for (const [k, uri] of Object.entries(all[bid].parts)) {
+          ps.push(new Promise((res) => {
+            const im = new Image();
+            im.onload = () => { bossSprites[bid][k] = im; res(); };
+            im.onerror = () => res();
+            im.src = uri;
+          }));
+        }
+      }
+      return Promise.all(ps).then(() => { bossesReady = true; });
+    }
+
     const CAST = ['ranger', 'roo', 'bones', 'chonk', 'shark', 'glitch', 'paws', 'fox'];
+    const BOSS_IDS = window.MEGA_BOSS_IDS || ['goliath'];
+    let bossIdx = 0;
     let squad = [], shots = [], drones = [], lasers = [], parts = [], capsule = null;
-    let mode = 'stack', focusY = 128, bossHp = 420, bossMax = 420, bossFlash = 0, bossPhase = 0;
+    let mode = 'stack', focusY = 218, bossHp = 440, bossMax = 440, bossFlash = 0, bossPhase = 0, bossRecoil = 0;
     let time = 0, shake = 0, laserT = 2.6, droneT = 1.8, burstCd = 0, bannerT = 0;
     const keys = { up: false, down: false };
 
+    function currentBossId() { return BOSS_IDS[bossIdx % BOSS_IDS.length]; }
+    function currentBossDef() { return window.MEGA_BOSSES[currentBossId()]; }
+
     function showBanner(msg) {
       const el = document.getElementById('banner');
-      el.textContent = msg; el.classList.add('show'); bannerT = 1.6;
+      el.textContent = msg; el.classList.add('show'); bannerT = 1.8;
     }
 
     function setMode(m) {
@@ -71,14 +98,26 @@
       document.getElementById('btn-scatter').classList.toggle('pressed', m === 'scatter');
     }
 
+    function loadBoss(idx, announce = false) {
+      bossIdx = ((idx % BOSS_IDS.length) + BOSS_IDS.length) % BOSS_IDS.length;
+      const def = currentBossDef();
+      bossMax = def.meta.hp;
+      bossHp = bossMax;
+      bossFlash = 0; bossRecoil = 0;
+      lasers = [];
+      document.getElementById('boss-name').textContent = `${bossIdx + 1}/5 ${def.meta.name}`;
+      if (announce) showBanner(`WARNING: ${def.meta.name} (${def.meta.sub})!`);
+    }
+
     function reset() {
-      squad = CAST.map((fid, i) => SquadRig.createActor(fid, 24 + (i % 2) * 26, 76 + Math.floor(i / 2) * 38));
+      squad = CAST.map((fid, i) => SquadRig.createActor(fid, 26 + (i % 2) * 30, 148 + Math.floor(i / 2) * 44));
       shots = []; drones = []; lasers = []; parts = [];
-      bossHp = bossMax; bossFlash = 0; laserT = 2.4; droneT = 1.4; burstCd = 0;
-      capsule = { x: 98, y: 102, fid: 'capy', hp: 4, phase: 0 };
-      drones.push({ x: 158, y: 112, vx: -16, hp: 5, flash: 0, phase: 0 });
-      drones.push({ x: 168, y: 156, vx: -14, hp: 5, flash: 0, phase: 2 });
+      laserT = 2.4; droneT = 1.4; burstCd = 0;
+      capsule = { x: 132, y: 158, fid: 'capy', hp: 4, phase: 0 };
+      drones.push({ x: 196, y: 176, vx: -18, hp: 5, flash: 0, phase: 0 });
+      drones.push({ x: 208, y: 238, vx: -15, hp: 5, flash: 0, phase: 2 });
       setMode('stack');
+      loadBoss(bossIdx, false);
     }
 
     function burstFx(x, y, col, n) {
@@ -100,31 +139,44 @@
       SquadRig.sfx.explode(true);
     }
 
+    function getBossOrigin() {
+      const def = currentBossDef();
+      const hover = def.meta.name === 'HIVE-MOTHER' || def.meta.name === 'KRAKEN-9';
+      const bobY = hover ? Math.round(Math.sin(bossPhase * 2.2) * 6) : 0;
+      return { x: VW - 134, y: GY - Math.round(124 * BOSS_SCALE) + bobY };
+    }
+
     function step(dt) {
       time += dt; bossPhase += dt;
       bossFlash = Math.max(0, bossFlash - dt);
+      bossRecoil = Math.max(0, bossRecoil - dt * 18);
       shake = Math.max(0, shake - dt * 15);
       burstCd = Math.max(0, burstCd - dt);
       if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) document.getElementById('banner').classList.remove('show'); }
 
-      if (keys.up) focusY = Math.max(66, focusY - 88 * dt);
-      if (keys.down) focusY = Math.min(204, focusY + 88 * dt);
+      if (keys.up) focusY = Math.max(122, focusY - 105 * dt);
+      if (keys.down) focusY = Math.min(312, focusY + 105 * dt);
 
-      // Boss weak-point core position
-      const bossX = 172;
-      const weakY = 92 + Math.sin(bossPhase * 1.4) * 18;
+      const def = currentBossDef();
+      const bo = getBossOrigin();
+      const coreX = bo.x + def.coreRel[0] * BOSS_SCALE;
+      const coreY = bo.y + def.coreRel[1] * BOSS_SCALE;
 
-      // Hive-mind formation: STACK clusters tightly to focus-fire weak point; SCATTER spreads across ledges to dodge sweeping lasers!
+      // Damage smoke when boss < 50% HP
+      if (bossHp < bossMax * 0.5 && Math.random() < 0.25) {
+        parts.push({ x: coreX + (Math.random() - 0.5) * 34, y: coreY - 16, vx: -8, vy: -20 - Math.random() * 16, col: '#565c6c', life: 0.45, sz: 2 });
+      }
+
       squad.forEach((a, i) => {
-        const tx = mode === 'stack' ? (26 + (i % 2) * 20) : (20 + (i % 2) * 34);
+        const tx = mode === 'stack' ? (28 + (i % 2) * 26) : (22 + (i % 2) * 44);
         const ty = mode === 'stack'
-          ? SquadRig.clamp(focusY + (Math.floor(i / 2) - 1.5) * 16, 66, 206)
-          : (68 + (i / Math.max(1, squad.length - 1)) * 138);
+          ? SquadRig.clamp(focusY + (Math.floor(i / 2) - 1.5) * 22, 128, 314)
+          : (132 + (i / Math.max(1, squad.length - 1)) * 182);
         a.x = SquadRig.lerp(a.x, tx, Math.min(1, dt * 8));
         a.y = SquadRig.lerp(a.y, ty, Math.min(1, dt * 8));
         a.onGround = true;
 
-        const dx = bossX - a.x, dy = weakY - (a.y - 20);
+        const dx = coreX - a.x, dy = coreY - (a.y - 20);
         const deg = SquadRig.clamp(Math.atan2(-dy, Math.max(8, dx)) * (180 / Math.PI), -35, 52);
         a.aimDeg = SquadRig.lerp(a.aimDeg, deg, Math.min(1, dt * 16));
         SquadRig.stepActor(a, dt, a.y, time);
@@ -134,29 +186,24 @@
           a.fireCd = cfg.cd * 1.25;
           a.recoil = cfg.recoil * 0.85;
           const m = SquadRig.getMuzzle(a, time);
-          shots.push({ x: m.x, y: m.y, vx: m.vx * cfg.spd, vy: m.vy * cfg.spd, col: cfg.color, core: cfg.core, dmg: cfg.dmg, life: 1.0 });
+          shots.push({ x: m.x, y: m.y, vx: m.vx * cfg.spd, vy: m.vy * cfg.spd, col: cfg.color, core: cfg.core, dmg: cfg.dmg, life: 1.2 });
         }
       });
 
-      // Boss sweeping laser warning -> fire
       laserT -= dt;
       if (laserT <= 0) {
-        laserT = 3.2;
-        lasers.push({ y: 74 + Math.random() * 116, warn: 0.9, active: 0.55 });
+        laserT = 3.0;
+        lasers.push({ y: 136 + Math.random() * 160, warn: 0.85, active: 0.55, col: def.meta.beamCol });
       }
       for (let i = lasers.length - 1; i >= 0; i--) {
         const l = lasers[i];
         if (l.warn > 0) l.warn -= dt;
         else {
+          if (l.active === 0.55) bossRecoil = 5.5;
           l.active -= dt;
           if (l.active > 0) {
             shake = Math.max(shake, 1.4);
-            // Hits stacked squad if they didn't scatter/dodge!
-            for (let j = squad.length - 1; j >= 0; j--) {
-              if (Math.abs((squad[j].y - 16) - l.y) < 10 && squad.length > 2) {
-                squad[j].flash = 0.2;
-              }
-            }
+            for (const a of squad) { if (Math.abs((a.y - 16) - l.y) < 12) a.flash = 0.16; }
           } else lasers.splice(i, 1);
         }
       }
@@ -164,7 +211,7 @@
       droneT -= dt;
       if (droneT <= 0) {
         droneT = 2.0;
-        drones.push({ x: 162, y: 74 + Math.random() * 110, vx: -18, hp: 5, flash: 0, phase: Math.random() * 6 });
+        drones.push({ x: bo.x + 12, y: 128 + Math.random() * 160, vx: -20, hp: 5, flash: 0, phase: Math.random() * 6 });
       }
       for (let i = drones.length - 1; i >= 0; i--) {
         const d = drones[i];
@@ -174,19 +221,18 @@
 
       if (capsule) {
         capsule.phase += dt * 3;
-        capsule.y = 102 + Math.sin(capsule.phase) * 6;
+        capsule.y = 158 + Math.sin(capsule.phase) * 7;
       }
 
-      // Shots vs Boss, Drones, and Rescue Capsule
       for (let i = shots.length - 1; i >= 0; i--) {
         const s = shots[i];
         s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
         let hit = false;
 
-        if (capsule && Math.abs(s.x - capsule.x) < 12 && Math.abs(s.y - capsule.y) < 15) {
+        if (capsule && Math.abs(s.x - capsule.x) < 13 && Math.abs(s.y - capsule.y) < 16) {
           capsule.hp -= 1; hit = true; burstFx(s.x, s.y, '#5ce0f6', 4);
           if (capsule.hp <= 0) {
-            squad.push(SquadRig.createActor(capsule.fid, 38, focusY));
+            squad.push(SquadRig.createActor(capsule.fid, 44, focusY));
             SquadRig.sfx.rescue();
             showBanner(`NEW MEMBER: ${SquadRig.ROSTER[capsule.fid].name}!`);
             capsule = null;
@@ -195,22 +241,21 @@
         if (!hit) {
           for (let j = drones.length - 1; j >= 0; j--) {
             const d = drones[j];
-            if (Math.abs(s.x - d.x) < 10 && Math.abs(s.y - d.y) < 10) {
+            if (Math.abs(s.x - d.x) < 11 && Math.abs(s.y - d.y) < 11) {
               d.hp -= s.dmg; d.flash = 0.1; hit = true; burstFx(s.x, s.y, s.col, 4);
               if (d.hp <= 0) { burstFx(d.x, d.y, '#ffba38', 12); SquadRig.sfx.explode(false); drones.splice(j, 1); }
               break;
             }
           }
         }
-        if (!hit && s.x >= bossX - 18 && s.y > 32 && s.y < 208) {
-          const isCrit = Math.abs(s.y - weakY) < 18;
-          bossHp -= s.dmg * (isCrit ? 1.8 : 0.7);
-          bossFlash = 0.08; hit = true;
-          burstFx(s.x, s.y, isCrit ? '#ffba38' : s.col, isCrit ? 6 : 3);
+        if (!hit && s.x >= bo.x + 24 && s.y > bo.y + 8 && s.y < bo.y + 122 * BOSS_SCALE) {
+          const isCrit = Math.hypot(s.x - coreX, s.y - coreY) < 22;
+          bossHp -= s.dmg * (isCrit ? 1.85 : 0.7);
+          bossFlash = 0.06; hit = true;
+          burstFx(s.x, s.y, isCrit ? '#ffda68' : s.col, isCrit ? 6 : 3);
           if (bossHp <= 0) {
-            burstFx(bossX, weakY, '#ffba38', 28); SquadRig.sfx.explode(true);
-            showBanner('KAIJU MECH DESTROYED! NEXT BOSS!');
-            bossMax += 150; bossHp = bossMax;
+            burstFx(coreX, coreY, '#ffba38', 30); SquadRig.sfx.explode(true); shake = 4.5;
+            loadBoss(bossIdx + 1, true);
           }
         }
         if (hit || s.life <= 0 || s.x > VW + 10 || s.y < -10 || s.y > VH + 10) shots.splice(i, 1);
@@ -225,53 +270,122 @@
       document.getElementById('boss-fill').style.width = `${Math.max(0, (bossHp / bossMax) * 100)}%`;
     }
 
-    function drawKaijuBoss() {
-      const bx = 166, by = Math.round(44 + Math.sin(bossPhase * 1.4) * 14);
-      const col = bossFlash > 0 ? '#ffffff' : '#4a5464';
-      const dark = bossFlash > 0 ? '#ffd2a8' : '#2a303c';
-      // Giant articulated 16-bit Kaiju Mech Boss looming on right!
-      ctx.fillStyle = '#120e16'; ctx.fillRect(bx - 12, by, 46, 150);
-      // Legs & torso
-      ctx.fillStyle = dark; ctx.fillRect(bx - 4, by + 90, 16, 60); ctx.fillRect(bx + 16, by + 90, 16, 60);
-      ctx.fillStyle = col; ctx.fillRect(bx - 10, by + 26, 42, 68);
-      // Shoulder pauldron
-      ctx.fillStyle = '#68768a'; ctx.fillRect(bx - 14, by + 20, 22, 18);
-      // Head & glowing red visor eyes
-      ctx.fillStyle = col; ctx.fillRect(bx - 2, by + 2, 26, 22);
-      ctx.fillStyle = '#ff3242'; ctx.fillRect(bx + 1, by + 10, 6, 4); ctx.fillRect(bx + 11, by + 10, 6, 4);
-      // Glowing weak-point chest reactor!
-      const coreY = by + 48;
-      ctx.fillStyle = '#120e16'; ctx.fillRect(bx - 6, coreY - 8, 18, 16);
-      ctx.fillStyle = '#ff8828'; ctx.fillRect(bx - 4, coreY - 6, 14, 12);
-      ctx.fillStyle = '#fff0a8'; ctx.fillRect(bx - 1, coreY - 3, 8, 6);
+    function drawArticulatedBoss() {
+      if (!bossesReady) return;
+      const bid = currentBossId();
+      const def = currentBossDef();
+      const sp = bossSprites[bid];
+      if (!sp) return;
+      const bo = getBossOrigin();
+      const lay = def.layout;
+      ctx.save();
+      ctx.translate(bo.x, bo.y);
+      ctx.scale(BOSS_SCALE, BOSS_SCALE);
+
+      // Pixel-rounded per-part breathing phases
+      const bwTorso = Math.round(Math.sin(time * 2.2) * 1.2);
+      const bwHead = Math.round(Math.sin(time * 2.2 + 0.6) * 1.4);
+      const bwBack = Math.round(Math.sin(time * 2.2 - 0.5) * 1.6);
+      const bwArm = Math.round(Math.sin(time * 2.2 + 0.3) * 1.2);
+
+      if (def.meta.tail === 'tentacle') {
+        for (let k = 0; k < 2; k++) {
+          const sx = 28 + k * 24, sy = 92;
+          for (let seg = 0; seg < 6; seg++) {
+            const tx = sx - seg * 4 + Math.sin(time * 4 + seg * 0.8 + k * 2) * 4;
+            const ty = sy + seg * 5;
+            ctx.fillStyle = '#0f0b14'; ctx.fillRect(Math.round(tx) - 3, Math.round(ty) - 3, 7, 7);
+            ctx.fillStyle = seg % 2 === 0 ? '#4e4076' : '#2aa8bc'; ctx.fillRect(Math.round(tx) - 2, Math.round(ty) - 2, 5, 5);
+          }
+        }
+      } else if (def.meta.tail === 'banner') {
+        for (let seg = 0; seg < 6; seg++) {
+          const tx = 86 + seg * 3;
+          const ty = 18 + seg * 5 + Math.sin(time * 5 + seg * 0.7) * 3;
+          ctx.fillStyle = '#0f0b14'; ctx.fillRect(Math.round(tx) - 1, Math.round(ty) - 1, 5, 6);
+          ctx.fillStyle = '#f2263e'; ctx.fillRect(Math.round(tx), Math.round(ty), 3, 4);
+        }
+      }
+
+      ctx.drawImage(sp.backpack, lay.backpack[0], lay.backpack[1] + bwBack);
+      ctx.drawImage(sp.far_arm, lay.far_arm[0] + Math.round(Math.sin(time * 3) * 2), lay.far_arm[1] + bwArm);
+      ctx.drawImage(sp.legs, lay.legs[0], lay.legs[1]);
+      ctx.drawImage(sp.torso, lay.torso[0], lay.torso[1] + bwTorso);
+
+      const pulse = 0.85 + Math.sin(time * 7) * 0.15;
+      ctx.save(); ctx.globalAlpha = pulse;
+      ctx.drawImage(sp.core, lay.core[0], lay.core[1] + bwTorso);
+      ctx.restore();
+
+      ctx.drawImage(sp.head, lay.head[0], lay.head[1] + bwHead);
+
+      const [px, py] = def.armPivot;
+      const ax = lay.near_arm[0] + px + Math.round(bossRecoil);
+      const ay = lay.near_arm[1] + py + bwArm;
+      const aimRad = SquadRig.clamp(((focusY - bo.y) / BOSS_SCALE - ay) * 0.004, -0.28, 0.28);
+      ctx.save();
+      ctx.translate(ax, ay);
+      ctx.rotate(-aimRad);
+      ctx.drawImage(sp.near_arm, -px, -py);
+      ctx.restore();
+
+      if (bossFlash > 0) {
+        // Crisp reactor hit-flash (no ugly bounding rectangle!)
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(lay.core[0] + 4, lay.core[1] + 4 + bwTorso, 14, 12);
+      }
+      ctx.restore();
+    }
+
+    function drawScaffolding() {
+      // Detailed multi-tier wooden/iron cross-braced scaffolding tower (like the concept shot!)
+      const cols = [10, 56, 102];
+      const tiers = [148, 192, 236, 280, 324];
+      // Vertical posts with wood highlight
+      for (const cx of cols) {
+        ctx.fillStyle = '#18120e'; ctx.fillRect(cx - 1, 140, 5, GY - 140);
+        ctx.fillStyle = '#4a3626'; ctx.fillRect(cx, 140, 3, GY - 140);
+        ctx.fillStyle = '#785a3c'; ctx.fillRect(cx, 140, 1, GY - 140);
+      }
+      // Diagonal X cross-braces between bays
+      ctx.strokeStyle = '#3d2c1f';
+      ctx.lineWidth = 2;
+      for (let t = 0; t < tiers.length - 1; t++) {
+        for (let c = 0; c < cols.length - 1; c++) {
+          ctx.beginPath();
+          ctx.moveTo(cols[c] + 2, tiers[t]); ctx.lineTo(cols[c + 1], tiers[t + 1]);
+          ctx.moveTo(cols[c + 1], tiers[t]); ctx.lineTo(cols[c] + 2, tiers[t + 1]);
+          ctx.stroke();
+        }
+      }
+      // Planked walkways & steel corner bolts
+      for (const ty of tiers) {
+        ctx.fillStyle = '#18120e'; ctx.fillRect(6, ty - 1, 102, 6);
+        ctx.fillStyle = '#785a3a'; ctx.fillRect(7, ty, 100, 4);
+        ctx.fillStyle = '#a88254'; ctx.fillRect(7, ty, 100, 1);
+        for (const cx of cols) {
+          ctx.fillStyle = '#9aa8b8'; ctx.fillRect(cx, ty + 1, 3, 2);
+        }
+      }
     }
 
     function render() {
       ctx.save();
       if (shake > 0.1) ctx.translate(Math.round((Math.random() - 0.5) * shake * 2), Math.round((Math.random() - 0.5) * shake * 2));
       SquadRig.drawBackdrop(ctx, VW, VH, GY, 'boss', 0, time);
+      drawScaffolding();
+      drawArticulatedBoss();
 
-      // Left scaffolding
-      ctx.fillStyle = '#3a2b20'; ctx.fillRect(10, 64, 3, 150); ctx.fillRect(68, 64, 3, 150);
-      for (const y of [74, 114, 154, 194]) {
-        ctx.fillStyle = '#6e5236'; ctx.fillRect(8, y, 64, 3);
-      }
-
-      drawKaijuBoss();
-
-      // Sweeping boss lasers
       for (const l of lasers) {
         const y = Math.round(l.y);
         if (l.warn > 0) {
-          ctx.fillStyle = 'rgba(255, 66, 82, 0.45)';
-          ctx.fillRect(0, y - 1, 164, 2);
+          ctx.fillStyle = 'rgba(255, 66, 82, 0.5)'; ctx.fillRect(0, y - 1, VW - 86, 2);
         } else {
-          ctx.fillStyle = '#ff3848'; ctx.fillRect(0, y - 5, 164, 10);
-          ctx.fillStyle = '#fff4c4'; ctx.fillRect(0, y - 2, 164, 4);
+          ctx.fillStyle = l.col; ctx.fillRect(0, y - 5, VW - 82, 10);
+          ctx.fillStyle = '#fff8d4'; ctx.fillRect(0, y - 2, VW - 82, 4);
         }
       }
 
-      // Rescue cryo-capsule
       if (capsule) {
         const x = Math.round(capsule.x), y = Math.round(capsule.y);
         ctx.fillStyle = '#121826'; ctx.fillRect(x - 10, y - 14, 20, 28);
@@ -302,16 +416,17 @@
     document.getElementById('btn-stack').addEventListener('click', () => setMode('stack'));
     document.getElementById('btn-scatter').addEventListener('click', () => setMode('scatter'));
     document.getElementById('btn-burst').addEventListener('click', triggerBurst);
+    document.getElementById('btn-next-boss').addEventListener('click', () => loadBoss(bossIdx + 1, true));
     document.getElementById('btn-restart').addEventListener('click', reset);
 
     stage.addEventListener('pointerdown', (e) => {
       const r = stage.getBoundingClientRect();
-      focusY = SquadRig.clamp(((e.clientY - r.top) / r.height) * VH, 66, 204);
+      focusY = SquadRig.clamp(((e.clientY - r.top) / r.height) * VH, 66, 208);
     });
     stage.addEventListener('pointermove', (e) => {
       if (e.buttons > 0) {
         const r = stage.getBoundingClientRect();
-        focusY = SquadRig.clamp(((e.clientY - r.top) / r.height) * VH, 66, 204);
+        focusY = SquadRig.clamp(((e.clientY - r.top) / r.height) * VH, 66, 208);
       }
     });
     window.addEventListener('keydown', (e) => {
@@ -319,6 +434,7 @@
       if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.down = true;
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'Tab') { e.preventDefault(); setMode(mode === 'stack' ? 'scatter' : 'stack'); }
       if (e.code === 'Space') triggerBurst();
+      if (e.code === 'KeyB') loadBoss(bossIdx + 1, true);
     });
     window.addEventListener('keyup', (e) => {
       if (e.code === 'KeyW' || e.code === 'ArrowUp') keys.up = false;
@@ -333,11 +449,12 @@
     bind('pad-up', 'up'); bind('pad-down', 'down');
 
     window.__GAME_DEBUG = {
-      isReady: () => SquadRig.isReady(),
-      demoSnap: () => { triggerBurst(); for (let i = 0; i < 10; i++) step(1 / 60); render(); },
+      isReady: () => SquadRig.isReady() && bossesReady,
+      setBoss: (idx) => { loadBoss(idx, false); render(); },
+      demoSnap: () => { triggerBurst(); for (let i = 0; i < 8; i++) step(1 / 60); render(); },
     };
 
-    SquadRig.loadSprites().then(() => {
+    Promise.all([SquadRig.loadSprites(), loadBossSprites()]).then(() => {
       reset();
       let last = performance.now();
       (function loop(now) {
