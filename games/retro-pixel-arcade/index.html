@@ -50,7 +50,7 @@
     header {
       position: sticky;
       top: 0;
-      z-index: 40;
+      z-index: 1150;
       background: rgba(7, 8, 15, 0.94);
       backdrop-filter: blur(10px);
       border-bottom: 2px solid var(--border);
@@ -303,6 +303,8 @@
     #game-view.active { display: flex; }
 
     .game-topbar {
+      position: relative;
+      z-index: 1150;
       width: 100%;
       display: flex;
       flex-wrap: wrap;
@@ -632,17 +634,9 @@
       <span style="color: var(--accent-gold);" id="game-tip">Tip: Watch enemy telegraphs!</span>
     </div>
 
-    <div class="touch-controls">
-      <div class="touch-group">
-        <button class="t-btn" data-key="left">◀</button>
-        <button class="t-btn" data-key="right">▶</button>
-        <button class="t-btn" data-key="up">▲</button>
-      </div>
-      <div class="touch-group">
-        <button class="t-btn act-b" data-key="secondary">X</button>
-        <button class="t-btn act-a" data-key="primary">Z</button>
-      </div>
-    </div>
+    <!-- Touch controls: gamepress gptouch standard — floating joystick on the
+         left half of the screen, A/B buttons bottom-right (see gptouch.js).
+         The controller overlay is created only while a game is running. -->
   </section>
 
   <div id="sheet-modal">
@@ -2003,8 +1997,12 @@
   }
 
   function gameLoop(ts) {
-    const dt = Math.min(0.05, (ts - lastTime) / 1000 || 0.016);
+    // Clamp both ways: a first-frame rAF timestamp can precede the
+    // performance.now() taken in launchGame, and a negative dt makes
+    // Math.floor(anim) % n negative -> undefined sprite frame -> crash.
+    const dt = Math.max(0, Math.min(0.05, (ts - lastTime) / 1000 || 0.016));
     lastTime = ts;
+    pollTouch();
     updateGame(dt);
     renderGame();
     rafId = requestAnimationFrame(gameLoop);
@@ -2021,12 +2019,16 @@
   const sheetTabs = document.getElementById('sheet-tabs');
 
   function showOverlay(title, sub, showResume = true) {
+    dropTC();
     document.getElementById('overlay-title').textContent = title;
     document.getElementById('overlay-sub').textContent = sub;
     document.getElementById('btn-overlay-resume').style.display = showResume ? 'inline-flex' : 'none';
     overlay.classList.add('visible');
   }
-  function hideOverlay() { overlay.classList.remove('visible'); }
+  function hideOverlay() {
+    overlay.classList.remove('visible');
+    if (state && !state.gameOver && !state.victory) ensureTC();
+  }
 
   function launchGame(idx) {
     activeGameIdx = idx;
@@ -2038,6 +2040,7 @@
     gameView.classList.add('active');
     hideOverlay();
     state = createGameState(g);
+    ensureTC();
     lastTime = performance.now();
     if (rafId) cancelAnimationFrame(rafId);
     rafId = requestAnimationFrame(gameLoop);
@@ -2046,6 +2049,7 @@
   function returnToHub() {
     if (rafId) cancelAnimationFrame(rafId);
     rafId = null; state = null;
+    dropTC();
     gameView.classList.remove('active');
     hubView.style.display = 'block';
     hideOverlay();
@@ -2128,18 +2132,58 @@
   });
   window.addEventListener('keyup', (e) => { const k = keyMap[e.code]; if (k) keys[k] = false; });
 
-  document.querySelectorAll('.t-btn').forEach(btn => {
-    const k = btn.dataset.key;
-    const press = (e) => { e.preventDefault(); btn.classList.add('pressed'); if (!keys[k] && (k === 'up' || k === 'primary' || k === 'secondary')) justPressed[k] = true; keys[k] = true; };
-    const release = (e) => { e.preventDefault(); btn.classList.remove('pressed'); keys[k] = false; };
-    btn.addEventListener('pointerdown', press);
-    btn.addEventListener('pointerup', release);
-    btn.addEventListener('pointerleave', release);
-    btn.addEventListener('pointercancel', release);
-  });
+  /* gamepress touch standard (gptouch.js): floating joystick anchoring under
+     the thumb anywhere on the left half + circular A/B buttons bottom-right
+     (A = primary, B = secondary), PointerEvent pointerId isolation, merged
+     with the keyboard path above. The controller exists only while a game is
+     running, so hub buttons, the pause overlay and the sheet modal (all
+     higher z-index or shown after the controller is dropped) stay tappable. */
+  let TC = null;
+  const touchOwned = { left: false, right: false, primary: false, secondary: false };
+  let touchJumpHeld = false;
+
+  function ensureTC() {
+    if (!window.__gp) return;
+    dropTC();
+    TC = new window.__gp.TouchController({
+      buttons: [{ id: 'a', label: 'Z' }, { id: 'b', label: 'X' }],
+      maxRadius: 56, deadzone: 0.18, zIndex: 1100
+    });
+  }
+
+  function dropTC() {
+    if (TC) { TC.destroy(); TC = null; }
+    for (const k in touchOwned) {
+      if (touchOwned[k]) { keys[k] = false; touchOwned[k] = false; }
+    }
+    touchJumpHeld = false;
+  }
+
+  function pollTouch() {
+    if (!TC || !TC.enabled) return;
+    const ti = TC.getInput();
+    const t = {
+      left: ti.x < -0.35, right: ti.x > 0.35,
+      primary: !!ti.a, secondary: !!ti.b
+    };
+    for (const k in t) {
+      if (t[k]) { keys[k] = true; touchOwned[k] = true; }
+      else if (touchOwned[k]) { keys[k] = false; touchOwned[k] = false; }
+    }
+    if (ti.aPressed) justPressed.primary = true;
+    if (ti.bPressed) justPressed.secondary = true;
+    const jump = ti.y < -0.55;
+    if (jump && !touchJumpHeld) justPressed.up = true;
+    touchJumpHeld = jump;
+  }
 
   window.onload = () => buildHub();
 })();
+</script>
+<script type="module">
+  // gamepress touch standard — expose the controller class to the game script
+  import { TouchController, isTouchDevice } from './gptouch.js';
+  window.__gp = { TouchController, isTouchDevice };
 </script>
 </body>
 </html>
