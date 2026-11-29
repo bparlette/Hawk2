@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Procedural 2D Animation — Sonnet entry</title>
+<style>
+  html,body{margin:0;height:100%;background:#0f1113;color:#cfd3c8;font:12px/1.3 ui-monospace,Menlo,Consolas,monospace;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+  #wrap{display:flex;flex-direction:column;align-items:center;height:100%}
+  canvas#c{display:block;image-rendering:pixelated;image-rendering:crisp-edges;touch-action:none;cursor:crosshair}
+  #ui{flex:1;width:100%;max-width:560px;display:grid;grid-template-columns:1fr 1fr 1fr;grid-template-rows:auto 1fr 1fr;gap:8px;padding:10px;box-sizing:border-box}
+  .b{border:2px solid #3a3d38;border-radius:10px;background:#1a1d1a;color:#e8e4d0;font:600 15px ui-monospace,Menlo,monospace;display:flex;align-items:center;justify-content:center;touch-action:none}
+  .ch{flex:1 1 17%;padding:7px 0;font-size:12px}
+  .b.on,.b:active{background:#3b4a2f;border-color:#9bb25a}
+  #fire{background:#4a2a22;border-color:#c0603a}
+  #hint{position:fixed;left:8px;bottom:6px;font-size:10px;opacity:.55;pointer-events:none}
+</style></head><body>
+<div id="wrap">
+  <canvas id="c"></canvas>
+  <div id="ui">
+    <div id="pick" style="grid-column:1/4;display:flex;flex-wrap:wrap;gap:5px"><div class="b ch" data-c="capy">CAPY</div><div class="b ch" data-c="paws">PAWS</div><div class="b ch" data-c="chonk">CHONK</div><div class="b ch" data-c="ranger">RANGER</div><div class="b ch" data-c="roo">ROO</div><div class="b ch" data-c="bones">BONES</div><div class="b ch" data-c="shark">SHARK</div><div class="b ch" data-c="glitch">GLITCH</div><div class="b ch" data-c="zero">ZERO</div><div class="b ch" data-c="fox">FOX</div></div>
+    <div class="b" id="left">◀ LEFT</div><div class="b" id="jump">▲ JUMP</div><div class="b" id="right">RIGHT ▶</div>
+    <div class="b" id="snap">8-WAY: OFF</div><div class="b" id="fire">FIRE</div><div class="b" id="dbg">SKELETON: OFF</div>
+  </div>
+</div>
+<div id="hint">1-9,0 / buttons: fighter · A/D or ←/→ move · W/Space jump · mouse/touch aim · click/F fire · B skeleton · N 8-way aim</div>
+<script>
+'use strict';
+/* =====================================================================================================================
+   PROCEDURAL 2D ANIMATION — Sonnet entry.  Rusted Moss / Iron Bramble technique, ported from the public GML
+   (scr_player_draw_fern + scr_player_draw_guns[_inner]) with froessell's code-driven stepping legs and 8-way aim.
+   One character = 9 stacked still part sprites (all drawn by art/make_parts.py).  Nothing is frame-animated:
+   every position / rotation / frame index is computed each tick from the aim angle (var_dir) and a pixel-rounded
+   per-part sine "wave".  Logical resolution is tiny (130x120) and scaled by an integer for the chunky look.
+   ===================================================================================================================== */
+const METAS = __META__;            // { char: { part: {w,h,px,py} } } — one part set per fighter, identical sizes/pivots
+let CH = (new URLSearchParams(location.search).get('c') || 'capy'); if (!METAS[CH]) CH = 'capy';
+let META = METAS[CH];
+const LW = 130, LH = 120, GY = 96;                               // logical size; ground line (feet y)
+const cv = document.getElementById('c'), vis = cv.getContext('2d');
+const lo = document.createElement('canvas'); lo.width = LW; lo.height = LH; const gMain = lo.getContext('2d');
+const chrC = document.createElement('canvas'); chrC.width = LW; chrC.height = LH; const gChr = chrC.getContext('2d');
+const olC = document.createElement('canvas'); olC.width = LW; olC.height = LH; const gOl = olC.getContext('2d');
+let g = gMain;   // current target: the main scene canvas, or the character layer while she is being drawn
+let SCALE = 3;
+function layout(){
+  const vw = innerWidth, vh = innerHeight, uiMin = vw < 500 ? 230 : 140;
+  SCALE = Math.max(2, Math.min(6, Math.floor(Math.min(vw / LW, (vh - uiMin) / LH))));
+  cv.width = LW * SCALE; cv.height = LH * SCALE; cv.style.width = cv.width + 'px'; cv.style.height = cv.height + 'px';
+  vis.imageSmoothingEnabled = false;
+}
+addEventListener('resize', layout); layout();
+
+// ------------------------------------------------------------------------------------------------ assets
+const IMGS = {};
+let loaded = 0, total = 0;
+for (const c in METAS){ IMGS[c] = {}; for (const k in METAS[c]){ total++; const im = new Image(); im.onload = () => { loaded++; }; im.src = 'parts/' + c + '/' + k + '.png'; IMGS[c][k] = im; } }
+let IMG = IMGS[CH];
+
+/* draw a part sprite the way GameMaker's draw_sprite_ext does: xscale mirror, then rotation CCW by `ang` degrees,
+   about the sprite's pivot.  Integer pixel placement (positions rounded) keeps the stepped pixel-art look. */
+function spr(name, x, y, xs, angDeg){
+  const m = META[name], im = IMG[name]; if (!im.complete) return;
+  g.save(); g.translate(Math.round(x), Math.round(y));
+  if (angDeg) g.rotate(-angDeg * Math.PI / 180);
+  g.scale(xs, 1); g.drawImage(im, -m.px, -m.py); g.restore();
+}
+const lerp = (a, b, t) => a + (b - a) * t, clamp = (v, a, b) => Math.max(a, Math.min(b, v)), RAD = Math.PI / 180;
+const LDX = (len, dir) => len * Math.cos(dir * RAD), LDY = (len, dir) => -len * Math.sin(dir * RAD);   // GM lengthdir (y is up-negative)
+/* wave(): sine lerp between `a` and `b` over `dur` seconds, offset by `phase` (fraction of a cycle) — the original's helper */
+let T = 0;
+const wave = (a, b, dur, phase) => lerp(a, b, 0.5 + 0.5 * Math.sin(2 * Math.PI * (T / dur + phase)));
+const gmRound = v => Math.round(v);
+
+// ------------------------------------------------------------------------------------------------ state
+const P = {
+  x: 60, vx: 0, vy: 0, y: GY, onGround: true, xs: 1, hh: 0,
+  varDir: -14, aimTarget: -14, recoil: 0, shootDelay: 0, fireCd: 0, blinkT: 2, blinkState: 0, squash: 0,
+  feet: [{ x: 57, lift: 0, stepping: false, from: 0, to: 0, u: 0 }, { x: 63, lift: 0, stepping: false, from: 0, to: 0, u: 0 }],
+  bob: 0, stepDur: .22
+};
+const K = { left: 0, right: 0, jump: 0, fire: 0 }, PTR = { x: LW * 0.8, y: GY - 30, active: 0, last: -10, wx: 0, wy: 0 };
+PTR.last = -10; let snap8 = false, debug = false, camX = 0, shake = 0, flash = 0, nShots = 0;
+const parts = [], dust = [], casings = [], leaves = [];
+for (let i = 0; i < 14; i++) leaves.push({ x: Math.random() * 400, y: Math.random() * GY, ph: Math.random() * 6, sp: 6 + Math.random() * 6 });
+
+/* verlet tails — per fighter. Each is a verlet chain pinned at an anchor (the nape for the ranger's ponytail and Capy's bandana streamers,
+   the lower back for the cat's long striped tail and the raccoon's bushy ringed tail), 5 relaxation passes, gravity + drag, plus a weak rest-shape
+   pull so it hugs the body at rest and streams / whips in motion. Drawn as ONE tapered shape (Catmull-Rom + round-pixel stamps), not blobs. */
+const TAILS = {
+  ranger: { n: 6, seg: 2.6, r0: 3.0, taper: .72, cols: ['#2e100d', '#4a201c', '#6a3028'], tie: '#f2a33a', anchor: 'head', ax: -10, ay: -6, grav: .075, rest: (i, ax, ay, xs) => [ax - xs * (2.6 + i * 1.5), ay + 2 + i * 1.7] },
+  capy:   { n: 4, seg: 2.4, r0: 1.7, taper: .5,  cols: ['#7a1c1c', '#d83a3a', '#f06a5a'], tie: null, anchor: 'head', ax: -10, ay: -9, grav: .06, rest: (i, ax, ay, xs) => [ax - xs * (2.2 + i * 2.2), ay + 1 + i * 1.4] },
+  paws:   { n: 9, seg: 2.9, r0: 2.6, taper: .55, cols: ['#4a505c', '#8f95a0', '#b8bec8'], ring: ['#4a505c', '#8f95a0', 5], tie: null, anchor: 'hip', ax: -6, ay: -11, grav: .05, rest: (i, ax, ay, xs) => [ax - xs * (2 + i * 2.1), ay - Math.sin(i * .55) * 6 - i * .4] },
+  roo:    { n: 6, seg: 3.0, r0: 4.2, taper: .6,  cols: ['#7a4e24', '#c88a4a', '#e8b070'], tie: null, anchor: 'hip', ax: -6, ay: -8, grav: .1, rest: (i, ax, ay, xs) => [ax - xs * (2 + i * 2.6), ay + 2 + i * 1.7] },
+  bones:  { n: 5, seg: 2.4, r0: 1.8, taper: .5,  cols: ['#18a898', '#3affe6', '#c0fff6'], tie: null, anchor: 'head', ax: -9, ay: -8, grav: -.025, rest: (i, ax, ay, xs) => [ax - xs * (2 + i * 1.6), ay - i * 1.3] },
+  shark:  { n: 7, seg: 3.0, r0: 4.4, taper: .78, cols: ['#4a627a', '#6a8aa8', '#9ab8d0'], tip: '#2a3444', tipFrom: .74, tie: null, anchor: 'hip', ax: -6, ay: -9, grav: .08, rest: (i, ax, ay, xs) => [ax - xs * (2 + i * 2.6), ay + 1 + i * 1.1 + Math.sin(T * 6 + i * .8) * i * .5] },
+  glitch: { n: 7, seg: 2.6, r0: 1.4, taper: .25, cols: ['#1a2028', '#3e4e5e', '#6a7e92'], tip: '#e8483a', tipFrom: .8, tie: null, anchor: 'hip', ax: -6, ay: -10, grav: .09, rest: (i, ax, ay, xs) => [ax - xs * (2 + i * 2), ay + 1 + i * 1.8] },
+  zero:   { n: 9, seg: 2.7, r0: 2.5, taper: .6, cols: ['#4e8a2a', '#7ac24a', '#b6ff2a'], tip: '#e8ff6a', tipFrom: .75, tie: null, anchor: 'hip', ax: -5, ay: -10, grav: .04, rest: (i, ax, ay, xs) => [ax - xs * (2 + i * 1.9), ay + 1 + i * .8 + Math.sin(T * 3 + i * .9) * i * .7] },
+  fox:    { n: 8, seg: 3.0, r0: 4.6, taper: .45, cols: ['#b8561a', '#e8782a', '#ffa058'], tip: '#f8ecd8', tipFrom: .78, tie: null, anchor: 'hip', ax: -6, ay: -10, grav: .05, rest: (i, ax, ay, xs) => [ax - xs * (2.2 + i * 2.4), ay - Math.sin(i * .5) * 5 - i * .3] },
+  chonk:  { n: 7, seg: 3.2, r0: 4.6, taper: .5,  cols: ['#2a2a32', '#8a8f96', '#b4b9c0'], ring: ['#1d1d24', '#8a8f96', 3], tie: null, anchor: 'hip', ax: -6, ay: -9, grav: .09, rest: (i, ax, ay, xs) => [ax - xs * (2.5 + i * 2.8), ay + 1 + i * .9] },
+};
+let TAIL = TAILS[CH], tail = [];
+function initTail(){ TAIL = TAILS[CH]; tail = []; for (let i = 0; i < TAIL.n; i++) tail.push({ x: P.x, y: P.y - 20, px: P.x, py: P.y - 20 }); }
+function tailStep(ax, ay, xs){
+  tail[0].x = ax; tail[0].y = ay; tail[0].px = ax; tail[0].py = ay;
+  for (let i = 1; i < TAIL.n; i++){
+    const p = tail[i], vx = (p.x - p.px) * .955, vy = (p.y - p.py) * .955;
+    p.px = p.x; p.py = p.y; p.x += vx; p.y += vy + TAIL.grav;
+    const [rx, ry] = TAIL.rest(i, ax, ay, xs); p.x += (rx - p.x) * .035; p.y += (ry - p.y) * .035;
+  }
+  for (let it = 0; it < 5; it++){
+    for (let i = 1; i < TAIL.n; i++){
+      const a = tail[i - 1], b = tail[i], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1, k = (d - TAIL.seg) / d;
+      if (i === 1){ b.x -= dx * k; b.y -= dy * k; } else { a.x += dx * k * .5; a.y += dy * k * .5; b.x -= dx * k * .5; b.y -= dy * k * .5; }
+    }
+    tail[0].x = ax; tail[0].y = ay;
+  }
+}
+function drawTail(){
+  const pts = tail.map(p => [p.x, p.y]), out = [];
+  for (let i = 0; i < pts.length - 1; i++){
+    const p0 = pts[Math.max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.min(pts.length - 1, i + 2)];
+    for (let s = 0; s < 4; s++){
+      const t = s / 4, t2 = t * t, t3 = t2 * t;
+      out.push([.5 * ((2 * p1[0]) + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
+                .5 * ((2 * p1[1]) + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3)]);
+    }
+  }
+  const N = out.length, ring = TAIL.ring;
+  const pass = (colFn, dy, shrink) => {
+    for (let i = 0; i < N; i++){
+      g.fillStyle = colFn(i);
+      if (TAIL.tip && i / (N - 1) > (TAIL.tipFrom || .78)) g.fillStyle = dy === 1 ? '#8a8478' : TAIL.tip;      // contrasting tip (fox's white tip, bot's red cable end)
+      const u = i / (N - 1), r = Math.max(.7, (TAIL.r0 * (1 - u * TAIL.taper)) - shrink);
+      const cx = Math.round(out[i][0]), cy = Math.round(out[i][1]) + dy, R = Math.round(r);
+      for (let yy = -R; yy <= R; yy++) for (let xx = -R; xx <= R; xx++) if (xx * xx + yy * yy <= r * r + .6) g.fillRect(cx + xx, cy + yy, 1, 1);
+    }
+  };
+  const [cd, cm, cl] = TAIL.cols;
+  pass(() => cd, 1, 0);
+  pass(i => ring ? (Math.floor(i / (ring[2] + 1)) % 2 ? ring[0] : ring[1]) : cm, 0, .4);       // ringed tails alternate bands along the chain
+  pass(i => ring ? (Math.floor(i / (ring[2] + 1)) % 2 ? ring[0] : cl) : cl, -1, TAIL.r0 * .6);
+  if (TAIL.tie){ g.fillStyle = TAIL.tie; const t0 = out[1]; g.fillRect(Math.round(t0[0]) - 1, Math.round(t0[1]) - 1, 2, 3); }
+}
+
+// ------------------------------------------------------------------------------------------------ input
+const keys = {};
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase(); keys[k] = 1;
+  if (k === 'b') toggleDbg(); if (k === 'n') toggleSnap(); if (k === 'f') K.fire = 1;
+  if (k === ' ' || k === 'w' || k === 'arrowup') K.jump = 1;
+  if (k === ' ' || k.startsWith('arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => { const k = e.key.toLowerCase(); keys[k] = 0; if (k === 'f') K.fire = 0; if (k === ' ' || k === 'w' || k === 'arrowup') K.jump = 0; });
+function canvasPtr(e){
+  const r = cv.getBoundingClientRect(); PTR.x = (e.clientX - r.left) / SCALE; PTR.y = (e.clientY - r.top) / SCALE;
+  PTR.active = 1; PTR.last = T;
+}
+cv.addEventListener('pointermove', canvasPtr);
+cv.addEventListener('pointerdown', e => { canvasPtr(e); K.fire = 1; cv.setPointerCapture && cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointerup', () => { K.fire = 0; });
+cv.addEventListener('pointercancel', () => { K.fire = 0; });
+function hold(id, key){
+  const el = document.getElementById(id), on = e => { e.preventDefault(); K[key] = 1; el.classList.add('on'); }, off = e => { e.preventDefault(); K[key] = 0; el.classList.remove('on'); };
+  el.addEventListener('pointerdown', on); el.addEventListener('pointerup', off); el.addEventListener('pointerleave', off); el.addEventListener('pointercancel', off);
+}
+hold('left', 'left'); hold('right', 'right'); hold('jump', 'jump'); hold('fire', 'fire');
+function setChar(c){
+  if (!METAS[c]) return; CH = c; META = METAS[c]; IMG = IMGS[c]; initTail(); history.replaceState(null, '', '?c=' + c);
+  document.querySelectorAll('.ch').forEach(e => e.classList.toggle('on', e.dataset.c === c));
+}
+document.querySelectorAll('.ch').forEach(e => e.addEventListener('pointerdown', ev => { ev.preventDefault(); setChar(e.dataset.c); }));
+const ORDER = ['capy', 'paws', 'chonk', 'ranger', 'roo', 'bones', 'shark', 'glitch', 'zero', 'fox'];
+addEventListener('keydown', e => { const i = '1234567890'.indexOf(e.key); if (i >= 0) setChar(ORDER[i]); });
+function toggleSnap(){ snap8 = !snap8; document.getElementById('snap').textContent = '8-WAY: ' + (snap8 ? 'ON' : 'OFF'); document.getElementById('snap').classList.toggle('on', snap8); }
+function toggleDbg(){ debug = !debug; document.getElementById('dbg').textContent = 'SKELETON: ' + (debug ? 'ON' : 'OFF'); document.getElementById('dbg').classList.toggle('on', debug); }
+document.getElementById('snap').addEventListener('pointerdown', e => { e.preventDefault(); toggleSnap(); });
+document.getElementById('dbg').addEventListener('pointerdown', e => { e.preventDefault(); toggleDbg(); });
+
+// ------------------------------------------------------------------------------------------------ simulation (fixed 60 Hz)
+let jumpLatch = 0;
+function step(dt){
+  T += dt;
+  const hx = (keys['d'] || keys['arrowright'] || K.right ? 1 : 0) - (keys['a'] || keys['arrowleft'] || K.left ? 1 : 0);
+  P.hh = hx;
+  // movement: run 100 px/s, jump apex ~40 px (the original's kind of weight), coyote-free
+  const target = hx * 100; P.vx += (target - P.vx) * Math.min(1, dt * 14);
+  if (!hx && Math.abs(P.vx) < 2) P.vx = 0;
+  if ((K.jump || keys[' '] || keys['w'] || keys['arrowup']) && P.onGround && !jumpLatch){ P.vy = -250; P.onGround = false; jumpLatch = 1; puff(P.x, GY, 6); }
+  if (!(K.jump || keys[' '] || keys['w'] || keys['arrowup'])) jumpLatch = 0;
+  P.x += P.vx * dt;
+  if (!P.onGround){ P.vy += 880 * dt; P.y += P.vy * dt; if (P.y >= GY){ P.y = GY; P.vy = 0; P.onGround = true; P.squash = 1; puff(P.x, GY, 8); } }
+
+  // ---- aim: shoulder pivot -> pointer. Idle (no pointer for 2.5 s and not firing): var_dir drifts to ~ -14 (the original's relaxed carry)
+  const sx = P.x - 4 * P.xs - camX, sy = P.y - 24;
+  const idle = (T - PTR.last > 2.5) && !K.fire;
+  let want;
+  if (idle){ want = -14; }
+  else {
+    const dx = PTR.x - sx, dy = PTR.y - sy;
+    if (Math.abs(dx) > 5 && dx * P.xs < -3) P.xs = dx > 0 ? 1 : -1;                 // face the pointer (left directions = mirrored sprites)
+    want = Math.atan2(-dy, Math.max(.01, dx * P.xs)) / RAD;
+  }
+  want = clamp(want, -90, 90);
+  if (snap8 && !idle) want = Math.round(want / 45) * 45;                              // froessell: aim snaps to 8 directions
+  if (!P.onGround) want = Math.min(want, 0);                                          // froessell: in the air the aim only points down
+  if (idle && hx) P.xs = hx;
+  P.varDir += (want - P.varDir) * (snap8 ? .55 : .4);
+  if (Math.abs(want - P.varDir) < .15) P.varDir = want;
+  if (!idle) P.shootDelay = Math.max(P.shootDelay, 1.2); P.shootDelay = Math.max(0, P.shootDelay - dt);
+
+  // ---- fire: code recoil. kick 5 px along the aim vector, spring back ×.8 per tick; muzzle flash, casing, shake
+  P.fireCd -= dt; P.recoil *= .82;
+  if (K.fire && P.fireCd <= 0){
+    P.fireCd = .2; P.recoil = 5; P.shootDelay = 2; flash = 3; shake = 3; nShots++;
+    const gx = P.x - 4 * P.xs, gy = P.y - 24 - (wob('g')), a = P.varDir;
+    casings.push({ x: gx + LDX(14, a) * P.xs, y: gy + LDY(14, a), vx: -P.xs * (20 + Math.random() * 25), vy: -(40 + Math.random() * 30), r: Math.random() * 6 });
+  }
+
+  // ---- blink
+  P.blinkT -= dt; if (P.blinkT < 0){ P.blinkState = P.blinkState ? 0 : 1; P.blinkT = P.blinkState ? .12 : 2.5 + Math.random() * 2.5; }
+
+  // ---- procedural legs (froessell): each foot chases a velocity-led target; one foot steps at a time with an arc lift
+  legs(dt);
+  P.squash = Math.max(0, P.squash - dt * 6);
+
+  // ---- ponytail anchor (needs the head transform => computed in pose()); verlet steps here
+  const pose = computePose(); tailStep(pose.hairX, pose.hairY, P.xs);
+
+  // ---- particles & camera
+  for (const c of casings){ c.vy += 260 * dt; c.x += c.vx * dt; c.y += c.vy * dt; c.r += dt * 14; if (c.y > GY){ c.y = GY; c.vy *= -.35; c.vx *= .5; } }
+  while (casings.length && T - 0 > 0 && casings.length > 24) casings.shift();
+  for (let i = dust.length - 1; i >= 0; i--){ const d = dust[i]; d.t += dt; d.x += d.vx * dt; d.y += d.vy * dt; d.vy *= .94; if (d.t > .4) dust.splice(i, 1); }
+  for (const l of leaves){ l.y += l.sp * dt; l.x += Math.sin(T * 1.3 + l.ph) * 8 * dt - 2 * dt; if (l.y > GY + 4){ l.y = -4; l.x = camX + Math.random() * LW; } }
+  const cx = P.x - LW * .42; camX += (cx - camX) * Math.min(1, dt * 5);
+  shake = Math.max(0, shake - 1); flash = Math.max(0, flash - 1);
+}
+function puff(x, y, n){ for (let i = 0; i < n; i++) dust.push({ x: x + (Math.random() - .5) * 8, y: y - 1, vx: (Math.random() - .5) * 40, vy: -Math.random() * 25, t: 0 }); }
+const wob = ph => (ph === 'g' ? gmRound(wave(-1, 0, 4, .88)) : 0);
+
+function legs(dt){
+  const spd = Math.abs(P.vx), dirv = Math.sign(P.vx) || P.xs, lead = P.vx * .085;
+  const thr = P.onGround ? 3.8 + spd * .02 : 99;
+  const F = P.feet; let anyLift = 0;
+  if (!P.onGround){                                                                  // airborne: tuck — feet bend up, no stepping
+    for (let i = 0; i < 2; i++){ const f = F[i], tx = P.x + (i ? 3.5 : -3) * P.xs + P.vx * .02; f.x += (tx - f.x) * Math.min(1, dt * 16); f.lift = lerp(f.lift, 5.5 + i * 1.2, Math.min(1, dt * 14)); f.stepping = false; }
+    P.bob = 0; return;
+  }
+  for (let i = 0; i < 2; i++){
+    const f = F[i], other = F[1 - i], side = i ? 5.4 : -5.4;
+    const tx = P.x + side * 1 + lead;
+    if (f.stepping){
+      f.u += dt / P.stepDur; if (f.u >= 1){ f.u = 1; f.stepping = false; f.lift = 0; }
+      f.x = lerp(f.from, f.to, f.u * f.u * (3 - 2 * f.u)); f.lift = Math.sin(Math.PI * f.u) * (2.2 + spd / 45);
+    } else {
+      f.lift = 0;
+      if (Math.abs(f.x - tx) > thr && !other.stepping){ f.stepping = true; f.u = 0; f.from = f.x; f.to = tx + lead * .6 + (spd > 8 ? Math.sign(P.vx) * 2.2 : 0); P.stepDur = clamp(.3 - spd / 700, .13, .3); }
+    }
+    anyLift = Math.max(anyLift, f.lift);
+  }
+  P.bob = spd > 6 ? gmRound(anyLift * .4) : 0;                                       // pelvis bobs at double step frequency; the whole stack rides it
+}
+
+// ------------------------------------------------------------------------------------------------ pose: THE draw routine (scr_player_draw_fern + draw_guns, ported literally)
+function computePose(){
+  const vd = P.varDir, xs = P.xs, x = P.x, Y0 = P.y - P.bob, yl = Y0 + 1;
+  const yOff = vd > 0 ? vd / 37 : vd / 137;
+  const bw89 = gmRound(wave(-1, 0, 4, .89)), bw87 = gmRound(wave(-1, 0, 4, .87)), bw88 = gmRound(wave(-1, 0, 4, .88)), bw92 = gmRound(wave(-1, 0, 4, .92)), bw90 = gmRound(wave(-1, 0, 4, .9));
+  const recX = LDX(P.recoil, vd) * xs, recY = LDY(P.recoil, vd);
+  const xxHead = vd > 0 ? vd / 10 : vd / 50;
+  const headX = x - 1 * xs - xxHead * xs + P.hh, headY = yl - 25 + yOff + bw92 + (P.squash > .3 ? 1 : 0);
+  const hipA = TAIL.anchor === 'hip';
+  return { vd, xs, x, Y0, yl, yOff, bw89, bw87, bw88, bw92, bw90, recX, recY, headX, headY,
+    hairX: hipA ? x + TAIL.ax * xs : Math.round(headX) + TAIL.ax * xs, hairY: hipA ? Y0 + TAIL.ay + bw88 : Math.round(headY) + TAIL.ay };
+}
+
+function drawCharacter(){
+  const q = computePose(), { vd, xs, x, Y0, yl, yOff, bw89, bw87, bw88, bw92, bw90, recX, recY } = q, aidir = Math.trunc(vd / 2) * 2;
+  if (TAIL.anchor === 'hip') drawTail();                                           // cat / raccoon tail: behind the whole body
+  // 1 far arm (hand_inner) — recoil x0.6, 2 frames (swaps above 20 deg), breathing .89
+  spr('hand_inner_' + (vd > 20 ? 1 : 0), x - 4 * xs - recX * .6, Y0 - 24 + bw89 + yOff - recY * .6 - 0, xs, vd * xs);
+  // 2 coat back
+  const xb = vd > 0 ? vd / 25 : -vd / 80;
+  spr('jacket_back', x + 1 * xs - xb * xs, yl - 8 + yOff * .4 + bw87, xs, 0);
+  // 3 legs (procedural, froessell)
+  drawLegs(q);
+  // 4 torso: 14 frames indexed continuously by aim elevation: frame = aim/90 * 13.9
+  const ind = vd >= 0 ? vd / 90 * 13.9 : 0, ex = vd < -30 ? -vd / 80 * xs : 0;
+  spr('body_' + String(clamp(Math.floor(ind), 0, 13)).padStart(2, '0'), x + ex, yl - 10 + yOff * .5 + bw88, xs, 0);
+  // 5 hood, 6 coat front
+  const xx = vd > 0 ? vd / 40 : vd / 80;
+  spr('hoodie', x - 8 * xs - xx * 1.5 * xs, yl - 22 + yOff * 1.4 + bw88, xs, 0);
+  spr('jacket_front', x + 1 * xs - xx * xs, yl - 8 + yOff + bw88, xs, 0);
+  // head-anchored verlet (ponytail / bandana streamers) sits behind the head
+  if (TAIL.anchor !== 'hip') drawTail();
+  // 7 head: 4 aim bands (-40 / 25 / 55) + separate eye sprites; relaxed (not aiming) uses band 1
+  const aiming = P.shootDelay > 0, hx = Math.round(q.headX), hy = Math.round(q.headY);
+  const band = aiming ? (vd > -40 ? (vd < 25 ? 1 : (vd < 55 ? 2 : 3)) : 0) : 1;
+  const eyeName = aiming ? (vd > -40 ? (vd < 25 ? 'eyes_mid' : (vd < 55 ? 'eyes_mid_up' : 'eyes_up')) : 'eyes_down') : 'eyes_mid';
+  spr('head_' + band, hx, hy, xs, 0); spr(eyeName + '_' + P.blinkState, hx, hy, xs, 0);
+  // 8 gun: pivot at the shoulder (x-4xs, feet-24+breath+aim offset), rotated to aim, translated back along the aim vector by recoil
+  const gx = x - 4 * xs - recX, gy = Y0 - 24 + bw88 + yOff - recY;
+  spr('gun', gx, gy, xs, vd * xs);
+  // 9 near arm: THREE copies of the arm drawn as fake segments (aim, aim, aim x1.2), recoil factors .8 / .6 / .25
+  const r9x = recX * .9, r9y = recY * .9;
+  spr('hand_outer_2', x - 5 * xs - r9x * .8, Y0 - 24 + bw90 + yOff - r9y * .8, xs, aidir * xs);
+  spr('hand_outer_1', x - 5 * xs - (vd / 40) * xs - r9x * .6, Y0 - 24 + bw90 + yOff - r9y * .6, xs, aidir * xs);
+  spr('hand_outer_0', x - 5 * xs - (vd / 30) * xs - r9x * .25, Y0 - 23 + yOff + bw90 - r9y * .25, xs, aidir * xs * 1.2);
+  return { q, muzzle: { x: gx + LDX(44, vd) * xs, y: gy + LDY(44, vd) - 0.5 }, shoulder: { x: x - 4 * xs, y: Y0 - 24 + bw88 + yOff } };
+}
+
+function drawLegs(q){
+  const { xs } = q, hipY = P.y - 14 - P.bob + (P.squash > .3 ? 1 : 0), hipX = P.x - 0.5 * xs, L1 = 8.2, L2 = 8.2;
+  const order = P.feet[0].x * xs > P.feet[1].x * xs ? [1, 0] : [0, 1];            // the foot behind draws first
+  for (const i of order){
+    const f = P.feet[i], fx = f.x, fy = P.y - f.lift - 1;
+    // two-bone IK (law of cosines); of the two mirror solutions pick the knee that sits forward of the hip->foot line
+    const dx = fx - hipX, dy = fy - hipY, d = Math.min(Math.hypot(dx, dy), L1 + L2 - .1);
+    const a = Math.atan2(dy, dx), A = Math.acos(clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1));
+    let kx = hipX + Math.cos(a - A) * L1, ky = hipY + Math.sin(a - A) * L1;
+    const k2x = hipX + Math.cos(a + A) * L1, k2y = hipY + Math.sin(a + A) * L1;
+    if ((k2x - hipX) * xs > (kx - hipX) * xs){ kx = k2x; ky = k2y; }
+    const ax = fx, ay = fy;
+    g.save();
+    limb('leg_thigh', hipX, hipY, kx, ky); limb('leg_shin', kx, ky, ax, ay - 1);
+    spr('leg_boot', Math.round(ax) + (1 * xs), Math.round(ay) + 2, xs, 0);
+    g.restore();
+  }
+}
+/* draw a leg segment sprite so its long axis (down the sprite) runs from (x0,y0) to (x1,y1) */
+function limb(name, x0, y0, x1, y1){
+  const m = META[name], im = IMG[name]; if (!im.complete) return;
+  const dx = x1 - x0, dy = y1 - y0, len = Math.hypot(dx, dy) || 1, phi = Math.atan2(-dx, dy);
+  g.save(); g.translate(Math.round(x0), Math.round(y0)); g.rotate(phi); g.scale(1, len / (m.h - 1)); g.drawImage(im, -m.px, -m.py); g.restore();
+}
+
+// ------------------------------------------------------------------------------------------------ scene (all drawn in code, no external art)
+function rng(s){ return () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296; }
+const BG = (() => {
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  const sky = mk(LW, LH), s = sky.getContext('2d'); const bands = ['#6d716c', '#737872', '#7a7f78', '#82877f', '#8a8f86', '#92978d'];
+  bands.forEach((c, i) => { s.fillStyle = c; s.fillRect(0, i * (GY / 6 | 0), LW, (GY / 6 | 0) + 1); });
+  const far = mk(256, LH), f = far.getContext('2d'), r1 = rng(7); f.fillStyle = '#5b6560';
+  for (let x = 0; x < 256; x++){ const h = 28 + Math.sin(x * .05) * 12 + Math.sin(x * .13 + 1) * 6 + (r1() > .9 ? 3 : 0); f.fillRect(x, GY - h | 0, 1, h + 4); }
+  const mid = mk(256, LH), m = mid.getContext('2d'), r2 = rng(21); m.fillStyle = '#4a5547';
+  for (let x = 0; x < 256; x++){ const h = 14 + Math.sin(x * .09 + 2) * 9 + Math.sin(x * .31) * 3; m.fillRect(x, GY - h | 0, 1, h + 4); }
+  for (let i = 0; i < 26; i++){ m.fillStyle = r2() > .5 ? '#56633f' : '#3f4a3c'; m.fillRect((r2() * 256) | 0, (GY - 30 + r2() * 24) | 0, 2 + (r2() * 3 | 0), 1); }
+  const ground = mk(256, LH - GY + 4), gr = ground.getContext('2d'), r3 = rng(5);
+  gr.fillStyle = '#2a3a38'; gr.fillRect(0, 4, 256, 40);
+  gr.fillStyle = '#243230'; for (let i = 0; i < 90; i++) gr.fillRect((r3() * 256) | 0, 6 + (r3() * 30 | 0), 2 + (r3() * 4 | 0), 1 + (r3() * 2 | 0));
+  gr.fillStyle = '#7a7a26'; gr.fillRect(0, 0, 256, 4);                      // mossy yellow-olive top
+  gr.fillStyle = '#a0a032'; for (let x = 0; x < 256; x++){ gr.fillRect(x, 0, 1, 1 + ((r3() > .55) ? 1 : 0)); if (r3() > .85) gr.fillRect(x, -2 + 2, 1, 1); }
+  gr.fillStyle = '#5e5e1c'; for (let x = 0; x < 256; x += 2) gr.fillRect(x, 3 + (r3() > .6 ? 1 : 0), 1, 1);
+  return { sky, far, mid, ground };
+})();
+function drawScene(){
+  g.drawImage(BG.sky, 0, 0);
+  const tile = (img, par, y) => { const w = img.width, o = -(((camX * par) % w) + w) % w; for (let k = -1; k < 2; k++) g.drawImage(img, Math.round(o + k * w), y); };
+  tile(BG.far, .25, 0); tile(BG.mid, .55, 0);
+  // vine poles (near layer, 1x parallax) every 88 px
+  g.fillStyle = '#6b6a28'; for (let wx = Math.floor((camX - 20) / 88) * 88; wx < camX + LW + 20; wx += 88){ const sx = Math.round(wx - camX); g.fillRect(sx, 10, 3, GY - 10); g.fillStyle = '#4e4d1c'; g.fillRect(sx + 2, 10, 1, GY - 10); g.fillStyle = '#9a9a44'; for (let y = 18; y < GY; y += 9){ g.fillRect(sx + (y % 2 ? -2 : 3), y, 3, 2); g.fillRect(sx + (y % 2 ? -3 : 5), y + 1, 2, 1); } g.fillStyle = '#6b6a28'; }
+  // ledge platforms (wood/moss) pairs for depth
+  g.fillStyle = '#5b5c22'; for (let wx = Math.floor((camX - 40) / 140) * 140 + 30; wx < camX + LW + 40; wx += 140){ const sx = Math.round(wx - camX); g.fillRect(sx, 46, 50, 4); g.fillStyle = '#8a8a3a'; g.fillRect(sx, 45, 50, 1); g.fillStyle = '#5b5c22'; }
+  const o = -(((camX) % 256) + 256) % 256; for (let k = -1; k < 2; k++) g.drawImage(BG.ground, Math.round(o + k * 256), GY);
+  // grass tufts + mossy rocks standing on the ledge (seeded, world-anchored)
+  for (let wx = Math.floor(camX / 7) * 7 - 7; wx < camX + LW + 7; wx += 7){
+    const h = ((wx * 2654435761) >>> 0) / 4294967296, sx = Math.round(wx - camX + h * 5);
+    if (h > .35){ g.fillStyle = h > .7 ? '#b6b23a' : '#8a8a2c'; const bl = 2 + ((h * 40) | 0) % 4; g.fillRect(sx, GY - bl, 1, bl); g.fillRect(sx + 1, GY - bl + 1, 1, bl - 1); if (h > .8) g.fillRect(sx - 1, GY - 2, 1, 2); }
+    if (h > .93){ g.fillStyle = '#3d4a40'; g.fillRect(sx, GY - 3, 5, 3); g.fillStyle = '#5a6b3a'; g.fillRect(sx, GY - 4, 4, 1); }
+  }
+  g.fillStyle = 'rgba(190,200,185,.10)'; g.fillRect(0, GY - 26, LW, 14); g.fillStyle = 'rgba(190,200,185,.07)'; g.fillRect(0, GY - 36, LW, 10);   // low mist for depth
+}
+
+function render(){
+  const sh = shake ? (Math.random() < .5 ? 1 : -1) * (shake > 1 ? 1 : 0) : 0;
+  g.save(); g.translate(0, 0); g.fillStyle = '#000'; g.fillRect(0, 0, LW, LH);
+  drawScene();
+  g.save(); g.translate(-Math.round(camX) + sh, 0);
+  for (const d of dust){ g.fillStyle = d.t < .2 ? '#b6b25a' : '#8a8a3a'; g.fillRect(Math.round(d.x), Math.round(d.y), 2, 2); }
+  // the character is drawn into her own layer, then composited with a 1-px dark outline (readability against the busy scenery) and a soft ground shadow
+  g.fillStyle = 'rgba(10,12,8,.35)'; for (let k = 0; k < 3; k++) g.fillRect(Math.round(P.x) - 9 + k * 2, GY - (k === 1 ? 1 : 0), 18 - k * 4, 1 + (k === 1 ? 1 : 0));
+  g = gChr; gChr.clearRect(0, 0, LW, LH); gChr.save(); gChr.translate(-Math.round(camX) + sh, 0);
+  const dc = drawCharacter();
+  gChr.restore(); g = gMain;
+  gOl.clearRect(0, 0, LW, LH); gOl.globalCompositeOperation = 'source-over';
+  for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) gOl.drawImage(chrC, ox, oy);
+  gOl.globalCompositeOperation = 'source-in'; gOl.fillStyle = '#17120f'; gOl.fillRect(0, 0, LW, LH); gOl.globalCompositeOperation = 'source-over';
+  g.save(); g.translate(Math.round(camX) - sh, 0); g.drawImage(olC, 0, 0); g.drawImage(chrC, 0, 0); g.restore();
+  for (const c of casings){ g.fillStyle = '#f2c35a'; g.fillRect(Math.round(c.x), Math.round(c.y), 2, 1); }
+  if (flash > 0){                                                                    // muzzle flash: 3-tick star + core
+    const mx = Math.round(dc.muzzle.x), my = Math.round(dc.muzzle.y);
+    g.fillStyle = '#fff3b0'; g.fillRect(mx - 1, my - 1, 3, 3); g.fillStyle = '#f2a33a'; g.fillRect(mx - 3, my, 7, 1); g.fillRect(mx, my - 3, 1, 7);
+    g.fillStyle = '#e8892a'; g.fillRect(mx + 2 * P.xs, my - 2, 2, 1); g.fillRect(mx + 2 * P.xs, my + 2, 2, 1);
+  }
+  // falling leaves (foreground, ambient polish)
+  for (const l of leaves){ g.fillStyle = (l.ph | 0) % 2 ? '#e8892a' : '#c9602a'; g.fillRect(Math.round(l.x), Math.round(l.y), 2, 3); g.fillStyle = '#f2a33a'; g.fillRect(Math.round(l.x), Math.round(l.y), 1, 1); }
+  if (debug){ // skeleton: shoulder pivot, aim ray, foot targets, hip, tail chain
+    g.fillStyle = '#ff3b3b'; g.fillRect(Math.round(dc.shoulder.x) - 1, Math.round(dc.shoulder.y) - 1, 3, 3);
+    g.strokeStyle = 'rgba(255,60,60,.8)'; g.lineWidth = 1; g.beginPath(); g.moveTo(dc.shoulder.x + .5, dc.shoulder.y + .5); g.lineTo(dc.shoulder.x + LDX(60, P.varDir) * P.xs, dc.shoulder.y + LDY(60, P.varDir)); g.stroke();
+    g.fillStyle = '#3bff7a'; for (const f of P.feet) g.fillRect(Math.round(f.x) - 1, Math.round(P.y - f.lift) - 1, 3, 2);
+    g.fillStyle = '#4aa8ff'; g.fillRect(Math.round(P.x) - 1, Math.round(P.y - 13 - P.bob), 3, 3);
+    g.fillStyle = '#ff9bd6'; for (const p of tail) g.fillRect(Math.round(p.x), Math.round(p.y), 1, 1);
+  }
+  g.restore(); g.restore();
+  // crosshair (screen space)
+  if (T - PTR.last < 6){ const cx = Math.round(PTR.x), cy = Math.round(PTR.y); g.fillStyle = '#e8e4d0'; g.fillRect(cx - 4, cy, 3, 1); g.fillRect(cx + 2, cy, 3, 1); g.fillRect(cx, cy - 4, 1, 3); g.fillRect(cx, cy + 2, 1, 3); g.fillRect(cx, cy, 1, 1); }
+  vis.imageSmoothingEnabled = false; vis.drawImage(lo, 0, 0, LW * SCALE, LH * SCALE);
+  { const NAMES = { capy: 'CAPY-BLAST', paws: 'MECHA-PAWS', chonk: 'CHONK-1', ranger: 'RANGER', roo: 'PUNK-ROO', bones: 'CYBER-OSTEON', shark: 'SHARK-JAW', glitch: 'GLITCH-BOT', zero: 'PATIENT-ZERO', fox: 'RONIN-FOX' }; vis.font = (5.6 * SCALE * .62 | 0) + 'px ui-monospace,monospace'; vis.textBaseline = 'top'; vis.fillStyle = 'rgba(0,0,0,.5)'; vis.fillRect(0, 0, 44 * SCALE * .62 + 12, 8.2 * SCALE * .62 + 2); vis.fillStyle = '#9dffb0'; vis.fillText(NAMES[CH], 5, 3); }
+  if (debug){
+    const vd = P.varDir, aiming = P.shootDelay > 0, band = aiming ? (vd > -40 ? (vd < 25 ? 1 : (vd < 55 ? 2 : 3)) : 0) : 1;
+    vis.fillStyle = 'rgba(0,0,0,.55)'; vis.fillRect(0, 0, LW * SCALE, 15 * SCALE * .62 + 6);
+    vis.fillStyle = '#d8e8b0'; vis.font = (5.2 * SCALE * .62 | 0) + 'px ui-monospace,monospace'; vis.textBaseline = 'top';
+    const wv = p => gmRound(wave(-1, 0, 4, p));
+    vis.fillText(`var_dir ${vd.toFixed(1)}  band ${band}  body f ${Math.floor(vd >= 0 ? vd / 90 * 13.9 : 0)}  recoil ${P.recoil.toFixed(1)}`, 4, 3);
+    vis.fillText(`wave .89:${wv(.89)} .88:${wv(.88)} .87:${wv(.87)} .92:${wv(.92)}  bob ${P.bob}  ${snap8 ? '8-way' : 'free'}`, 4, 3 + 5.6 * SCALE * .62);
+  }
+}
+
+// ------------------------------------------------------------------------------------------------ loop
+initTail(); document.querySelectorAll('.ch').forEach(e => e.classList.toggle('on', e.dataset.c === CH));
+let last = 0, acc = 0, ready = false;
+function frame(ts){
+  if (!ready){ ready = loaded >= total; }
+  acc += Math.min(.1, (ts - last) / 1000 || .016); last = ts;
+  while (acc >= 1 / 60){ acc -= 1 / 60; if (ready) step(1 / 60); }
+  render(); requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// test / capture hooks (read-only state + a pointer-from-angle helper; gameplay itself runs on real input)
+window.__demo = {
+  state: () => ({ x: +P.x.toFixed(1), varDir: +P.varDir.toFixed(1), xs: P.xs, onGround: P.onGround, vx: +P.vx.toFixed(1), recoil: +P.recoil.toFixed(2), band: P.shootDelay > 0 ? (P.varDir > -40 ? (P.varDir < 25 ? 1 : (P.varDir < 55 ? 2 : 3)) : 0) : 1,
+    bodyFrame: Math.floor(P.varDir >= 0 ? P.varDir / 90 * 13.9 : 0), snap8, scale: SCALE, shots: nShots, loaded: ready, tail: tail.map(p => [+p.x.toFixed(1), +p.y.toFixed(1)]) }),
+  screenForAim: deg => { const dx = Math.cos(deg * RAD) * 50 * P.xs, dy = -Math.sin(deg * RAD) * 50, sx = P.x - 4 * P.xs - camX, sy = P.y - 24; const r = cv.getBoundingClientRect(); return { x: r.left + (sx + dx) * SCALE, y: r.top + (sy + dy) * SCALE }; },
+  setChar, errCount: 0, char: () => CH
+};
+addEventListener('error', () => { window.__demo.errCount++; });
+</script></body></html>

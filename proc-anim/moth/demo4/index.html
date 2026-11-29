@@ -1,0 +1,880 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>SHOOTER SQUAD — procedural fighter demo (demo4)</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#0b0e1a;overflow:hidden;
+    font-family:ui-monospace,Menlo,Consolas,monospace;-webkit-user-select:none;user-select:none;
+    touch-action:none;-webkit-tap-highlight-color:transparent}
+  #wrap{position:fixed;inset:0}
+  canvas{display:block;touch-action:none;image-rendering:pixelated}
+  .hud{position:fixed;left:0;right:0;top:34px;padding:6px 12px;color:#e8e4d8;pointer-events:none;
+    text-shadow:0 1px 2px rgba(0,0,0,.7);z-index:1100}
+  .hud p{font-size:11px;margin:0;opacity:.85;line-height:1.5}
+  #banner{position:fixed;top:0;left:0;right:0;text-align:center;padding:7px 0 5px;z-index:1200;
+    color:#ffd76a;font-size:15px;letter-spacing:.14em;text-shadow:0 2px 0 #7a2c10,0 0 12px rgba(255,160,40,.5);
+    background:linear-gradient(180deg,rgba(8,10,20,.85),rgba(8,10,20,0));pointer-events:none;display:none}
+  #pills{position:fixed;top:34px;left:0;right:0;z-index:1200;display:none;flex-wrap:wrap;
+    justify-content:center;gap:4px;padding:0 6px;pointer-events:none}
+  body.playing #pills{display:flex}
+  #pills button{pointer-events:auto;background:rgba(16,20,32,.72);color:#cfe6ff;border:1px solid #35507a;
+    border-radius:20px;padding:4px 9px;font:inherit;font-size:9px;letter-spacing:.06em;cursor:pointer}
+  #pills button.on{border-color:#39e75f;color:#39e75f;box-shadow:0 0 8px rgba(57,231,95,.5)}
+  #backBtn{position:fixed;top:6px;left:8px;z-index:1200;background:#17191d;color:#9fd8ff;
+    border:1px solid #9fd8ff;border-radius:6px;padding:7px 10px;font:inherit;font-size:11px;cursor:pointer;display:none}
+  #skelBtn{position:fixed;top:6px;right:8px;z-index:1200;background:#17191d;color:#ffd76a;
+    border:1px solid #ffd76a;border-radius:6px;padding:7px 10px;font:inherit;font-size:11px;cursor:pointer;display:none}
+  .pad{position:fixed;bottom:14px;z-index:1200;display:none;gap:10px}
+  .pad.left{left:12px}.pad.right{right:12px}
+  .pad button{width:58px;height:58px;border-radius:50%;border:1px solid rgba(255,255,255,.35);
+    background:rgba(20,22,26,.55);color:#fff;font-size:20px;cursor:pointer;touch-action:none}
+  .pad button:active{background:rgba(255,215,106,.4)}
+  @media (pointer:fine){.pad{display:none!important}}
+  body.playing .pad{display:flex}
+  @media (pointer:fine){body.playing .pad{display:none}}
+
+  /* ---------- fighter select ---------- */
+  #select{position:fixed;inset:0;z-index:1300;overflow:auto;
+    background:radial-gradient(120% 90% at 50% 0%,#182238 0%,#0b0e1a 60%,#060812 100%);
+    border:3px solid #2c3e55;box-sizing:border-box;color:#cfe6ff}
+  #select .frame{max-width:600px;margin:0 auto;padding:14px 12px 20px}
+  #select .topbar{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#8fb7e8}
+  #select .hp{display:inline-block;width:74px;height:9px;background:#12331c;border:1px solid #39e75f;vertical-align:middle;margin-left:6px}
+  #select .hp i{display:block;height:100%;width:82%;background:repeating-linear-gradient(90deg,#39e75f 0 8px,#1d7a38 8px 10px)}
+  #select h1{margin:8px 0 2px;text-align:center;font-size:30px;letter-spacing:.1em;color:#39e75f;
+    text-shadow:0 3px 0 #0d5c26,0 0 18px rgba(57,231,95,.55)}
+  #select h2{margin:2px 0 12px;text-align:center;font-size:16px;letter-spacing:.18em;color:#aee6ff;
+    text-shadow:0 2px 0 #14507a,0 0 14px rgba(90,200,255,.5)}
+  #grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:7px}
+  .tile{background:#10182c;border:2px solid #35507a;padding:0;cursor:pointer;color:#cfe6ff;
+    font:inherit;display:block;width:100%;min-width:0}
+  .tile img{width:100%;display:block;image-rendering:pixelated}
+  .tile span{display:block;font-size:7.5px;letter-spacing:0;padding:4px 0 5px;text-align:center;white-space:nowrap;overflow:hidden}
+  .tile:hover,.tile:active,.tile:focus{border-color:#39e75f;box-shadow:0 0 0 2px #39e75f,0 0 16px rgba(57,231,95,.6);outline:none}
+  #select .foot{margin-top:14px;text-align:center}
+  #select .start{display:inline-block;color:#39e75f;border:2px solid #39e75f;padding:6px 22px;font-size:15px;letter-spacing:.2em;
+    text-shadow:0 0 10px rgba(57,231,95,.7)}
+  #select .hint{margin-top:9px;font-size:10px;color:#7d94b8;line-height:1.6}
+  #loading{position:fixed;inset:0;z-index:1250;display:none;place-items:center;background:rgba(5,7,14,.72);
+    color:#ffd76a;font-size:13px;letter-spacing:.2em}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv"></canvas></div>
+
+<div id="banner">SERGEANT SNOUT</div>
+<div id="pills"></div>
+<button id="backBtn">◀ SELECT</button>
+<button id="skelBtn">SKELETON: OFF</button>
+<div class="hud" id="gameHud" style="display:none">
+  <p>move: A/D or ◀ ▶ · jump: W / Space · aim: pointer · hold to fire · B: skeleton</p>
+</div>
+<div class="pad left"><button id="btnL">◀</button><button id="btnR">▶</button></div>
+<div class="pad right"><button id="btnJ">⤒</button></div>
+
+<div id="loading">LOADING FIGHTER…</div>
+
+<div id="select">
+  <div class="frame">
+    <div class="topbar"><span>♥<span class="hp"><i></i></span></span><span>1P START</span><span>⚡ ⬆ 🔥</span></div>
+    <h1>SHOOTER SQUAD</h1>
+    <h2>CHOOSE YOUR FIGHTER!</h2>
+    <div id="grid"></div>
+    <div class="foot">
+      <span class="start">1P START</span>
+      <div class="hint">tap a fighter — or press keys 1-0 in game to switch live.<br>
+      every hero is a 9-piece procedural part-stack on the same rig:<br>
+      no drawn animation frames, all motion is code (after Iron Bramble / Rusted Moss)</div>
+    </div>
+  </div>
+</div>
+
+<script>
+"use strict";
+/* =====================================================================
+   demo4 — "SHOOTER SQUAD": Moth's 10 original shooter characters on
+   the demo2 Rusted Moss rig (9-piece part stack, GML draw math,
+   pixel-rounded wave() breathing, verlet tails, froessell IK legs),
+   per-fighter part sets from art/make_parts4.py. SAME mechanism for
+   every fighter: a gun on the shoulder pivot firing ONE projectile
+   type — only the art, gun sprite, projectile and tail differ.
+   ===================================================================== */
+
+/* tail styles: anchor 'head' | 'pelvis'; rest = per-segment offset
+   (in facing space, +x = forward) the verlet chain relaxes toward */
+const FIGHTERS = [
+  { id: 'snout',   name: 'SERGEANT SNOUT',   pill: 'SNOUT',   muzzle: 54, gunPivot: [3, 8],
+    fire: 0.075, kick: 70,  proj: { shape: 'tracer',   n: 1, speed: 340, life: 0.50 },
+    tail: { style: 'bristle',  anchor: 'pelvis', segs: 3, segLen: 3.0, grav: 300, rest: i => [-1.5 - i * 1.7, -1.0 - i * 0.7] } },
+  { id: 'cluck',   name: 'MADAME CLUCK',     pill: 'CLUCK',   muzzle: 41, gunPivot: [4, 6],
+    fire: 0.55,  kick: 280, proj: { shape: 'pellet',   n: 7, spread: 0.16, speed: 300, life: 0.55, color: '#ffd9a0' },
+    tail: { style: 'featherfan', anchor: 'pelvis', segs: 3, segLen: 3.2, grav: 200, rest: i => [-1.5 - i * 1.6, -1.5 - i * 1.8] } },
+  { id: 'vonbark', name: 'BARON VON BARK',   pill: 'VON BARK', muzzle: 52, gunPivot: [5, 7],
+    fire: 0.70,  kick: 300, proj: { shape: 'rocket',   n: 1, speed: 235, life: 1.10 },
+    tail: { style: 'dock',     anchor: 'pelvis', segs: 2, segLen: 2.8, grav: 260, rest: i => [-1.5 - i * 1.9, -0.6 - i * 0.4] } },
+  { id: 'pepe',    name: 'PEPE LE PEW-PEW',  pill: 'PEPE',    muzzle: 41, gunPivot: [4, 7],
+    fire: 0.10,  kick: 45,  proj: { shape: 'blob',     n: 1, speed: 215, life: 0.85, grav: 150 },
+    tail: { style: 'stripe',   anchor: 'pelvis', segs: 6, segLen: 4.6, grav: 240, rest: i => [-2.6 - i * 2.6, -3.4 - i * 2.4] } },
+  { id: 'gator',   name: 'GENERAL GATOR',    pill: 'GATOR',   muzzle: 45, gunPivot: [4, 9],
+    fire: 0.80,  kick: 380, proj: { shape: 'ball',     n: 1, speed: 265, life: 0.95, grav: 120 },
+    tail: { style: 'scale',    anchor: 'pelvis', segs: 6, segLen: 4.4, grav: 520, rest: i => [-3.0 - i * 3.4, 2.0 + i * 1.1] } },
+  { id: 'nun',     name: 'SISTER NUN-CHUCK', pill: 'NUN',     muzzle: 49, gunPivot: [4, 6],
+    fire: 0.22,  kick: 120, proj: { shape: 'bolt',     n: 1, speed: 335, life: 0.60 },
+    tail: { style: 'cloth',    anchor: 'head',   segs: 5, segLen: 4.2, grav: 380, rest: i => [-2.0 - i * 2.4, -1.0 + i * 1.9] } },
+  { id: 'chef',    name: 'CHEF BOOM',        pill: 'CHEF',    muzzle: 47, gunPivot: [4, 7],
+    fire: 0.10,  kick: 70,  proj: { shape: 'sausage',  n: 1, speed: 305, life: 0.55 },
+    tail: { style: 'strings',  anchor: 'pelvis', segs: 2, segLen: 3.0, grav: 420, chains: 2, rest: i => [-1.0 - i * 1.5, 2.0 + i * 1.7] } },
+  { id: 'octo',    name: 'DOCTOR OCTO',      pill: 'OCTO',    muzzle: 37, gunPivot: [4, 6],
+    fire: 0.16,  kick: 90,  proj: { shape: 'laser',    n: 1, speed: 465, life: 0.45 }, dual: true,
+    tail: { style: 'tentacle', anchor: 'pelvis', segs: 5, segLen: 4.0, grav: 430, chains: 2, rest: i => [-2.0 - i * 2.6, 3.0 + i * 1.3] } },
+  { id: 'bee',     name: 'QUEEN BEE',        pill: 'BEE',     muzzle: 41, gunPivot: [4, 7],
+    fire: 0.30,  kick: 140, proj: { shape: 'glob',     n: 1, speed: 235, life: 0.80, grav: 170 }, wings: true,
+    tail: { style: 'none',     anchor: 'pelvis', segs: 0, segLen: 4.0, grav: 300, rest: i => [0, 0] } },
+  { id: 'parrot',  name: 'PIRATE PARROT',    pill: 'PARROT',  muzzle: 43, gunPivot: [4, 6],
+    fire: 0.70,  kick: 330, proj: { shape: 'pellet',   n: 9, spread: 0.30, speed: 285, life: 0.22, color: '#e8e0cc' },
+    tail: { style: 'feather',  anchor: 'pelvis', segs: 5, segLen: 4.4, grav: 380, rest: i => [-3.0 - i * 3.0, 1.0 + i * 2.3] } },
+];
+let CFG = FIGHTERS[0];
+
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, SCALE = 4, groundY = 160;
+function resize(){
+  const DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  SCALE = W <= 500 ? 3 : Math.max(2, Math.min(4, Math.round(H / 210)));
+  groundY = Math.round(H * 0.80 / SCALE);
+  ctx.setTransform(DPR * SCALE, 0, 0, DPR * SCALE, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+}
+window.addEventListener('resize', resize);
+
+/* ---------- sprite loading (per fighter) ---------- */
+let PARTS = {};
+const PIVOT = {
+  jacket_back: [15, 23], jacket_front: [10, 19], body: [9, 19], hoodie: [8, 8],
+  head: [16, 15], gun: [2, 7], hand_inner: [3, 3], hand_outer: [3, 3],
+  thigh: [5, 2], shin: [5, 2], boot: [3, 4], hair_blob: [6, 6],
+};
+const FILES = ['jacket_back', 'jacket_front', 'hoodie', 'gun', 'hand_inner_0', 'hand_inner_1',
+  'hand_outer_0', 'hand_outer_1', 'hand_outer_2', 'thigh', 'shin', 'boot', 'hair_blob',
+  'head_down', 'head_mid', 'head_midup', 'head_up',
+  'head_down_blink', 'head_mid_blink', 'head_midup_blink', 'head_up_blink'];
+for (let i = 0; i < 14; i++) FILES.push('body_' + i);
+let imgErrors = 0, partsReady = false;
+function loadParts(fid){
+  partsReady = false;
+  const store = {};
+  const jobs = FILES.map(name => new Promise(res => {
+    const img = new Image();
+    img.onload = () => { store[name] = { img, w: img.naturalWidth / 4, h: img.naturalHeight / 4 }; res(); };
+    img.onerror = () => { imgErrors++; console.error('part failed: ' + fid + '/' + name); res(); };
+    img.src = 'parts/' + fid + '/' + name + '.png';
+  }));
+  for (let i = 0; i < 5; i++) jobs.push(new Promise(res => {   // optional rainbow blob variants
+    const img = new Image(), name = 'hair_blob_' + i;
+    img.onload = () => { store[name] = { img, w: img.naturalWidth / 4, h: img.naturalHeight / 4 }; res(); };
+    img.onerror = () => res();
+    img.src = 'parts/' + fid + '/' + name + '.png';
+  }));
+  return Promise.all(jobs).then(() => { PARTS = store; partsReady = true; });
+}
+
+/* ---------- helpers (wave() mirrors the GML original) ---------- */
+const TAU = Math.PI * 2;
+function wave(min_, max_, dur, phase, t){
+  const a = (max_ - min_) * 0.5;
+  return min_ + a + Math.sin(((t + dur * phase) / dur) * TAU) * a;
+}
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+function ik(ax, ay, bx, by, l1, l2, bend){
+  let dx = bx - ax, dy = by - ay;
+  let d = Math.hypot(dx, dy) || 0.0001;
+  const maxD = (l1 + l2) * 0.999;
+  if (d > maxD){ dx *= maxD / d; dy *= maxD / d; d = maxD; bx = ax + dx; by = ay + dy; }
+  const cosA = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
+  const ang = Math.atan2(dy, dx) + bend * Math.acos(cosA);
+  return { x: ax + Math.cos(ang) * l1, y: ay + Math.sin(ang) * l1, ex: bx, ey: by };
+}
+function spr(name, x, y, flip, rot, scale){
+  const p = PARTS[name]; if (!p) return;
+  let pv;
+  if (name === 'gun') pv = CFG.gunPivot;
+  else pv = PIVOT[name.replace(/_?\d+$/, '').replace(/_(down|midup|mid|up)(_blink)?$/, '')] || PIVOT[name] || [0, 0];
+  const s = scale || 1;
+  ctx.save();
+  ctx.translate(x, y);
+  if (flip < 0) ctx.scale(-1, 1);
+  if (rot) ctx.rotate(-rot);
+  ctx.scale(s, s);
+  ctx.drawImage(p.img, -pv[0], -pv[1], p.w, p.h);
+  ctx.restore();
+}
+function sprFree(name, x, y, rot, w){
+  const p = PARTS[name]; if (!p) return;
+  const pv = PIVOT[name.replace(/_?\d+$/, '')] || [0, 0];
+  const s = w ? w / p.w : 1;
+  ctx.save();
+  ctx.translate(x, y);
+  if (rot) ctx.rotate(rot);
+  ctx.scale(s, s);
+  ctx.drawImage(p.img, -pv[0], -pv[1], p.w, p.h);
+  ctx.restore();
+}
+
+/* ---------- world / input ---------- */
+const keys = {};
+const pointer = { x: 90, y: 90, down: false };
+let jumpQueued = false, inGame = false;
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  const dig = { Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3, Digit5: 4,
+                Digit6: 5, Digit7: 6, Digit8: 7, Digit9: 8, Digit0: 9 }[e.code];
+  if (dig !== undefined && FIGHTERS[dig]) selectFighter(FIGHTERS[dig].id);
+  if ((e.code === 'Space' || e.code === 'KeyW' || e.code === 'ArrowUp') && !e.repeat) jumpQueued = true;
+  if (e.code === 'KeyB') toggleSkel();
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
+});
+window.addEventListener('keyup', e => keys[e.code] = false);
+function setPointer(e){
+  const r = cv.getBoundingClientRect();
+  pointer.x = (e.clientX - r.left) / SCALE; pointer.y = (e.clientY - r.top) / SCALE;
+}
+cv.addEventListener('pointermove', setPointer);
+cv.addEventListener('pointerdown', e => { setPointer(e); pointer.down = true; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointerup', () => pointer.down = false);
+cv.addEventListener('pointercancel', () => pointer.down = false);
+function bindBtn(id, code){
+  const el = document.getElementById(id);
+  const on = e => { e.preventDefault(); keys[code] = true; if (code === 'Space') jumpQueued = true; };
+  const off = e => { e.preventDefault(); keys[code] = false; };
+  el.addEventListener('pointerdown', on);
+  el.addEventListener('pointerup', off); el.addEventListener('pointerleave', off); el.addEventListener('pointercancel', off);
+}
+bindBtn('btnL', 'ArrowLeft'); bindBtn('btnR', 'ArrowRight'); bindBtn('btnJ', 'Space');
+let showSkel = false;
+const skelBtn = document.getElementById('skelBtn');
+function toggleSkel(){ showSkel = !showSkel; skelBtn.textContent = 'SKELETON: ' + (showSkel ? 'ON' : 'OFF'); }
+skelBtn.addEventListener('click', toggleSkel);
+
+/* ---------- character state ---------- */
+const LEG = { thigh: 8.5, shin: 8.5 };
+const player = {
+  x: 48, y: 0, vx: 0, vy: 0, facing: 1, onGround: true,
+  recoil: 0, recoilV: 0, fireTimer: 0, muzzle: 0,
+  squash: 0, squashV: 0, stepPhase: 0, blink: 0,
+  legs: [ { fx: 0, fy: 0, sx: 0, sy: 0, tx: 0, ty: 0, t: 1, dur: 0.14, stepping: false },
+          { fx: 0, fy: 0, sx: 0, sy: 0, tx: 0, ty: 0, t: 1, dur: 0.14, stepping: false } ],
+  tails: []
+};
+let tailInit = false;
+function buildTails(){
+  player.tails = [];
+  const t = CFG.tail, nCh = t.chains || 1;
+  for (let c = 0; c < nCh; c++){
+    const chain = [];
+    for (let i = 0; i < t.segs; i++) chain.push({ x: 0, y: 0, px: 0, py: 0 });
+    player.tails.push(chain);
+  }
+  tailInit = false;
+}
+const particles = [], bullets = [];
+let shake = 0;
+function spawnP(x, y, vx, vy, life, size, color, grav){
+  particles.push({ x, y, vx, vy, life, maxLife: life, size, color, grav });
+}
+setInterval(() => { if (inGame && particles.length < 50)
+  spawnP(Math.random() * (W / SCALE), -2, -4 - Math.random() * 5, 3 + Math.random() * 4, 9, 1.1,
+         Math.random() < .5 ? '#ffb35c' : '#7dd7e8', 0.6); }, 420);
+
+/* ---------- update ---------- */
+let simT = 0;
+function update(dt){
+  simT += dt;
+  const p = player;
+  const moveIn = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  const ACC = 720, MAXV = 128, FRIC = 760;
+  if (moveIn !== 0) p.vx = clamp(p.vx + moveIn * ACC * dt, -MAXV, MAXV);
+  else { const s = Math.sign(p.vx); p.vx -= s * Math.min(Math.abs(p.vx), FRIC * dt); }
+  if (jumpQueued && p.onGround){
+    jumpQueued = false;
+    p.vy = -262; p.onGround = false;
+    for (let i = 0; i < 6; i++) spawnP(p.x + (Math.random() - .5) * 7, groundY, (Math.random() - .5) * 16, -6 - Math.random() * 8, .45, 1.1, '#8a90a8', 18);
+  }
+  if (!p.onGround){
+    p.vy += 640 * dt;
+    p.y += p.vy * dt;
+    if (p.y >= 0){
+      p.y = 0; p.vy = 0; p.onGround = true;
+      p.squashV += 3.4;
+      for (let i = 0; i < 8; i++) spawnP(p.x + (Math.random() - .5) * 9, groundY, (Math.random() - .5) * 24, -4 - Math.random() * 7, .5, 1.2, '#8a90a8', 16);
+    }
+  }
+  p.x = clamp(p.x + p.vx * dt, 10, W / SCALE - 10);
+  p.squashV += (-p.squash * 210 - p.squashV * 13) * dt;
+  p.squash = clamp(p.squash + p.squashV * dt, -0.4, 1);
+  p.recoilV += (-p.recoil * 380 - p.recoilV * 20) * dt;
+  p.recoil += p.recoilV * dt;
+  p.facing = pointer.x >= p.x ? 1 : -1;
+  p.fireTimer -= dt; p.muzzle = Math.max(0, p.muzzle - dt * 14);
+  if (pointer.down && p.fireTimer <= 0){ p.fireTimer = CFG.fire; shoot(); }
+  p.blink -= dt; if (p.blink < -2.6 - Math.random() * 2.4) p.blink = 0.12;
+  updateLegs(dt);
+  updateBullets(dt);
+  for (let i = particles.length - 1; i >= 0; i--){
+    const q = particles[i];
+    q.life -= dt; if (q.life <= 0){ particles.splice(i, 1); continue; }
+    q.vy += q.grav * dt; q.x += q.vx * dt; q.y += q.vy * dt;
+  }
+}
+function fireFrom(mx, my, a){
+  const P = CFG.proj;
+  for (let i = 0; i < P.n; i++){
+    const ang = a + (P.n > 1 ? (i / (P.n - 1) - 0.5) * 2 * (P.spread || 0) + (Math.random() - 0.5) * 0.03
+                             : (Math.random() - 0.5) * 0.012);
+    bullets.push({ x: mx, y: my, vx: Math.cos(ang) * P.speed, vy: Math.sin(ang) * P.speed,
+      life: P.life, maxLife: P.life, shape: P.shape, color: P.color || null,
+      sparkle: CFG.id === 'parrot',
+      grav: P.grav || 0, spin: Math.random() * 6.28 });
+  }
+}
+function shoot(){
+  const p = player, a = rig.aimScreen;
+  p.recoilV += CFG.kick; p.muzzle = 1;
+  spawnP(rig.muzzleX, rig.muzzleY, Math.cos(a) * 12, Math.sin(a) * 12, .12, 1.6, '#fff3b0', 0);
+  spawnP(rig.shX, rig.shY, -p.facing * (9 + Math.random() * 9), -16 - Math.random() * 10, .6, 0.8, '#e8b23a', 90);
+  fireFrom(rig.muzzleX, rig.muzzleY, a);
+  if (CFG.dual) fireFrom(rig.armX, rig.armY, a);   // Octo: near-arm ray gun, same aim
+  shake = Math.min(shake + 0.5, 1.1);
+}
+function updateBullets(dt){
+  for (let i = bullets.length - 1; i >= 0; i--){
+    const b = bullets[i];
+    b.life -= dt;
+    if (b.life <= 0){
+      if (b.shape === 'blob' || b.shape === 'glob')
+        for (let k = 0; k < 5; k++)
+          spawnP(b.x, b.y, (Math.random() - .5) * 22, -Math.random() * 14, .35, 1.2,
+                 b.shape === 'blob' ? '#7ee83a' : '#ffb020', 60);
+      bullets.splice(i, 1); continue;
+    }
+    b.vy += (b.grav || 0) * dt;
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    b.spin += dt * 9;
+    if (b.shape === 'rocket' && Math.random() < 0.9)
+      spawnP(b.x - b.vx * 0.02, b.y - b.vy * 0.02, (Math.random() - .5) * 6, (Math.random() - .5) * 6,
+             .5 + Math.random() * .2, 1.9,
+             Math.random() < .25 ? '#ffb35c' : (Math.random() < .5 ? '#b9bec9' : '#8f96a3'), -12);
+  }
+}
+function updateLegs(dt){
+  const p = player, feetY = groundY + p.y;
+  const speed = Math.abs(p.vx);
+  p.stepPhase += speed * dt * 0.16;
+  const anyStepping = p.legs.some(l => l.stepping);
+  p.legs.forEach((leg, i) => {
+    const stance = (i === 0 ? -4 : 4);
+    let dx, dy;
+    if (p.onGround){ dx = p.x + stance + p.vx * 0.075; dy = feetY; }
+    else { dx = p.x + (i === 0 ? -2.2 : 3.2) * p.facing + p.vx * 0.05; dy = feetY - (i === 0 ? 8 : 4.6); }
+    leg.tx = dx; leg.ty = dy;
+    if (leg.stepping){
+      leg.t += dt / leg.dur;
+      const t = Math.min(leg.t, 1);
+      leg.fx = lerp(leg.sx, leg.tx, t);
+      leg.fy = lerp(leg.sy, leg.ty, t) - Math.sin(t * Math.PI) * (p.onGround ? 3.4 : 1.2);
+      if (t >= 1) leg.stepping = false;
+    } else {
+      const dist = Math.hypot(leg.tx - leg.fx, leg.ty - leg.fy);
+      const thresh = p.onGround ? (speed > 4 ? 4 : 2.2) : 3;
+      if (dist > thresh && (!anyStepping || !p.onGround)){
+        leg.stepping = true; leg.t = 0; leg.sx = leg.fx; leg.sy = leg.fy;
+        leg.dur = p.onGround ? clamp(9 / (speed + 22), 0.08, 0.2) : 0.12;
+      } else if (!p.onGround){ leg.fx = lerp(leg.fx, leg.tx, 0.35); leg.fy = lerp(leg.fy, leg.ty, 0.35); }
+    }
+  });
+}
+
+/* ---------- pose computation — the GML math, ported ---------- */
+const rig = {};
+function computeRig(){
+  const p = player, f = p.facing;
+  const feetY = groundY + p.y;
+  const speedN = clamp(Math.abs(p.vx) / 128, 0, 1);
+  const bw = ph => Math.round(wave(-1, 0, 4, ph, simT));
+  const bwInner = bw(.89), bwBack = bw(.87), bwBody = bw(.88), bwHead = bw(.92);
+  const shXp = p.x - 4 * f, shYp = feetY - 24;
+  const aimScreen = Math.atan2(pointer.y - shYp, pointer.x - shXp);
+  let varDir = Math.atan2(-(pointer.y - shYp), (pointer.x - shXp) * f) * 180 / Math.PI;
+  varDir = clamp(varDir, -90, 90);
+  const yOff = varDir > 0 ? varDir / 37 : varDir / 137;
+  const shX = shXp, shY = shYp + bwBody + yOff;
+  const recX = Math.cos(aimScreen) * p.recoil, recY = Math.sin(aimScreen) * p.recoil;
+  const xxHead = varDir > 0 ? varDir / 10 : varDir / 50;
+  const headX = p.x - 1 * f - xxHead * f;
+  const headY = feetY - 25 + yOff + bwHead;
+  const band = varDir > -40 ? (varDir < 25 ? 1 : (varDir < 55 ? 2 : 3)) : 0;
+  const bodyFrame = varDir >= 0 ? Math.min(13, Math.floor(varDir / 90 * 13.9)) : 0;
+  const runBob = p.onGround ? -Math.abs(Math.sin(p.stepPhase)) * 1.1 * speedN : 0;
+  const pelvisY = feetY - 15.5 + runBob;
+  Object.assign(rig, { feetY, f, bwInner, bwBack, bwBody, bwHead, aimScreen, varDir, yOff,
+    shX, shY, recX, recY, headX, headY, band, bodyFrame, pelvisY,
+    armX: p.x - 5 * f - recX * 0.25, armY: feetY - 23 + bwHead + yOff - recY * 0.25,
+    muzzleX: shX - recX + Math.cos(aimScreen) * CFG.muzzle, muzzleY: shY - recY + Math.sin(aimScreen) * CFG.muzzle });
+  return rig;
+}
+
+/* verlet tails (tutorial step 6) — per-fighter style / anchor / rest arc:
+   skunk stripe, gator scales, parrot feathers, nun veil cloth, octopus
+   tentacles, chef apron strings, warthog bristle, hen feather fan, dock */
+function tailAnchor(chainIdx){
+  const r = rig, t = CFG.tail;
+  if (t.anchor === 'head') return { x: r.headX - 12 * r.f, y: r.headY - 5 };
+  const sway = t.style === 'tentacle' ? Math.sin(simT * 3 + chainIdx * 2.1) * 1.3 : 0;
+  return { x: player.x - 7 * r.f, y: r.pelvisY + 2 + chainIdx * 2.2 + sway };
+}
+function updateTail(dt){
+  const p = player, t = CFG.tail;
+  if (!t.segs) return;
+  p.tails.forEach((chain, ci) => {
+    const a0 = tailAnchor(ci);
+    if (!tailInit) chain.forEach(q => { q.x = q.px = a0.x; q.y = q.py = a0.y; });
+    chain[0].x = a0.x; chain[0].y = a0.y; chain[0].px = a0.x; chain[0].py = a0.y;
+    for (let i = 1; i < chain.length; i++){
+      const q = chain[i];
+      const nx = q.x + (q.x - q.px) * 0.90 - p.vx * dt * 0.28;
+      const ny = q.y + (q.y - q.py) * 0.90 + t.grav * dt * dt;
+      q.px = q.x; q.py = q.y; q.x = nx; q.y = ny;
+    }
+    for (let i = 1; i < chain.length; i++){
+      const off = t.rest(i - 1);
+      const wob = t.style === 'tentacle' ? Math.sin(simT * 4 + i * 1.3 + ci * 2.1) * 1.1 : 0;
+      const rx = a0.x + off[0] * rig.f, ry = a0.y + off[1] + wob;
+      chain[i].x += (rx - chain[i].x) * 0.10;
+      chain[i].y += (ry - chain[i].y) * 0.10;
+    }
+    for (let k = 0; k < 3; k++)
+      for (let i = 1; i < chain.length; i++){
+        const a = chain[i - 1], b = chain[i];
+        let dx = b.x - a.x, dy = b.y - a.y;
+        const d = Math.hypot(dx, dy) || 0.001, diff = (d - t.segLen) / d;
+        if (i === 1){ b.x -= dx * diff; b.y -= dy * diff; }
+        else { b.x -= dx * diff * .5; b.y -= dy * diff * .5; a.x += dx * diff * .5; a.y += dy * diff * .5; }
+      }
+  });
+  tailInit = true;
+}
+function circle(x, y, r, color){
+  ctx.fillStyle = color;
+  ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+}
+function drawTails(){
+  const t = CFG.tail;
+  if (!t.segs) return;
+  player.tails.forEach(chain => {
+    for (let i = 1; i < chain.length; i++){
+      const a = chain[i - 1], b = chain[i];
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      const ang = Math.atan2(b.y - a.y, b.x - a.x);
+      const fr = i / chain.length;
+      if (t.style === 'stripe'){                       // skunk: bold banded plume
+        ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
+        const pw = 6.6 - fr * 3.0;
+        ctx.beginPath(); ctx.ellipse(0, 0, t.segLen * 0.80, pw / 2 + 1.5, 0, 0, TAU);
+        ctx.fillStyle = i % 2 ? '#f6f6f1' : '#17151c'; ctx.fill();
+        ctx.lineWidth = 0.9; ctx.strokeStyle = i % 2 ? '#17151c' : '#f6f6f1'; ctx.stroke();
+        ctx.restore();
+      } else if (t.style === 'scale'){                 // gator: tapered ridged
+        circle(mx, my, 4.6 - fr * 3.0, i % 2 ? '#4c7a38' : '#5c8c46');
+        ctx.fillStyle = '#38602c'; ctx.fillRect(mx - 0.6, my - (4.6 - fr * 3.0), 1.2, 1.6);
+      } else if (t.style === 'feather'){               // parrot: long quills
+        ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
+        ctx.fillStyle = ['#3aa84e', '#2f7fd0', '#e83e34'][Math.min(2, Math.floor(fr * 3))];
+        ctx.beginPath(); ctx.ellipse(0, 0, 5.2, 1.7, 0, 0, TAU); ctx.fill();
+        ctx.restore();
+      } else if (t.style === 'featherfan'){            // hen: small pale fan
+        ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
+        ctx.fillStyle = i % 2 ? '#f4f1e9' : '#e8b23a';
+        ctx.beginPath(); ctx.ellipse(0, 0, 3.6, 1.5, 0, 0, TAU); ctx.fill();
+        ctx.restore();
+      } else if (t.style === 'tentacle'){              // octopus: suckered
+        circle(mx, my, 3.4 - fr * 1.6, '#8c62b0');
+        circle(mx + 0.8, my + 0.8, 0.8, '#d9b8f2');
+      } else if (t.style === 'cloth'){                 // nun: veil panels, seamed
+        ctx.save(); ctx.translate(mx, my); ctx.rotate(ang);
+        const hh = 4.9 - fr * 1.5;
+        ctx.fillStyle = i % 2 ? '#100e16' : '#3a3550';
+        ctx.fillRect(-t.segLen / 2, -hh, t.segLen, hh * 2);
+        ctx.fillStyle = '#8a83a8';                       // lit top edge
+        ctx.fillRect(-t.segLen / 2, -hh, t.segLen, 0.8);
+        ctx.fillStyle = '#060510';                       // seam shadow at the joint
+        ctx.fillRect(t.segLen / 2 - 0.8, -hh, 0.8, hh * 2);
+        ctx.fillStyle = 'rgba(205,200,225,.55)';         // centre stitch line
+        ctx.fillRect(-0.35, -hh + 1.2, 0.7, hh * 2 - 2.4);
+        ctx.restore();
+      } else if (t.style === 'strings'){               // chef: apron strings
+        ctx.strokeStyle = '#f2efe8'; ctx.lineWidth = 0.9;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      } else if (t.style === 'bristle'){               // warthog: stiff spikes + tuft
+        ctx.strokeStyle = '#57493a'; ctx.lineWidth = 2.3;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        ctx.strokeStyle = '#2e261e'; ctx.lineWidth = 0.9;
+        ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx - 1.2, my - 2.8); ctx.stroke();
+        if (i === chain.length - 1){                     // end tuft: three fanned spikes
+          for (const da of [-0.7, 0, 0.7]){
+            const ta = ang + da;
+            ctx.beginPath(); ctx.moveTo(b.x, b.y);
+            ctx.lineTo(b.x + Math.cos(ta) * 2.6, b.y + Math.sin(ta) * 2.6); ctx.stroke();
+          }
+        }
+      } else if (t.style === 'dock'){                  // doberman: stub with a wag
+        const wag = Math.sin(simT * 7) * 1.1;
+        const wx = -Math.sin(ang) * wag, wy = Math.cos(ang) * wag;
+        ctx.strokeStyle = '#232028'; ctx.lineWidth = 3.4;
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x + wx, b.y + wy); ctx.stroke();
+        ctx.strokeStyle = '#8a6a44'; ctx.lineWidth = 1.2;   // tan underside
+        ctx.beginPath(); ctx.moveTo(a.x, a.y + 1.3); ctx.lineTo(b.x + wx, b.y + wy + 1.3); ctx.stroke();
+      }
+    }
+  });
+}
+function drawBeeGear(){
+  const p = player, r = rig, f = r.f;
+  // stinger: dark spike off the pelvis, pointing back
+  ctx.fillStyle = '#232028';
+  ctx.beginPath();
+  ctx.moveTo(p.x - 8 * f, r.pelvisY - 1); ctx.lineTo(p.x - 13.5 * f, r.pelvisY + 2.6);
+  ctx.lineTo(p.x - 8 * f, r.pelvisY + 4.6); ctx.closePath(); ctx.fill();
+  // wings: two defined, outlined wing pairs fluttering off the back
+  ctx.save();
+  const fl = Math.sin(simT * 42) * 0.55;
+  for (const s of [0, 1]){
+    ctx.save();
+    ctx.translate(p.x - 5 * f, r.feetY - 26 + s * 3);
+    ctx.rotate(f * (-0.7 - fl) + s * 0.35);
+    ctx.globalAlpha = 0.92; ctx.fillStyle = '#f2fcff';
+    ctx.beginPath(); ctx.ellipse(-6.8 * f, 0, 8.8, 3.2, 0, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 0.95; ctx.strokeStyle = '#8fd0ee'; ctx.lineWidth = 0.8; ctx.stroke();
+    ctx.strokeStyle = 'rgba(90,160,200,.8)'; ctx.lineWidth = 0.6;   // veins
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-12.5 * f, -1.0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-4 * f, 0.4); ctx.lineTo(-10 * f, 2.2); ctx.stroke();
+    ctx.restore();
+    ctx.save();                                          // smaller lower wing
+    ctx.translate(p.x - 4.5 * f, r.feetY - 22.5 + s * 3);
+    ctx.rotate(f * (-0.25 - fl * 0.8) + s * 0.3);
+    ctx.globalAlpha = 0.85; ctx.fillStyle = '#e6f7ff';
+    ctx.beginPath(); ctx.ellipse(-4.6 * f, 0, 5.6, 2.1, 0, 0, TAU); ctx.fill();
+    ctx.globalAlpha = 0.9; ctx.strokeStyle = '#8fd0ee'; ctx.lineWidth = 0.7; ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+/* ---------- backdrop: neon dusk city (deterministic skyline) ---------- */
+function hash(n){ const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); }
+function drawBackdrop(gw, gh){
+  const sky = ctx.createLinearGradient(0, 0, 0, groundY);
+  sky.addColorStop(0, '#141033'); sky.addColorStop(.55, '#3a2050'); sky.addColorStop(1, '#8a3a54');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, gw, groundY + 1);
+  ctx.fillStyle = '#ffd9a0'; ctx.fillRect(gw * .78, groundY - 52, 13, 13);        // low sun block
+  ctx.fillStyle = 'rgba(255,180,120,.35)'; ctx.fillRect(gw * .78 - 3, groundY - 55, 19, 19);
+  // far skyline
+  for (let layer = 0; layer < 2; layer++){
+    const base = groundY - (layer === 0 ? 6 : 0), seed = layer * 40;
+    ctx.fillStyle = layer === 0 ? '#241a3e' : '#170f2a';
+    let x = -4;
+    for (let i = 0; x < gw + 8; i++){
+      const bw2 = 9 + hash(seed + i) * 13, bh = (layer === 0 ? 22 : 34) + hash(seed + i * 3) * 30;
+      ctx.fillRect(x, base - bh, bw2, bh);
+      if (layer === 1){
+        ctx.fillStyle = 'rgba(255,205,110,.75)';
+        for (let wy = base - bh + 4; wy < base - 5; wy += 5)
+          for (let wx = x + 2; wx < x + bw2 - 2; wx += 4)
+            if (hash(wx * 3 + wy * 7) > .62) ctx.fillRect(wx, wy, 1.4, 2);
+        ctx.fillStyle = '#170f2a';
+      }
+      x += bw2 + 2 + hash(seed + i * 7) * 5;
+    }
+  }
+  // street
+  ctx.fillStyle = '#1c1a26'; ctx.fillRect(0, groundY, gw, gh - groundY);
+  ctx.fillStyle = '#ff4fd8'; ctx.fillRect(0, groundY, gw, 1.2);                    // neon curb line
+  ctx.fillStyle = '#39c2e8'; ctx.fillRect(0, groundY + 2.2, gw, .7);
+  ctx.fillStyle = '#2c2838';
+  for (let x = 2; x < gw; x += 11) ctx.fillRect(x + (x * 7 % 5), groundY + 6 + (x * 13 % 14), 4, 1);
+}
+
+function drawBullets(){
+  for (const b of bullets){
+    const ang = Math.atan2(b.vy, b.vx);
+    const fade = clamp(b.life / b.maxLife, 0, 1);
+    ctx.save();
+    ctx.translate(b.x, b.y);
+    if (b.shape === 'tracer'){
+      ctx.rotate(ang); ctx.globalAlpha = fade;
+      ctx.strokeStyle = '#ffe9a0'; ctx.lineWidth = 1.1;
+      ctx.beginPath(); ctx.moveTo(-3.4, 0); ctx.lineTo(2.4, 0); ctx.stroke();
+      ctx.fillStyle = '#fff6d8'; ctx.fillRect(1.4, -0.6, 1.6, 1.2);
+    } else if (b.shape === 'pellet'){
+      if (b.sparkle){                                    // parrot grapeshot: twinkle
+        ctx.globalAlpha = Math.min(1, fade * 1.7);
+        ctx.fillStyle = b.color || '#e8e0cc';
+        const tw = 1.5 + Math.sin(b.spin * 3.1) * 0.7;
+        ctx.fillRect(-tw / 2, -tw / 2, tw, tw);
+        if (Math.sin(b.spin * 3.1) > 0.55){               // sparkle cross flash
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(-2.3, -0.45, 4.6, 0.9); ctx.fillRect(-0.45, -2.3, 0.9, 4.6);
+        }
+      } else {                                           // cluck shot: streak + hot core
+        ctx.globalAlpha = Math.min(1, fade * 1.7);
+        ctx.strokeStyle = b.color || '#ffd9a0'; ctx.lineWidth = 1.0;
+        ctx.beginPath(); ctx.moveTo(-b.vx * 0.018, -b.vy * 0.018); ctx.lineTo(0, 0); ctx.stroke();
+        ctx.fillStyle = b.color || '#ffd9a0'; ctx.fillRect(-1.1, -1.1, 2.2, 2.2);
+        ctx.fillStyle = '#fffbe8'; ctx.fillRect(-0.5, -0.5, 1.1, 1.1);
+      }
+    } else if (b.shape === 'rocket'){
+      ctx.rotate(ang);
+      ctx.fillStyle = '#e8b23a';
+      ctx.beginPath(); ctx.moveTo(-4.6, 0); ctx.lineTo(-2.4, -1.1); ctx.lineTo(-2.4, 1.1); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#c8ccd4'; ctx.fillRect(-2.6, -1.1, 5.4, 2.2);
+      ctx.fillStyle = '#e84a3a'; ctx.fillRect(2.6, -1.1, 1.2, 2.2);
+      ctx.fillStyle = '#fff3b0'; ctx.fillRect(3.6, -0.6, 1.2, 1.2);
+    } else if (b.shape === 'blob'){
+      ctx.beginPath(); ctx.arc(0, 0, 2.0 + Math.sin(b.spin) * 0.25, 0, TAU);
+      ctx.fillStyle = '#7ee83a'; ctx.fill();
+      ctx.lineWidth = 0.6; ctx.strokeStyle = '#3f8f1d'; ctx.stroke();
+      ctx.fillStyle = '#7ee83a'; ctx.fillRect(-0.4, 1.7, 0.9, 1.2);   // trailing drip
+      ctx.fillStyle = '#d2ffb0'; ctx.fillRect(-0.9, -1.1, 0.9, 0.9);
+    } else if (b.shape === 'ball'){
+      circle(0, 0, 2.3, '#191922');
+      ctx.fillStyle = '#8a90a0'; ctx.fillRect(-1.2, -1.4, 1, 1);
+    } else if (b.shape === 'bolt'){
+      ctx.rotate(ang); ctx.globalAlpha = 0.35 + 0.65 * fade;
+      ctx.strokeStyle = '#7ec8f8'; ctx.lineWidth = 2.6;
+      ctx.beginPath(); ctx.moveTo(-2.8, 0); ctx.lineTo(2.8, 0); ctx.stroke();
+      ctx.strokeStyle = '#eaf7ff'; ctx.lineWidth = 1.1;
+      ctx.beginPath(); ctx.moveTo(-2.8, 0); ctx.lineTo(2.8, 0); ctx.stroke();
+    } else if (b.shape === 'sausage'){
+      ctx.rotate(b.spin * 0.4);
+      ctx.fillStyle = '#b5651d';
+      ctx.beginPath(); ctx.ellipse(0, 0, 2.4, 1.1, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#8a4a14';                                       // link end caps
+      ctx.fillRect(-2.35, -0.5, 0.8, 1); ctx.fillRect(1.55, -0.5, 0.8, 1);
+      ctx.fillStyle = '#d98d42'; ctx.fillRect(-0.7, -0.95, 1.3, 0.7);  // top sheen
+    } else if (b.shape === 'laser'){
+      ctx.rotate(ang); ctx.globalAlpha = fade;
+      ctx.strokeStyle = 'rgba(111,247,255,.45)'; ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.moveTo(-6, 0); ctx.lineTo(6, 0); ctx.stroke();
+      ctx.strokeStyle = '#eaffff'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(-6, 0); ctx.lineTo(6, 0); ctx.stroke();
+    } else if (b.shape === 'glob'){
+      ctx.rotate(ang);                                                 // honey stretches in flight
+      const st = 1 + Math.min(0.5, Math.hypot(b.vx, b.vy) / 500);
+      ctx.beginPath(); ctx.ellipse(0, 0, 2.0 * st, 2.0 / Math.sqrt(st), 0, 0, TAU);
+      ctx.fillStyle = '#ffb020'; ctx.fill();
+      ctx.fillStyle = '#ffe28a'; ctx.fillRect(-1, -1.2, 0.9, 0.9);
+      ctx.fillStyle = '#ffb020'; ctx.fillRect(0.2, 1.5, 0.8, 1.1);     // trailing drip
+    }
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- drawing ---------- */
+function draw(){
+  const p = player, r = computeRig();
+  updateTail(1 / 60);
+  const gw = W / SCALE, gh = H / SCALE;
+  drawBackdrop(gw, gh);
+
+  ctx.save();
+  if (shake > 0.03){ ctx.translate((Math.random() - .5) * shake, (Math.random() - .5) * shake); shake *= 0.86; }
+  ctx.translate(p.x, r.feetY); ctx.scale(1 + 0.10 * p.squash, 1 - 0.16 * p.squash); ctx.translate(-p.x, -r.feetY);
+
+  const f = r.f, aimRad = r.varDir * Math.PI / 180;
+  const aidir = Math.floor(r.varDir / 2) * 2 * Math.PI / 180;
+
+  /* verlet tails first (behind everything) + bee flight gear */
+  drawTails();
+  if (CFG.wings) drawBeeGear();
+
+  /* 1. far arm (hand_inner): shoulder pivot, rotated by aim, recoil x0.6;
+        dual-wielders carry their second weapon baked into this piece */
+  spr(r.varDir > 20 ? 'hand_inner_1' : 'hand_inner_0',
+      r.shX - r.recX * 0.6, r.shY - r.recY * 0.6 + (r.bwInner - r.bwBody), f, aimRad);
+
+  /* 2. back piece (coat back / hair mass / back plate) */
+  const xxBack = r.varDir > 0 ? r.varDir / 25 : -r.varDir / 80;
+  spr('jacket_back', p.x + 1 * f - xxBack * f, r.feetY - 8 + r.yOff * .4 + r.bwBack + (r.pelvisY - (r.feetY - 15.5)), f, 0);
+
+  /* 3. legs: hip -> IK knee -> foot, part sprites along the bones */
+  p.legs.forEach((leg, i) => {
+    const hipX = p.x + (i === 0 ? -1.6 : 1.6), hipY = r.pelvisY + 1;
+    const knee = ik(hipX, hipY, leg.fx, leg.fy - 1.4, LEG.thigh, LEG.shin, f * 1);
+    const aT = Math.atan2(knee.y - hipY, knee.x - hipX) - Math.PI / 2;
+    const aS = Math.atan2(knee.ey - knee.y, knee.ex - knee.x) - Math.PI / 2;
+    ctx.save(); if (i === 0) ctx.globalAlpha = 0.82;
+    sprFree('thigh', hipX, hipY, aT);
+    sprFree('shin', knee.x, knee.y, aS);
+    spr('boot', leg.fx + 1.4 * f, leg.fy - 0.4, f, 0);
+    ctx.restore();
+    leg.kneeX = knee.x; leg.kneeY = knee.y; leg.hipX = hipX; leg.hipY = hipY;
+  });
+
+  /* 4. body: 14 frames indexed by aim elevation */
+  const exBody = r.varDir < -30 ? -r.varDir / 80 * f : 0;
+  spr('body_' + r.bodyFrame, p.x + exBody, r.feetY - 10 + r.yOff * .5 + r.bwBody + (r.pelvisY - (r.feetY - 15.5)), f, 0);
+
+  /* 5. hood slot + 6. coat front */
+  const xxFront = r.varDir > 0 ? r.varDir / 40 : r.varDir / 80;
+  spr('hoodie', p.x - 8 * f - xxFront * 1.5 * f, r.feetY - 20 + r.yOff * 1.4 + r.bwBody + (r.pelvisY - (r.feetY - 15.5)), f, 0, 0.78);
+  spr('jacket_front', p.x + 2 * f - xxFront * f, r.feetY - 9 + r.yOff + r.bwBody + (r.pelvisY - (r.feetY - 15.5)), f, 0);
+
+  /* 7. head: 4 aim bands, blink variants */
+  const bandName = ['down', 'mid', 'midup', 'up'][r.band];
+  spr('head_' + bandName + (p.blink > 0 ? '_blink' : ''), r.headX, r.headY + (r.pelvisY - (r.feetY - 15.5)), f, 0);
+
+  /* 8. weapon: shoulder pivot, rotated to aim, recoiled along the aim vector */
+  spr('gun', r.shX - r.recX, r.shY - r.recY, f, aimRad);
+  if (p.muzzle > 0){
+    ctx.save();
+    ctx.translate(r.muzzleX, r.muzzleY); ctx.rotate(r.aimScreen);
+    ctx.fillStyle = 'rgba(255,214,90,' + (0.95 * p.muzzle) + ')';
+    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(4.4, -1.8); ctx.lineTo(3.2, 0); ctx.lineTo(4.4, 1.8); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#fff3b0'; ctx.fillRect(-0.8, -0.8, 1.8, 1.8);
+    ctx.restore();
+  }
+
+  /* 9. near arm: three segment sprites at staggered angles/recoils */
+  const oX = p.x - 5 * f, oY = r.feetY - 24 + r.bwHead + r.yOff;
+  spr('hand_outer_2', oX - r.recX * .8, oY - r.recY * .8, f, aidir);
+  spr('hand_outer_1', oX - (r.varDir / 40) * f - r.recX * .6, oY - r.recY * .6, f, aidir);
+  spr('hand_outer_0', oX - (r.varDir / 30) * f - r.recX * .25, oY + 1 - r.recY * .25, f, aidir * 1.2);
+
+  ctx.restore();
+
+  /* projectiles (one type per fighter) + particles */
+  drawBullets();
+  particles.forEach(q => {
+    ctx.globalAlpha = clamp(q.life / q.maxLife, 0, 1);
+    ctx.fillStyle = q.color; ctx.fillRect(q.x - q.size / 2, q.y - q.size / 2, q.size, q.size);
+  });
+  ctx.globalAlpha = 1;
+
+  /* crosshair */
+  ctx.strokeStyle = 'rgba(255,120,60,.95)'; ctx.lineWidth = 0.7;
+  ctx.beginPath(); ctx.arc(pointer.x, pointer.y, 3, 0, TAU); ctx.stroke();
+  ctx.fillStyle = '#ff783c'; ctx.fillRect(pointer.x - 0.4, pointer.y - 0.4, 0.8, 0.8);
+
+  if (showSkel) drawSkeleton();
+}
+function drawSkeleton(){
+  const p = player, r = rig;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(80,255,170,.9)'; ctx.fillStyle = 'rgba(80,255,170,.95)';
+  ctx.lineWidth = 0.5; ctx.font = '3.4px ui-monospace,monospace';
+  const bone = (a, b, c, d) => { ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.stroke(); };
+  const joint = (x, y, label) => { ctx.beginPath(); ctx.arc(x, y, 1, 0, TAU); ctx.fill(); if (label) ctx.fillText(label, x + 2, y - 1.4); };
+  bone(p.x, r.pelvisY, r.shX, r.shY);
+  p.legs.forEach(leg => {
+    bone(leg.hipX, leg.hipY, leg.kneeX, leg.kneeY); bone(leg.kneeX, leg.kneeY, leg.fx, leg.fy);
+    joint(leg.kneeX, leg.kneeY, 'knee'); joint(leg.fx, leg.fy, 'foot');
+  });
+  joint(p.x, r.pelvisY, 'pelvis'); joint(r.shX, r.shY, 'shoulder');
+  joint(r.headX, r.headY, 'head');
+  ctx.setLineDash([1.4, 1.4]); bone(r.shX, r.shY, r.muzzleX + Math.cos(r.aimScreen) * 18, r.muzzleY + Math.sin(r.aimScreen) * 18); ctx.setLineDash([]);
+  p.tails.forEach(chain => chain.forEach((q, i) => joint(q.x, q.y, i === 0 ? 'verlet tail' : '')));
+  const gh = H / SCALE;
+  ctx.fillStyle = 'rgba(10,12,14,.72)'; ctx.fillRect(3, gh - 21, 88, 17);
+  ctx.fillStyle = '#c8ffd9';
+  ctx.fillText(CFG.name + '  var_dir ' + r.varDir.toFixed(0) + '°  band ' + ['down', 'mid', 'mid-up', 'up'][r.band] + '  body ' + r.bodyFrame, 5, gh - 15);
+  ctx.fillText('breath  inner ' + r.bwInner + '  back ' + r.bwBack + '  body ' + r.bwBody + '  head ' + r.bwHead, 5, gh - 10);
+  ctx.fillText('recoil ' + p.recoil.toFixed(1) + 'px  squash ' + p.squash.toFixed(2) + '  vx ' + p.vx.toFixed(0), 5, gh - 5);
+  ctx.restore();
+}
+
+/* ---------- select / game flow ---------- */
+const selectEl = document.getElementById('select');
+const loadingEl = document.getElementById('loading');
+const bannerEl = document.getElementById('banner');
+const backBtn = document.getElementById('backBtn');
+const gameHud = document.getElementById('gameHud');
+const grid = document.getElementById('grid');
+FIGHTERS.forEach(f => {
+  const b = document.createElement('button');
+  b.className = 'tile'; b.dataset.fid = f.id;
+  b.innerHTML = '<img src="tiles/' + f.id + '.png" alt="' + f.name + '"><span>' + f.name + '</span>';
+  b.addEventListener('click', () => selectFighter(f.id));
+  grid.appendChild(b);
+});
+const pillsEl = document.getElementById('pills');
+FIGHTERS.forEach((f, i) => {
+  const b = document.createElement('button');
+  b.textContent = (i + 1) % 10 + ' ' + f.pill; b.dataset.fid = f.id;
+  b.addEventListener('click', () => selectFighter(f.id));
+  pillsEl.appendChild(b);
+});
+function markPills(){
+  pillsEl.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.fid === CFG.id));
+}
+function resetPlayer(){
+  player.x = Math.min(52, W / SCALE * 0.4);
+  player.y = 0; player.vx = 0; player.vy = 0; player.onGround = true;
+  player.recoil = 0; player.recoilV = 0; player.squash = 0; player.squashV = 0;
+  player.legs.forEach((leg, i) => { leg.fx = player.x + (i === 0 ? -4 : 4); leg.fy = groundY; leg.stepping = false; });
+  buildTails();
+  pointer.x = player.x + 42; pointer.y = groundY - 30; pointer.down = false;
+  bullets.length = 0; particles.length = 0;
+}
+function selectFighter(id){
+  CFG = FIGHTERS.find(f => f.id === id) || FIGHTERS[0];
+  loadingEl.style.display = 'grid';
+  loadParts(CFG.id).then(() => {
+    loadingEl.style.display = 'none';
+    selectEl.style.display = 'none';
+    bannerEl.textContent = CFG.name;
+    bannerEl.style.display = 'block';
+    backBtn.style.display = 'block';
+    skelBtn.style.display = 'block';
+    gameHud.style.display = 'block';
+    document.body.classList.add('playing');
+    inGame = true;
+    markPills();
+    resetPlayer();
+  });
+}
+function backToSelect(){
+  inGame = false; pointer.down = false;
+  selectEl.style.display = 'block';
+  bannerEl.style.display = 'none';
+  backBtn.style.display = 'none';
+  skelBtn.style.display = 'none';
+  gameHud.style.display = 'none';
+  document.body.classList.remove('playing');
+}
+backBtn.addEventListener('click', backToSelect);
+
+/* ---------- main loop ---------- */
+resize();
+let errCount = 0;
+window.addEventListener('error', e => { errCount++; console.error(e.message); });
+let last = performance.now();
+function frame(now){
+  let dt = Math.min((now - last) / 1000, 1 / 30); last = now;
+  if (inGame && partsReady){
+    try { update(dt); draw(); } catch (err){ errCount++; console.error(err); }
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.__dbg = { player, rig, particles, bullets, selectFighter, backToSelect,
+  get errCount(){ return errCount + imgErrors; }, get fighter(){ return CFG.id; },
+  get inGame(){ return inGame; } };
+</script>
+</body>
+</html>

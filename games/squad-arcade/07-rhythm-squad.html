@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>07 · Rhythm Firing Squad</title>
+  <link rel="stylesheet" href="./engine/arcade.css" />
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div class="hud-top">
+    <div class="bar">
+      <a class="btn" href="./index.html">◀ ARCADE</a>
+      <span class="badge">07 · RHYTHM SQUAD</span>
+      <span class="score-text" id="hud-combo">COMBO 0</span>
+      <span class="score-text" id="hud-score">0000</span>
+    </div>
+    <div class="bar">
+      <span class="badge" style="color:#ffe494">120 BPM · A S D J K L</span>
+      <button class="btn" id="btn-restart">↻</button>
+    </div>
+  </div>
+  <div class="banner" id="banner">PERFECT!</div>
+  <div class="hud-bottom" style="justify-content:center;">
+    <div class="pad-group" id="drum-pads">
+      <button class="touch-btn" data-lane="0" style="border-color:#5ce0f6;color:#5ce0f6">A<br>RNG</button>
+      <button class="touch-btn" data-lane="1" style="border-color:#ffcc44;color:#ffcc44">S<br>CPY</button>
+      <button class="touch-btn" data-lane="2" style="border-color:#ff9428;color:#ff9428">D<br>PWS</button>
+      <button class="touch-btn" data-lane="3" style="border-color:#48f078;color:#48f078">J<br>CHK</button>
+      <button class="touch-btn" data-lane="4" style="border-color:#5ce0f6;color:#ff8ce0">K<br>BNS</button>
+      <button class="touch-btn" data-lane="5" style="border-color:#f844b2;color:#f844b2">L<br>ROO</button>
+    </div>
+  </div>
+
+  <script src="./engine/roster-data.js"></script>
+  <script src="./engine/squad-rig.js"></script>
+  <script>
+  (() => {
+    const stage = document.getElementById('stage');
+    const sctx = stage.getContext('2d', { alpha: false });
+    const vc = document.createElement('canvas');
+    const ctx = vc.getContext('2d', { alpha: false });
+    const VW = 240, VH = 172;
+    vc.width = VW; vc.height = VH;
+    ctx.imageSmoothingEnabled = false;
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      stage.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+      stage.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+      sctx.imageSmoothingEnabled = false;
+    }
+    window.addEventListener('resize', resize); resize();
+
+    // 6-lane staggered drum-kit formation!
+    const CAST = ['ranger', 'capy', 'paws', 'chonk', 'bones', 'roo'];
+    const LANES = [
+      { x: 26, y: 54 }, { x: 42, y: 74 }, { x: 26, y: 94 },
+      { x: 42, y: 114 }, { x: 26, y: 134 }, { x: 42, y: 154 },
+    ];
+    const HIT_X = 112;
+    const BEAT_SEC = 0.5; // 120 BPM
+
+    let squad = [], notes = [], beams = [], parts = [];
+    let time = 0, beatAcc = 0, beatIdx = 0, score = 0, combo = 0, shake = 0, bannerT = 0;
+
+    function showJudge(txt, col) {
+      const el = document.getElementById('banner');
+      el.textContent = txt; el.style.borderColor = col; el.classList.add('show'); bannerT = 0.45;
+    }
+
+    function reset() {
+      squad = CAST.map((fid, i) => SquadRig.createActor(fid, LANES[i].x, LANES[i].y));
+      notes = []; beams = []; parts = [];
+      score = 0; combo = 0; beatAcc = 0; beatIdx = 0;
+      // Pre-populate beat-synced incoming enemies across lanes
+      for (let k = 0; k < 4; k++) {
+        const lane = (k * 2) % 6;
+        notes.push({ lane, x: HIT_X + 26 + k * 28, y: LANES[lane].y - 16, hit: false });
+      }
+    }
+
+    function burst(x, y, col, n) {
+      for (let i = 0; i < n; i++) {
+        const ang = Math.random() * Math.PI * 2, spd = 20 + Math.random() * 55;
+        parts.push({ x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 10, col, life: 0.22 + Math.random() * 0.16, sz: i < 4 ? 2 : 1 });
+      }
+    }
+
+    function triggerLane(lane) {
+      const a = squad[lane];
+      if (!a) return;
+      const cfg = SquadRig.ROSTER[a.id];
+      a.recoil = cfg.recoil * 1.1;
+      a.aimDeg = (lane % 2 === 0) ? 0 : 8;
+      const m = SquadRig.getMuzzle(a, time);
+      beams.push({ x1: m.x, y1: m.y, x2: VW - 6, y2: m.y, col: cfg.color, core: cfg.core, life: 0.14 });
+      SquadRig.sfx.beat(lane);
+
+      // Check closest note in this lane near HIT_X
+      let best = null, bd = 999;
+      for (const n of notes) {
+        if (n.lane !== lane || n.hit) continue;
+        const d = Math.abs(n.x - HIT_X);
+        if (d < bd) { bd = d; best = n; }
+      }
+      if (best && bd < 26) {
+        best.hit = true;
+        const perf = bd < 11;
+        combo++;
+        score += (perf ? 150 : 80) + combo * 10;
+        shake = perf ? 2.2 : 1.2;
+        burst(best.x, best.y, cfg.color, perf ? 12 : 6);
+        showJudge(perf ? `PERFECT! x${combo}` : `GOOD! x${combo}`, cfg.color);
+      } else {
+        combo = 0;
+      }
+    }
+
+    function step(dt) {
+      time += dt; shake = Math.max(0, shake - dt * 16);
+      if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) document.getElementById('banner').classList.remove('show'); }
+
+      beatAcc += dt;
+      if (beatAcc >= BEAT_SEC) {
+        beatAcc -= BEAT_SEC;
+        beatIdx++;
+        const pattern = [0, 3, 1, 4, 2, 5, 0, 5];
+        const lane = pattern[beatIdx % pattern.length];
+        notes.push({ lane, x: VW + 8, y: LANES[lane].y - 16, hit: false });
+        if (beatIdx % 4 === 0) {
+          const lane2 = (lane + 3) % 6;
+          notes.push({ lane: lane2, x: VW + 8, y: LANES[lane2].y - 16, hit: false });
+        }
+      }
+
+      squad.forEach((a, i) => {
+        a.aimDeg = SquadRig.lerp(a.aimDeg, 0, Math.min(1, dt * 10));
+        SquadRig.stepActor(a, dt, LANES[i].y, time);
+      });
+
+      const spd = 76;
+      for (let i = notes.length - 1; i >= 0; i--) {
+        const n = notes[i];
+        n.x -= spd * dt;
+        if (n.hit || n.x < HIT_X - 24) {
+          if (!n.hit) { combo = 0; }
+          notes.splice(i, 1);
+        }
+      }
+      for (let i = beams.length - 1; i >= 0; i--) { beams[i].life -= dt; if (beams[i].life <= 0) beams.splice(i, 1); }
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i]; p.vy += 100 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+        if (p.life <= 0) parts.splice(i, 1);
+      }
+
+      document.getElementById('hud-combo').textContent = `COMBO ${combo}`;
+      document.getElementById('hud-score').textContent = String(score).padStart(4, '0');
+    }
+
+    function render() {
+      ctx.save();
+      if (shake > 0.1) ctx.translate(Math.round((Math.random() - 0.5) * shake * 2), Math.round((Math.random() - 0.5) * shake * 2));
+      SquadRig.drawBackdrop(ctx, VW, VH, VH, 'arcade', time * 18, time);
+
+      // Beat pulse on the hit line!
+      const pulse = Math.max(0, 1 - (beatAcc / BEAT_SEC) * 3);
+      ctx.fillStyle = `rgba(248, 180, 52, ${0.28 + pulse * 0.5})`;
+      ctx.fillRect(HIT_X - 2, 26, 4, VH - 32);
+
+      // Lane guide tracks & hit rings
+      LANES.forEach((l, i) => {
+        const col = SquadRig.ROSTER[CAST[i]].color;
+        ctx.fillStyle = 'rgba(20, 28, 46, 0.55)';
+        ctx.fillRect(l.x + 14, l.y - 18, VW - l.x, 4);
+        ctx.strokeStyle = col;
+        ctx.lineWidth = 1;
+        ctx.strokeRect(HIT_X - 6.5, l.y - 22.5, 13, 13);
+      });
+
+      // Staggered drum-kit squad
+      for (const a of squad) SquadRig.drawActor(ctx, a, time, { noShadow: true });
+
+      // Weapon laser blasts on beat!
+      for (const b of beams) {
+        const a = b.life / 0.14;
+        ctx.fillStyle = b.col; ctx.globalAlpha = a * 0.85;
+        ctx.fillRect(Math.round(b.x1), Math.round(b.y1) - 2, Math.round(b.x2 - b.x1), 5);
+        ctx.fillStyle = b.core; ctx.globalAlpha = a;
+        ctx.fillRect(Math.round(b.x1), Math.round(b.y1) - 1, Math.round(b.x2 - b.x1), 2);
+        ctx.globalAlpha = 1;
+      }
+
+      // Beat-synced rushing drone notes
+      for (const n of notes) {
+        const col = SquadRig.ROSTER[CAST[n.lane]].color;
+        const x = Math.round(n.x), y = Math.round(n.y);
+        ctx.fillStyle = '#120e16'; ctx.fillRect(x - 6, y - 5, 12, 10);
+        ctx.fillStyle = col; ctx.fillRect(x - 5, y - 4, 10, 8);
+        ctx.fillStyle = '#ffffff'; ctx.fillRect(x - 3, y - 2, 4, 3);
+      }
+      for (const p of parts) { ctx.fillStyle = p.col; ctx.fillRect(Math.round(p.x), Math.round(p.y), p.sz, p.sz); }
+      ctx.restore();
+      sctx.drawImage(vc, 0, 0, VW, VH, 0, 0, stage.width, stage.height);
+    }
+
+    const KEY_MAP = { KeyA: 0, KeyS: 1, KeyD: 2, KeyJ: 3, KeyK: 4, KeyL: 5 };
+    window.addEventListener('keydown', (e) => {
+      if (KEY_MAP[e.code] !== undefined) {
+        const lane = KEY_MAP[e.code];
+        triggerLane(lane);
+        const btn = document.querySelector(`#drum-pads button[data-lane="${lane}"]`);
+        if (btn) { btn.classList.add('pressed'); setTimeout(() => btn.classList.remove('pressed'), 100); }
+      }
+    });
+    document.querySelectorAll('#drum-pads button').forEach((b) => {
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); triggerLane(Number(b.dataset.lane)); });
+    });
+    document.getElementById('btn-restart').addEventListener('click', reset);
+
+    window.__GAME_DEBUG = {
+      isReady: () => SquadRig.isReady(),
+      demoSnap: () => { for (let i = 0; i < 20; i++) step(1 / 60); triggerLane(0); triggerLane(3); triggerLane(5); render(); },
+    };
+
+    SquadRig.loadSprites().then(() => {
+      reset();
+      let last = performance.now();
+      (function loop(now) {
+        const dt = Math.min(0.05, (now - last) / 1000); last = now;
+        step(dt); render(); requestAnimationFrame(loop);
+      })(last);
+    });
+  })();
+  </script>
+</body>
+</html>

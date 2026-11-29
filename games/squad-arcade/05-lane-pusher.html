@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>05 · Side-Scrolling Lane Pusher</title>
+  <link rel="stylesheet" href="./engine/arcade.css" />
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div class="hud-top">
+    <div class="bar">
+      <a class="btn" href="./index.html">◀ ARCADE</a>
+      <span class="badge">05 · LANE PUSHER</span>
+      <span class="score-text" id="hud-energy">⚡ 60</span>
+    </div>
+    <div class="bar">
+      <span class="score-text" style="color:#48f078" id="hud-ally">HQ 100</span>
+      <span class="score-text" style="color:#ff4252" id="hud-foe">FOE 100</span>
+      <button class="btn" id="btn-restart">↻</button>
+    </div>
+  </div>
+  <div class="banner" id="banner">BASE DESTROYED!</div>
+  <div class="hud-bottom" style="justify-content:center;">
+    <div class="pad-group" id="deploy-bar">
+      <button class="touch-btn" data-id="ranger">RNG<br>⚡25</button>
+      <button class="touch-btn" data-id="fox">FOX<br>⚡35</button>
+      <button class="touch-btn" data-id="paws">PWS<br>⚡40</button>
+      <button class="touch-btn" data-id="chonk">CHK<br>⚡50</button>
+      <button class="touch-btn fire" data-id="shark">SHK<br>⚡55</button>
+    </div>
+  </div>
+
+  <script src="./engine/roster-data.js"></script>
+  <script src="./engine/squad-rig.js"></script>
+  <script>
+  (() => {
+    const stage = document.getElementById('stage');
+    const sctx = stage.getContext('2d', { alpha: false });
+    const vc = document.createElement('canvas');
+    const ctx = vc.getContext('2d', { alpha: false });
+    const VW = 300, VH = 148, GY = 116;
+    vc.width = VW; vc.height = VH;
+    ctx.imageSmoothingEnabled = false;
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      stage.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+      stage.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+      sctx.imageSmoothingEnabled = false;
+    }
+    window.addEventListener('resize', resize); resize();
+
+    let allies = [], foes = [], shots = [], parts = [];
+    let energy = 80, allyHp = 100, foeHp = 100, time = 0, foeT = 1.1, shake = 0, bannerT = 0;
+
+    function showBanner(msg) {
+      const el = document.getElementById('banner');
+      el.textContent = msg; el.classList.add('show'); bannerT = 2.0;
+    }
+
+    function deploy(fid) {
+      const cfg = SquadRig.ROSTER[fid];
+      if (!cfg || energy < cfg.cost) return;
+      energy -= cfg.cost;
+      const a = SquadRig.createActor(fid, 28, GY);
+      a.hp = fid === 'shark' || fid === 'paws' ? 14 : 9;
+      a.maxHp = a.hp;
+      allies.push(a);
+      SquadRig.sfx.rescue();
+    }
+
+    function reset() {
+      allies = []; foes = []; shots = []; parts = [];
+      energy = 90; allyHp = 100; foeHp = 100; foeT = 0.8;
+      // Start with an active clash right away!
+      const a1 = SquadRig.createActor('ranger', 48, GY); a1.hp = 10; a1.maxHp = 10;
+      const a2 = SquadRig.createActor('fox', 76, GY); a2.hp = 10; a2.maxHp = 10;
+      const a3 = SquadRig.createActor('shark', 102, GY); a3.hp = 14; a3.maxHp = 14;
+      allies.push(a1, a2, a3);
+      foes.push({ x: 224, y: GY, hp: 10, maxHp: 10, kind: 'mech', fireCd: 0.6, flash: 0 });
+      foes.push({ x: 204, y: GY - 40, hp: 6, maxHp: 6, kind: 'drone', fireCd: 0.9, flash: 0, phase: 0 });
+    }
+
+    function burst(x, y, col, n) {
+      for (let i = 0; i < n; i++) {
+        const ang = Math.random() * Math.PI * 2, spd = 18 + Math.random() * 52;
+        parts.push({ x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 12, col, life: 0.22 + Math.random() * 0.18, sz: i < 3 ? 2 : 1 });
+      }
+    }
+
+    function step(dt) {
+      time += dt; shake = Math.max(0, shake - dt * 15);
+      if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) document.getElementById('banner').classList.remove('show'); }
+      energy = Math.min(100, energy + 15 * dt);
+
+      foeT -= dt;
+      if (foeT <= 0) {
+        foeT = 2.1;
+        const air = Math.random() < 0.45;
+        foes.push({
+          x: VW - 26, y: air ? GY - 34 - Math.random() * 26 : GY,
+          hp: air ? 6 : 11, maxHp: air ? 6 : 11, kind: air ? 'drone' : 'mech',
+          fireCd: 0.8 + Math.random() * 0.6, flash: 0, phase: Math.random() * 6,
+        });
+      }
+
+      // Allies march right, snapping between straight-ahead & 45° up to engage ground/air!
+      for (let i = allies.length - 1; i >= 0; i--) {
+        const a = allies[i];
+        const cfg = SquadRig.ROSTER[a.id];
+        let target = null, bestD = 120;
+        for (const f of foes) {
+          const d = f.x - a.x;
+          if (d > -6 && d < bestD) { bestD = d; target = f; }
+        }
+        const atBase = a.x >= VW - 58;
+        if (target || atBase) {
+          a.vx = SquadRig.lerp(a.vx, 0, Math.min(1, dt * 12));
+          const aimTarget = target && target.kind === 'drone' ? 42 : 0;
+          a.aimDeg = SquadRig.lerp(a.aimDeg, aimTarget, Math.min(1, dt * 18));
+          if (a.fireCd <= 0) {
+            a.fireCd = cfg.cd * 1.4; a.recoil = cfg.recoil;
+            const m = SquadRig.getMuzzle(a, time);
+            shots.push({ team: 0, x: m.x, y: m.y, vx: m.vx * cfg.spd, vy: m.vy * cfg.spd, col: cfg.color, core: cfg.core, dmg: cfg.dmg, life: 0.7 });
+          }
+        } else {
+          a.vx = SquadRig.lerp(a.vx, 28, Math.min(1, dt * 8));
+          a.aimDeg = SquadRig.lerp(a.aimDeg, 0, Math.min(1, dt * 12));
+        }
+        a.x += a.vx * dt;
+        SquadRig.stepActor(a, dt, GY, time);
+        if (a.hp <= 0) { burst(a.x, a.y - 16, cfg.color, 10); allies.splice(i, 1); }
+      }
+
+      // Foes march left
+      for (let i = foes.length - 1; i >= 0; i--) {
+        const f = foes[i];
+        f.flash = Math.max(0, f.flash - dt); f.fireCd -= dt;
+        if (f.kind === 'drone') f.y += Math.sin(time * 3 + f.phase) * 8 * dt;
+        let target = null, bestD = 105;
+        for (const a of allies) {
+          const d = f.x - a.x;
+          if (d > -6 && d < bestD) { bestD = d; target = a; }
+        }
+        const atHq = f.x <= 54;
+        if (target || atHq) {
+          if (f.fireCd <= 0) {
+            f.fireCd = 1.05;
+            const ty = target ? target.y - 16 : GY - 16;
+            const tx = target ? target.x : 22;
+            const fy = f.kind === 'mech' ? f.y - 14 : f.y;
+            const dx = tx - f.x, dy = ty - fy, d = Math.hypot(dx, dy) || 1;
+            shots.push({ team: 1, x: f.x - 6, y: fy, vx: (dx / d) * 145, vy: (dy / d) * 145, col: '#ff3b48', core: '#ffe294', dmg: 1.5, life: 0.9 });
+          }
+        } else {
+          f.x -= (f.kind === 'drone' ? 24 : 18) * dt;
+        }
+        if (f.hp <= 0) {
+          burst(f.x, f.kind === 'mech' ? f.y - 12 : f.y, '#ffba38', 12);
+          SquadRig.sfx.explode(false); energy = Math.min(100, energy + 10);
+          foes.splice(i, 1);
+        }
+      }
+
+      // Projectiles
+      for (let i = shots.length - 1; i >= 0; i--) {
+        const s = shots[i];
+        s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+        let hit = false;
+        if (s.team === 0) {
+          for (const f of foes) {
+            const fy = f.kind === 'mech' ? f.y - 12 : f.y;
+            if (Math.abs(s.x - f.x) < 10 && Math.abs(s.y - fy) < 12) {
+              f.hp -= s.dmg; f.flash = 0.08; hit = true; burst(s.x, s.y, s.col, 3); break;
+            }
+          }
+          if (!hit && s.x >= VW - 26) {
+            foeHp = Math.max(0, foeHp - s.dmg); hit = true; shake = 1.4; burst(s.x, s.y, s.col, 4);
+            if (foeHp <= 0) { showBanner('VICTORY! ENEMY BASE DESTROYED!'); SquadRig.sfx.explode(true); reset(); return; }
+          }
+        } else {
+          for (const a of allies) {
+            if (Math.abs(s.x - a.x) < 9 && Math.abs(s.y - (a.y - 16)) < 14) {
+              a.hp -= s.dmg; a.flash = 0.08; hit = true; burst(s.x, s.y, '#ff4252', 3); break;
+            }
+          }
+          if (!hit && s.x <= 26) {
+            allyHp = Math.max(0, allyHp - s.dmg); hit = true; shake = 1.6;
+            if (allyHp <= 0) { showBanner('HQ FALLEN — REDEPLOYING!'); reset(); return; }
+          }
+        }
+        if (hit || s.life <= 0 || s.x < 0 || s.x > VW || s.y < 0 || s.y > GY + 4) shots.splice(i, 1);
+      }
+
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i]; p.vy += 110 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+        if (p.life <= 0) parts.splice(i, 1);
+      }
+
+      document.getElementById('hud-energy').textContent = `⚡ ${Math.floor(energy)}`;
+      document.getElementById('hud-ally').textContent = `HQ ${Math.ceil(allyHp)}`;
+      document.getElementById('hud-foe').textContent = `FOE ${Math.ceil(foeHp)}`;
+      document.querySelectorAll('#deploy-bar button').forEach((b) => {
+        b.style.opacity = energy >= SquadRig.ROSTER[b.dataset.id].cost ? '1' : '0.45';
+      });
+    }
+
+    function render() {
+      ctx.save();
+      if (shake > 0.1) ctx.translate(Math.round((Math.random() - 0.5) * shake * 2), Math.round((Math.random() - 0.5) * shake * 2));
+      SquadRig.drawBackdrop(ctx, VW, VH, GY, 'arcade', 0, time);
+
+      // Ally HQ (left) & Enemy Fortress (right)
+      ctx.fillStyle = '#120e16'; ctx.fillRect(2, GY - 44, 24, 44);
+      ctx.fillStyle = '#2d5c5a'; ctx.fillRect(4, GY - 42, 20, 42);
+      ctx.fillStyle = '#48f078'; ctx.fillRect(6, GY - 38, 12, 5);
+      ctx.fillStyle = '#120e16'; ctx.fillRect(VW - 26, GY - 46, 24, 46);
+      ctx.fillStyle = '#5c2630'; ctx.fillRect(VW - 24, GY - 44, 20, 44);
+      ctx.fillStyle = '#ff4252'; ctx.fillRect(VW - 18, GY - 40, 12, 5);
+
+      for (const a of allies) SquadRig.drawActor(ctx, a, time);
+
+      for (const f of foes) {
+        const x = Math.round(f.x), y = Math.round(f.y);
+        if (f.kind === 'drone') {
+          ctx.fillStyle = '#120e16'; ctx.fillRect(x - 7, y - 5, 14, 10);
+          ctx.fillStyle = f.flash > 0 ? '#fff' : '#4a5872'; ctx.fillRect(x - 6, y - 4, 12, 8);
+          ctx.fillStyle = '#ff3b48'; ctx.fillRect(x - 4, y - 1, 4, 2);
+        } else {
+          ctx.fillStyle = '#120e16'; ctx.fillRect(x - 9, y - 22, 18, 22);
+          ctx.fillStyle = f.flash > 0 ? '#fff' : '#634852'; ctx.fillRect(x - 8, y - 21, 16, 15);
+          ctx.fillStyle = '#ff4252'; ctx.fillRect(x - 6, y - 17, 6, 3);
+        }
+      }
+      for (const s of shots) {
+        ctx.fillStyle = s.col; ctx.fillRect(Math.round(s.x) - 3, Math.round(s.y) - 1, 7, 3);
+        ctx.fillStyle = s.core; ctx.fillRect(Math.round(s.x) - 1, Math.round(s.y), 3, 1);
+      }
+      for (const p of parts) { ctx.fillStyle = p.col; ctx.fillRect(Math.round(p.x), Math.round(p.y), p.sz, p.sz); }
+      ctx.restore();
+      sctx.drawImage(vc, 0, 0, VW, VH, 0, 0, stage.width, stage.height);
+    }
+
+    document.querySelectorAll('#deploy-bar button').forEach((b) => {
+      b.addEventListener('pointerdown', (e) => { e.preventDefault(); deploy(b.dataset.id); });
+    });
+    document.getElementById('btn-restart').addEventListener('click', reset);
+    window.addEventListener('keydown', (e) => {
+      const map = { Digit1: 'ranger', Digit2: 'fox', Digit3: 'paws', Digit4: 'chonk', Digit5: 'shark' };
+      if (map[e.code]) deploy(map[e.code]);
+    });
+
+    window.__GAME_DEBUG = {
+      isReady: () => SquadRig.isReady(),
+      demoSnap: () => { deploy('paws'); for (let i = 0; i < 18; i++) step(1 / 60); render(); },
+    };
+
+    SquadRig.loadSprites().then(() => {
+      reset();
+      let last = performance.now();
+      (function loop(now) {
+        const dt = Math.min(0.05, (now - last) / 1000); last = now;
+        step(dt); render(); requestAnimationFrame(loop);
+      })(last);
+    });
+  })();
+  </script>
+</body>
+</html>

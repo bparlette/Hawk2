@@ -1,0 +1,73 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><link rel="icon" href="data:,">
+<title>03 · Conga Gun-Line</title><link rel="stylesheet" href="../squad-arcade/engine/arcade.css"></head><body>
+<canvas id="stage"></canvas>
+<script src="../squad-arcade/engine/roster-data.js"></script><script src="../squad-arcade/engine/squad-rig.js"></script><script src="./viral.js"></script>
+<script>
+/* CONGA GUN-LINE — snake × survivors. Drag to steer the head; every hero in the line auto-fires at the nearest swarmer.
+   Recruit heroes into the line (more guns, longer tails whipping behind you). Swarmers that touch a hero hurt only THAT hero — lose one, the line closes up. */
+(() => {
+  const V = Viral.init({ badge: '03 · CONGA LINE', scale: (p, cw, ch) => p ? Math.max(3, Math.floor(cw / 130)) : Math.max(3, Math.floor(ch / 150)), groundFrac: .9 });
+  const SR = V.SR, R = SR.ROSTER, IDS = ['ranger', 'capy', 'paws', 'chonk', 'bones', 'roo', 'glitch', 'zero', 'fox', 'shark'], clamp = V.clamp;
+  const SP = 15;     // spacing along the trail (px)
+  let line, trail, foes, bullets, caps, score, kills, spawnT, capT, over, nextRec, head, hurtT, started;
+  function reset() {
+    const cx = V.VW / 2, cy = V.VH * .55; trail = []; for (let i = 0; i < 260; i++) trail.push({ x: cx - i * .5, y: cy });
+    line = []; foes = []; bullets = []; caps = []; score = 0; kills = 0; spawnT = .8; capT = 3.2; over = false; nextRec = 2; hurtT = 0; started = false;
+    for (let i = 0; i < 2; i++) addHero(IDS[i], cx - i * SP, cy);
+    V.hideOverlay(); V.banner('DRAG TO STEER · RECRUIT THE CAPSULES', 2.2);
+  }
+  function addHero(id, x, y) { const a = SR.createActor(id, x, y); a.hp = 6; a.maxhp = 6; a.px = x; a.py = y; a.cdT = 0; line.push(a); }
+  V.onRestart = reset; V.onDown = () => { started = true; };
+  function sampleTrail(dist) { let d = 0; for (let i = 0; i < trail.length - 1; i++) { const s = Math.hypot(trail[i].x - trail[i + 1].x, trail[i].y - trail[i + 1].y); if (d + s >= dist) { const t = (dist - d) / (s || 1); return { x: trail[i].x + (trail[i + 1].x - trail[i].x) * t, y: trail[i].y + (trail[i + 1].y - trail[i].y) * t }; } d += s; } return trail[trail.length - 1]; }
+  function spawnFoe() { const side = Math.floor(Math.random() * 4), m = 10; let x, y;
+    if (side === 0) { x = -m; y = Math.random() * V.VH; } else if (side === 1) { x = V.VW + m; y = Math.random() * V.VH; } else if (side === 2) { x = Math.random() * V.VW; y = 30; } else { x = Math.random() * V.VW; y = V.VH + m; }
+    const t = Math.random(), tier = Math.min(2, Math.floor(score / 1500)) * (t > .75 ? 1 : 0), hp = [2, 6, 12][tier] * (1 + kills / 120);
+    foes.push({ x, y: clamp(y, 34, V.VH - 4), hp, max: hp, sp: [26, 20, 14][tier] * (1 + kills / 400), tier, flash: 0, ph: Math.random() * 6 }); }
+  function nearestFoe(a) { let b = null, bd = 150 * 150; for (const f of foes) { const d = (f.x - a.x) ** 2 + (f.y - a.y) ** 2; if (d < bd) { bd = d; b = f; } } return b; }
+  function update(dt) {
+    V.stepParts(dt); if (over) return;
+    const h = line[0]; head = h;
+    let tx = h.x, ty = h.y, mv = false;
+    if (V.ptr.x > -50 && (V.ptr.down || V.time - V.ptr.moved < 3)) { tx = V.ptr.x; ty = V.ptr.y + 18; mv = true; }
+    let kx = (V.keys['arrowright'] || V.keys['d'] ? 1 : 0) - (V.keys['arrowleft'] || V.keys['a'] ? 1 : 0), ky = (V.keys['arrowdown'] || V.keys['s'] ? 1 : 0) - (V.keys['arrowup'] || V.keys['w'] ? 1 : 0);
+    if (kx || ky) { tx = h.x + kx * 40; ty = h.y + ky * 40; mv = true; started = true; }
+    if (started && mv) { const dx = tx - h.x, dy = ty - h.y, d = Math.hypot(dx, dy); if (d > 2) { const sp = 62 * dt; h.x = clamp(h.x + dx / d * Math.min(sp, d), 8, V.VW - 8); h.y = clamp(h.y + dy / d * Math.min(sp, d), 36, V.VH - 4); } }
+    if (Math.hypot(trail[0].x - h.x, trail[0].y - h.y) > 1.5) { trail.unshift({ x: h.x, y: h.y }); if (trail.length > 420) trail.pop(); }
+    for (let i = 1; i < line.length; i++) { const p = sampleTrail(i * SP), a = line[i]; a.x += (p.x - a.x) * Math.min(1, dt * 14); a.y += (p.y - a.y) * Math.min(1, dt * 14); }
+    for (let i = 0; i < line.length; i++) { const a = line[i]; const vx = (a.x - a.px) / dt, vy = (a.y - a.py) / dt; a.px = a.x; a.py = a.y; a.vx = vx; a.hp = a.hp;
+      const t = nearestFoe(a); if (t) V.aim(a, t.x, t.y - 8, .3); else if (Math.abs(vx) > 4) { a.facing = vx > 0 ? 1 : -1; a.aimDeg *= .9; }
+      SR.stepActor(a, dt, a.y, V.time); a.cdT -= dt;
+      if (t && a.cdT <= 0) { a.cdT = R[a.id].cd * 1.6; const b = V.fireBullet(a); b.dmg = R[a.id].dmg * 1.1; bullets.push(b); } }
+    // foes chase; touching a hero hurts that hero
+    spawnT -= dt; if (spawnT <= 0 && started) { spawnT = Math.max(.18, 1.1 - score / 2500 - line.length * .03); for (let n = 0; n < 1 + Math.floor(score / 900); n++) spawnFoe(); }
+    hurtT = Math.max(0, hurtT - dt);
+    for (const f of foes) { f.flash = Math.max(0, f.flash - dt); let t = null, bd = 1e9; for (const a of line) { const d = (a.x - f.x) ** 2 + (a.y - f.y) ** 2; if (d < bd) { bd = d; t = a; } }
+      if (t) { const dx = t.x - f.x, dy = t.y - f.y, d = Math.hypot(dx, dy) || 1; f.x += dx / d * f.sp * dt; f.y += dy / d * f.sp * dt; if (d < 9 && !t.inv) { t.hp -= 1; t.inv = .5; t.flash = .12; V.burst(t.x, t.y - 16, '#ff4252', 6, 50); SR.sfx.hit(); f.x -= dx / d * 8; f.y -= dy / d * 8; V.shake = 3; } } }
+    for (const a of line) if (a.inv) a.inv = Math.max(0, a.inv - dt);
+    for (let i = line.length - 1; i >= 0; i--) if (line[i].hp <= 0) { const a = line[i]; V.burst(a.x, a.y - 16, '#ffe28a', 16, 70); SR.sfx.explode(true); V.pop(a.x, a.y - 40, R[a.id].short + ' DOWN', '#ff7a7a'); line.splice(i, 1); }
+    if (!line.length) return end();
+    for (let i = bullets.length - 1; i >= 0; i--) { const b = bullets[i]; b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt; let dead = b.life <= 0 || b.x < -8 || b.x > V.VW + 8 || b.y < 20 || b.y > V.VH + 8;
+      for (const f of foes) if (!dead && Math.abs(b.x - f.x) < 8 && Math.abs(b.y - (f.y - 8)) < 9) { f.hp -= b.dmg; f.flash = .08; dead = true; V.burst(b.x, b.y, b.col, 3, 35); if (f.hp <= 0) { f.dead = true; kills++; score += 25 * (f.tier + 1); V.burst(f.x, f.y - 6, '#9cff5a', 8, 50); SR.sfx.explode(false); } }
+      if (dead) bullets.splice(i, 1); }
+    foes = foes.filter(f => !f.dead);
+    // recruit capsules
+    capT -= dt; if (capT <= 0 && line.length < 10 && started) { capT = 7; const id = IDS[(nextRec++) % 10]; caps.push({ x: 20 + Math.random() * (V.VW - 40), y: 50 + Math.random() * (V.VH - 90), id, ph: 0 }); }
+    for (let i = caps.length - 1; i >= 0; i--) { const c = caps[i]; c.ph += dt; if (Math.hypot(c.x - h.x, c.y - (h.y - 14)) < 16 && line.length < 10) { const last = line[line.length - 1]; addHero(c.id, last.x, last.y); caps.splice(i, 1); score += 200; V.burst(c.x, c.y, '#5ce0f6', 24, 90); V.banner('+ ' + R[c.id].name + ' joins the line!', 1.1); SR.sfx.rescue(); } }
+    V.setScore(`LINE ${line.length} · ${score}`); V.setInfo(`KILLS ${kills}`);
+  }
+  function end() { over = true; V.overlay('LINE BROKEN', `${kills} swarmers · longest line <b>${Math.max(...[line.length, 2])}</b> · score <b>${score}</b>`, [{ label: '▶ AGAIN', hot: true, fn: reset }]); }
+  function drawFoe(ctx, f) { const x = Math.round(f.x), y = Math.round(f.y), w = [5, 8, 11][f.tier], bob = Math.round(Math.sin(V.time * 8 + f.ph)); const c = f.flash > 0 ? '#ffffff' : ['#9cff5a', '#d86aff', '#ff6a4a'][f.tier];
+    ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.fillRect(x - w, y - 1, w * 2, 2); ctx.fillStyle = '#14101c'; ctx.fillRect(x - w - 1, y - w * 2 - 1 + bob, w * 2 + 2, w * 2 + 2); ctx.fillStyle = c; ctx.fillRect(x - w, y - w * 2 + bob, w * 2, w * 2 - 1);
+    ctx.fillStyle = '#14101c'; ctx.fillRect(x - w + 2, y - w * 1.4 + bob, 2, 2); ctx.fillRect(x + w - 4, y - w * 1.4 + bob, 2, 2); }
+  function render(ctx) {
+    ctx.fillStyle = '#12172a'; ctx.fillRect(0, 0, V.VW, V.VH); for (let y = 24; y < V.VH; y += 12) for (let x = ((y / 12) % 2) * 12; x < V.VW; x += 24) { ctx.fillStyle = '#161d34'; ctx.fillRect(x, y, 12, 12); }
+    ctx.fillStyle = '#0b0f1b'; ctx.fillRect(0, 0, V.VW, 24); ctx.fillStyle = '#2a3a5a'; ctx.fillRect(0, 23, V.VW, 1);
+    for (const c of caps) { const y = Math.round(c.y + Math.sin(c.ph * 4) * 2); ctx.fillStyle = '#5ce0f6'; ctx.fillRect(Math.round(c.x) - 8, y - 20, 16, 22); ctx.fillStyle = '#10182c'; ctx.fillRect(Math.round(c.x) - 6, y - 18, 12, 18); ctx.fillStyle = '#5ce0f6'; ctx.font = '7px ui-monospace,monospace'; ctx.textAlign = 'center'; ctx.fillText(R[c.id].short, Math.round(c.x), y - 6); }
+    const draw = [...foes.map(f => ({ y: f.y, f })), ...line.map((a, i) => ({ y: a.y, a, i }))].sort((p, q) => p.y - q.y);
+    for (const d of draw) { if (d.f) drawFoe(ctx, d.f); else { SR.drawActor(ctx, d.a, V.time, { active: d.i === 0 }); const w = 14, x = Math.round(d.a.x - w / 2), y = Math.round(d.a.y - 44); ctx.fillStyle = '#0b0f1b'; ctx.fillRect(x - 1, y - 1, w + 2, 4); ctx.fillStyle = '#48f078'; ctx.fillRect(x, y, Math.round(w * d.a.hp / d.a.maxhp), 2); } }
+    for (const b of bullets) V.drawBullet(b); V.drawParts();
+  }
+  V.ready.then(() => { reset(); V.start(update, render); window.__g = { line: () => line.length, foes: () => foes.length, kills: () => kills, score: () => score, bullets: () => bullets.length }; });
+})();
+</script></body></html>

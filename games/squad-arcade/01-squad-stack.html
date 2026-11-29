@@ -1,0 +1,372 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>01 · Squad Stack Run-and-Gun</title>
+  <link rel="stylesheet" href="./engine/arcade.css" />
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div class="hud-top">
+    <div class="bar">
+      <a class="btn" href="./index.html">◀ ARCADE</a>
+      <span class="badge">01 · SQUAD STACK</span>
+      <span class="score-text" id="hud-squad">SQUAD 5</span>
+      <span class="score-text" id="hud-score">0000</span>
+    </div>
+    <div class="bar">
+      <button class="btn active" id="btn-aim-up">45° UP (E)</button>
+      <button class="btn" id="btn-restart">↻</button>
+    </div>
+  </div>
+  <div class="banner" id="banner">NEW SQUAD MEMBER!</div>
+  <div class="hud-bottom">
+    <div class="pad-group">
+      <button class="touch-btn" id="pad-left">◀</button>
+      <button class="touch-btn" id="pad-right">▶</button>
+    </div>
+    <div class="pad-group">
+      <button class="touch-btn" id="pad-up">45°</button>
+      <button class="touch-btn" id="pad-jump">JMP</button>
+      <button class="touch-btn fire" id="pad-fire">FIRE</button>
+    </div>
+  </div>
+
+  <script src="./engine/roster-data.js"></script>
+  <script src="./engine/squad-rig.js"></script>
+  <script>
+  (() => {
+    const stage = document.getElementById('stage');
+    const sctx = stage.getContext('2d', { alpha: false });
+    const vc = document.createElement('canvas');
+    const ctx = vc.getContext('2d', { alpha: false });
+    let VW = 260, VH = 150, GY = 118;
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const cw = window.innerWidth, ch = window.innerHeight;
+      stage.width = Math.max(1, Math.floor(cw * dpr));
+      stage.height = Math.max(1, Math.floor(ch * dpr));
+      const isPort = ch > cw * 1.1;
+      const sc = isPort ? Math.max(2, Math.floor(cw / 160)) : Math.max(3, Math.floor(ch / 150));
+      VW = Math.max(160, Math.ceil(cw / sc));
+      VH = Math.max(140, Math.ceil(ch / sc));
+      vc.width = VW; vc.height = VH;
+      ctx.imageSmoothingEnabled = false; sctx.imageSmoothingEnabled = false;
+      GY = Math.round(VH * (isPort ? 0.70 : 0.78));
+    }
+    window.addEventListener('resize', resize); resize();
+
+    const LINEUP = ['ranger', 'chonk', 'bones', 'roo', 'capy', 'paws', 'fox', 'shark', 'glitch', 'zero'];
+    const keys = { left: false, right: false, jump: false, fire: true, up: false };
+    let squad = [], trail = [], enemies = [], capsules = [], shots = [], eShots = [], parts = [], beams = [];
+    let scrollX = 0, score = 0, time = 0, spawnT = 0.6, capT = 5.5, shake = 0, invuln = 0, bannerT = 0;
+
+    function showBanner(msg) {
+      const el = document.getElementById('banner');
+      el.textContent = msg; el.classList.add('show'); bannerT = 1.6;
+    }
+
+    function reset() {
+      squad = []; trail = []; enemies = []; capsules = []; shots = []; eShots = []; parts = []; beams = [];
+      scrollX = 0; score = 0; spawnT = 0.7; capT = 4.2; invuln = 0;
+      const startX = Math.round(VW * 0.36);
+      for (let i = 0; i < 5; i++) {
+        const a = SquadRig.createActor(LINEUP[i], startX - i * 16, GY);
+        squad.push(a);
+      }
+      for (let i = 0; i < 80; i++) trail.push({ x: startX, y: GY, aim: 0, onG: true, f: 1 });
+      // Initial enemies + floating rescue capsule
+      enemies.push({ x: VW - 26, y: GY - 48, vx: -28, hp: 4, kind: 'drone', fireT: 1.4, flash: 0 });
+      enemies.push({ x: VW - 12, y: GY, vx: -24, hp: 5, kind: 'mech', fireT: 1.8, flash: 0 });
+      capsules.push({ x: VW - 44, y: GY - 54, fid: LINEUP[5], hp: 3, phase: 0 });
+    }
+
+    function burst(x, y, col, n) {
+      for (let i = 0; i < n; i++) {
+        const ang = Math.random() * Math.PI * 2, spd = 22 + Math.random() * 55;
+        parts.push({ x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 16, col, life: 0.25 + Math.random() * 0.2, sz: i < 4 ? 2 : 1 });
+      }
+    }
+
+    function fireSquad() {
+      squad.forEach((a, idx) => {
+        const cfg = SquadRig.ROSTER[a.id];
+        if (a.fireCd > 0) return;
+        a.fireCd = cfg.cd * 1.15;
+        a.recoil = cfg.recoil * 0.85;
+        const m = SquadRig.getMuzzle(a, time);
+        shots.push({
+          x: m.x, y: m.y, vx: m.vx * cfg.spd, vy: m.vy * cfg.spd,
+          col: cfg.color, core: cfg.core, dmg: cfg.dmg, id: a.id, life: 1.1,
+        });
+        if (idx === 0) SquadRig.sfx.shoot(a.id);
+      });
+    }
+
+    function step(dt) {
+      time += dt;
+      if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) document.getElementById('banner').classList.remove('show'); }
+      invuln = Math.max(0, invuln - dt);
+      shake = Math.max(0, shake - dt * 14);
+
+      if (squad.length === 0) { reset(); return; }
+      const lead = squad[0];
+      const move = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+      lead.vx = SquadRig.lerp(lead.vx, move * 78, Math.min(1, dt * 14));
+      if (move !== 0) lead.facing = move;
+      if (keys.jump && lead.onGround) {
+        lead.vy = -164; lead.onGround = false; keys.jump = false; SquadRig.sfx.jump();
+      }
+      if (!lead.onGround) lead.vy += 420 * dt;
+      lead.x = SquadRig.clamp(lead.x + lead.vx * dt, 34, VW * 0.62);
+      lead.y += lead.vy * dt;
+      if (lead.y >= GY) { lead.y = GY; lead.vy = 0; lead.onGround = true; }
+      const targetAim = keys.up ? 42 : 0;
+      lead.aimDeg = SquadRig.lerp(lead.aimDeg, targetAim, Math.min(1, dt * 22));
+      scrollX += (36 + Math.max(0, lead.vx * 0.4)) * dt;
+
+      // Record conga-line breadcrumbs
+      trail.unshift({ x: lead.x, y: lead.y, aim: lead.aimDeg, onG: lead.onGround, f: lead.facing });
+      if (trail.length > 140) trail.pop();
+
+      // Update lead + trailing conga squad mirroring jumps & aim angles
+      SquadRig.stepActor(lead, dt, GY, time);
+      for (let i = 1; i < squad.length; i++) {
+        const a = squad[i];
+        const sample = trail[Math.min(trail.length - 1, i * 6)];
+        const tx = lead.x - lead.facing * (i * 15);
+        a.vx = (tx - a.x) * 10 + 40;
+        a.x = SquadRig.lerp(a.x, tx, Math.min(1, dt * 12));
+        a.y = SquadRig.lerp(a.y, sample.y, Math.min(1, dt * 18));
+        a.onGround = sample.onG;
+        a.facing = lead.facing;
+        a.aimDeg = SquadRig.lerp(a.aimDeg, sample.aim, Math.min(1, dt * 20));
+        SquadRig.stepActor(a, dt, GY, time);
+      }
+
+      if (keys.fire) fireSquad();
+
+      // Spawn waves & rescue cryo-capsules
+      spawnT -= dt;
+      if (spawnT <= 0) {
+        spawnT = Math.max(0.55, 1.4 - score * 0.00025);
+        const air = Math.random() < 0.58;
+        enemies.push({
+          x: VW + 14, y: air ? GY - 34 - Math.random() * 44 : GY,
+          vx: air ? -(34 + Math.random() * 24) : -(26 + Math.random() * 14),
+          hp: air ? 3 : 6, kind: air ? 'drone' : 'mech',
+          fireT: 1.2 + Math.random(), flash: 0, phase: Math.random() * 6,
+        });
+      }
+      capT -= dt;
+      if (capT <= 0 && squad.length < 8) {
+        capT = 7.5;
+        const nextId = LINEUP[(squad.length + Math.floor(Math.random() * LINEUP.length)) % LINEUP.length];
+        capsules.push({ x: VW + 12, y: GY - 48 - Math.random() * 22, fid: nextId, hp: 3, phase: 0 });
+      }
+
+      // Shots vs enemies & rescue capsules
+      for (let i = shots.length - 1; i >= 0; i--) {
+        const s = shots[i];
+        s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+        let hit = false;
+        for (let j = enemies.length - 1; j >= 0; j--) {
+          const e = enemies[j];
+          const ey = e.kind === 'mech' ? e.y - 12 : e.y;
+          if (Math.abs(s.x - e.x) < 11 && Math.abs(s.y - ey) < 12) {
+            e.hp -= s.dmg; e.flash = 0.1; hit = true;
+            burst(s.x, s.y, s.col, 4);
+            if (e.hp <= 0) {
+              score += e.kind === 'mech' ? 150 : 100;
+              shake = Math.max(shake, 2.5);
+              burst(e.x, ey, '#ffba38', 12);
+              SquadRig.sfx.explode(e.kind === 'mech');
+              enemies.splice(j, 1);
+            }
+            break;
+          }
+        }
+        if (!hit) {
+          for (let j = capsules.length - 1; j >= 0; j--) {
+            const c = capsules[j];
+            if (Math.abs(s.x - c.x) < 11 && Math.abs(s.y - c.y) < 14) {
+              c.hp -= 1; hit = true; burst(s.x, s.y, '#5ce0f6', 4);
+              if (c.hp <= 0) {
+                const lastA = squad[squad.length - 1];
+                const newA = SquadRig.createActor(c.fid, lastA.x - 14, GY - 24);
+                squad.push(newA);
+                beams.push({ x: newA.x, life: 0.55 });
+                SquadRig.sfx.rescue();
+                showBanner(`RESCUED ${SquadRig.ROSTER[c.fid].name}! (+1 SQUAD)`);
+                capsules.splice(j, 1);
+              }
+              break;
+            }
+          }
+        }
+        if (hit || s.life <= 0 || s.x > VW + 20 || s.x < -20 || s.y < -20) shots.splice(i, 1);
+      }
+
+      // Enemies move & shoot
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        e.x += e.vx * dt;
+        if (e.kind === 'drone') e.y += Math.sin(time * 3 + e.phase) * 14 * dt;
+        e.flash = Math.max(0, e.flash - dt);
+        e.fireT -= dt;
+        if (e.fireT <= 0 && e.x < VW - 8 && e.x > 20) {
+          e.fireT = 1.9 + Math.random();
+          const dx = lead.x - e.x, dy = (lead.y - 16) - (e.kind === 'mech' ? e.y - 12 : e.y);
+          const d = Math.hypot(dx, dy) || 1;
+          eShots.push({ x: e.x - 4, y: e.kind === 'mech' ? e.y - 14 : e.y, vx: (dx / d) * 86, vy: (dy / d) * 86, life: 3 });
+        }
+        if (e.x < -24) enemies.splice(i, 1);
+      }
+
+      // Capsules float
+      for (let i = capsules.length - 1; i >= 0; i--) {
+        const c = capsules[i];
+        c.phase += dt * 3;
+        c.x -= 22 * dt;
+        c.y += Math.sin(c.phase) * 8 * dt;
+        if (c.x < -20) capsules.splice(i, 1);
+      }
+
+      // Enemy shots hit back of squad (Pikmin-style!)
+      for (let i = eShots.length - 1; i >= 0; i--) {
+        const b = eShots[i];
+        b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+        if (invuln <= 0 && Math.abs(b.x - lead.x) < 10 && Math.abs(b.y - (lead.y - 16)) < 14) {
+          invuln = 1.1; shake = 3.5; eShots.splice(i, 1);
+          const knocked = squad.pop();
+          if (knocked) {
+            burst(knocked.x, knocked.y - 16, '#ff4252', 12);
+            SquadRig.sfx.explode(true);
+            showBanner(`${SquadRig.ROSTER[knocked.id].name} KNOCKED OUT!`);
+          }
+          continue;
+        }
+        if (b.life <= 0 || b.x < -10 || b.y > GY + 4) eShots.splice(i, 1);
+      }
+
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i];
+        p.vy += 120 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+        if (p.life <= 0) parts.splice(i, 1);
+      }
+      for (let i = beams.length - 1; i >= 0; i--) {
+        beams[i].life -= dt; if (beams[i].life <= 0) beams.splice(i, 1);
+      }
+
+      document.getElementById('hud-squad').textContent = `SQUAD ${squad.length}`;
+      document.getElementById('hud-score').textContent = String(score).padStart(4, '0');
+    }
+
+    function render() {
+      ctx.save();
+      if (shake > 0.1) ctx.translate(Math.round((Math.random() - 0.5) * shake * 2), Math.round((Math.random() - 0.5) * shake * 2));
+      SquadRig.drawBackdrop(ctx, VW, VH, GY, 'arcade', scrollX, time);
+
+      // Rescue beam pillars
+      for (const bm of beams) {
+        ctx.fillStyle = `rgba(92, 224, 246, ${bm.life * 0.9})`;
+        ctx.fillRect(Math.round(bm.x - 8), 0, 16, GY);
+        ctx.fillStyle = `rgba(255, 255, 255, ${bm.life})`;
+        ctx.fillRect(Math.round(bm.x - 3), 0, 6, GY);
+      }
+
+      // Cryo rescue capsules
+      for (const c of capsules) {
+        const x = Math.round(c.x), y = Math.round(c.y);
+        ctx.fillStyle = '#121826'; ctx.fillRect(x - 9, y - 13, 18, 26);
+        ctx.fillStyle = '#4de8ff'; ctx.fillRect(x - 8, y - 10, 16, 20);
+        ctx.fillStyle = '#1d364d'; ctx.fillRect(x - 6, y - 8, 12, 16);
+        ctx.fillStyle = SquadRig.ROSTER[c.fid].color; ctx.fillRect(x - 4, y - 4, 8, 9);
+        ctx.fillStyle = '#ffe494'; ctx.fillRect(x - 7, y - 13, 14, 3); ctx.fillRect(x - 7, y + 10, 14, 3);
+      }
+
+      // Draw squad back-to-front so lead stands out
+      for (let i = squad.length - 1; i >= 0; i--) {
+        SquadRig.drawActor(ctx, squad[i], time, { active: i === 0 });
+      }
+
+      // Enemies
+      for (const e of enemies) {
+        const x = Math.round(e.x), y = Math.round(e.y);
+        if (e.kind === 'drone') {
+          ctx.fillStyle = '#120e16'; ctx.fillRect(x - 7, y - 5, 14, 10);
+          ctx.fillStyle = e.flash > 0 ? '#fff' : '#4a5872'; ctx.fillRect(x - 6, y - 4, 12, 8);
+          ctx.fillStyle = '#ff3b48'; ctx.fillRect(x - 4, y - 1, 4, 2);
+          ctx.fillStyle = '#5ce0f6'; ctx.fillRect(x - 2, y + 5, 4, 2);
+        } else {
+          ctx.fillStyle = '#120e16'; ctx.fillRect(x - 9, y - 22, 18, 22);
+          ctx.fillStyle = e.flash > 0 ? '#fff' : '#585e70'; ctx.fillRect(x - 8, y - 21, 16, 15);
+          ctx.fillStyle = '#ff4252'; ctx.fillRect(x - 6, y - 17, 6, 3);
+          ctx.fillStyle = '#2d3140'; ctx.fillRect(x - 6, y - 6, 4, 6); ctx.fillRect(x + 2, y - 6, 4, 6);
+        }
+      }
+
+      // Color-coded rainbow wall of fire!
+      for (const s of shots) {
+        const x = Math.round(s.x), y = Math.round(s.y);
+        ctx.fillStyle = s.col; ctx.fillRect(x - 4, y - 1, 9, 3);
+        ctx.fillStyle = s.core; ctx.fillRect(x - 2, y, 5, 1);
+      }
+      for (const b of eShots) {
+        ctx.fillStyle = '#ff3848'; ctx.fillRect(Math.round(b.x) - 2, Math.round(b.y) - 2, 5, 5);
+        ctx.fillStyle = '#fff0b8'; ctx.fillRect(Math.round(b.x) - 1, Math.round(b.y) - 1, 2, 2);
+      }
+      for (const p of parts) {
+        ctx.fillStyle = p.col; ctx.fillRect(Math.round(p.x), Math.round(p.y), p.sz, p.sz);
+      }
+      ctx.restore();
+      sctx.drawImage(vc, 0, 0, VW, VH, 0, 0, stage.width, stage.height);
+    }
+
+    // Controls
+    const btnUp = document.getElementById('btn-aim-up');
+    const toggleUp = () => { keys.up = !keys.up; btnUp.classList.toggle('active', keys.up); };
+    btnUp.addEventListener('click', toggleUp);
+    document.getElementById('btn-restart').addEventListener('click', reset);
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = true;
+      if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = true;
+      if (e.code === 'Space' || e.code === 'KeyW') keys.jump = true;
+      if (e.code === 'KeyE' || e.code === 'ArrowUp') { keys.up = true; btnUp.classList.add('active'); }
+      if (e.code === 'KeyJ') keys.fire = true;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = false;
+      if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = false;
+      if (e.code === 'KeyE' || e.code === 'ArrowUp') { keys.up = false; btnUp.classList.remove('active'); }
+    });
+    const bind = (id, k) => {
+      const el = document.getElementById(id);
+      el.addEventListener('pointerdown', (e) => { e.preventDefault(); keys[k] = true; el.classList.add('pressed'); });
+      const off = () => { keys[k] = false; el.classList.remove('pressed'); };
+      el.addEventListener('pointerup', off); el.addEventListener('pointercancel', off); el.addEventListener('pointerleave', off);
+    };
+    bind('pad-left', 'left'); bind('pad-right', 'right'); bind('pad-jump', 'jump'); bind('pad-up', 'up');
+    document.getElementById('pad-fire').addEventListener('pointerdown', (e) => { e.preventDefault(); keys.fire = !keys.fire; });
+
+    window.__GAME_DEBUG = {
+      isReady: () => SquadRig.isReady(),
+      demoSnap: () => { keys.up = true; for (let i = 0; i < 14; i++) step(1 / 60); render(); },
+    };
+
+    SquadRig.loadSprites().then(() => {
+      reset();
+      let last = performance.now();
+      (function loop(now) {
+        const dt = Math.min(0.05, (now - last) / 1000); last = now;
+        step(dt); render(); requestAnimationFrame(loop);
+      })(last);
+    });
+  })();
+  </script>
+</body>
+</html>

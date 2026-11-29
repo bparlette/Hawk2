@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>03 · Roofline Holdout</title>
+  <link rel="stylesheet" href="./engine/arcade.css" />
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div class="hud-top">
+    <div class="bar">
+      <a class="btn" href="./index.html">◀ ARCADE</a>
+      <span class="badge">03 · ROOFLINE HOLDOUT</span>
+      <span class="score-text" id="hud-wave">WAVE 1</span>
+      <span class="score-text" id="hud-score">0000</span>
+    </div>
+    <div class="bar">
+      <button class="btn pink active" id="btn-burst">BURST! (SPACE)</button>
+      <button class="btn" id="btn-restart">↻</button>
+    </div>
+  </div>
+  <div class="hud-bottom">
+    <div class="pad-group" id="floor-pads">
+      <button class="touch-btn" data-idx="0">1</button>
+      <button class="touch-btn" data-idx="1">2</button>
+      <button class="touch-btn" data-idx="2">3</button>
+      <button class="touch-btn" data-idx="3">4</button>
+      <button class="touch-btn" data-idx="4">5</button>
+      <button class="touch-btn" data-idx="5">6</button>
+    </div>
+    <div class="pad-group">
+      <button class="touch-btn fire" id="pad-burst">BURST!</button>
+    </div>
+  </div>
+
+  <script src="./engine/roster-data.js"></script>
+  <script src="./engine/squad-rig.js"></script>
+  <script>
+  (() => {
+    const stage = document.getElementById('stage');
+    const sctx = stage.getContext('2d', { alpha: false });
+    const vc = document.createElement('canvas');
+    const ctx = vc.getContext('2d', { alpha: false });
+    const VW = 180, VH = 240;
+    vc.width = VW; vc.height = VH;
+    ctx.imageSmoothingEnabled = false;
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      stage.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+      stage.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+      sctx.imageSmoothingEnabled = false;
+    }
+    window.addEventListener('resize', resize); resize();
+
+    // 6 fighters occupying 6 wooden/iron scaffolding ledges on one vertical skyline!
+    const CAST = ['ranger', 'roo', 'bones', 'chonk', 'paws', 'fox'];
+    const LEDGES = [
+      { x: 26, y: 74 }, { x: 56, y: 98 },
+      { x: 26, y: 126 }, { x: 56, y: 150 },
+      { x: 26, y: 178 }, { x: 56, y: 204 },
+    ];
+
+    let squad = [], enemies = [], shots = [], parts = [];
+    let activeIdx = 0, pointerX = 140, pointerY = 100, pointerDown = false;
+    let time = 0, score = 0, wave = 1, spawnT = 0.5, burstCd = 0, shake = 0;
+
+    function selectFloor(idx) {
+      activeIdx = SquadRig.clamp(idx, 0, 5);
+      document.querySelectorAll('#floor-pads button').forEach((b, i) => b.classList.toggle('pressed', i === activeIdx));
+    }
+
+    function reset() {
+      squad = CAST.map((fid, i) => SquadRig.createActor(fid, LEDGES[i].x, LEDGES[i].y));
+      enemies = []; shots = []; parts = [];
+      score = 0; wave = 1; spawnT = 0.4; burstCd = 0;
+      selectFloor(0);
+      // Immediate action wave
+      enemies.push({ x: VW - 12, y: 66, vx: -22, hp: 4, kind: 'drone', flash: 0, phase: 0 });
+      enemies.push({ x: VW - 18, y: 120, vx: -18, hp: 5, kind: 'drone', flash: 0, phase: 2 });
+      enemies.push({ x: VW - 10, y: 204, vx: -16, hp: 7, kind: 'mech', flash: 0, phase: 1 });
+    }
+
+    function burst(x, y, col, n) {
+      for (let i = 0; i < n; i++) {
+        const ang = Math.random() * Math.PI * 2, spd = 18 + Math.random() * 52;
+        parts.push({ x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 12, col, life: 0.25 + Math.random() * 0.2, sz: i < 4 ? 2 : 1 });
+      }
+    }
+
+    function fireFrom(a, bonusDmg = 1) {
+      const cfg = SquadRig.ROSTER[a.id];
+      a.fireCd = cfg.cd * 1.15;
+      a.recoil = cfg.recoil;
+      const m = SquadRig.getMuzzle(a, time);
+      shots.push({
+        x: m.x, y: m.y, vx: m.vx * cfg.spd, vy: m.vy * cfg.spd,
+        col: cfg.color, core: cfg.core, dmg: cfg.dmg * bonusDmg, life: 1.0,
+      });
+    }
+
+    function triggerBurst() {
+      if (burstCd > 0) return;
+      burstCd = 4.0; shake = 3.2;
+      squad.forEach((a) => {
+        a.aimDeg = a.aimDeg >= 10 ? 38 : 0;
+        fireFrom(a, 2.5);
+        a.fireCd = 0.08;
+      });
+      SquadRig.sfx.explode(true);
+    }
+
+    function step(dt) {
+      time += dt; shake = Math.max(0, shake - dt * 15);
+      burstCd = Math.max(0, burstCd - dt);
+      wave = 1 + Math.floor(score / 800);
+
+      spawnT -= dt;
+      if (spawnT <= 0) {
+        spawnT = Math.max(0.45, 1.35 - wave * 0.12);
+        const isMech = Math.random() < 0.35;
+        const y = isMech ? 204 : (46 + Math.random() * 140);
+        enemies.push({
+          x: VW + 10, y, vx: -(16 + wave * 3 + Math.random() * 12),
+          hp: isMech ? 6 + wave * 2 : 3 + wave, kind: isMech ? 'mech' : 'drone',
+          flash: 0, phase: Math.random() * 6,
+        });
+      }
+
+      // Squad: player manually aims active floor; AI covers all other floors!
+      squad.forEach((a, i) => {
+        if (i === activeIdx) {
+          const dx = Math.max(4, pointerX - a.x);
+          const dy = pointerY - (a.y - 22);
+          const deg = SquadRig.clamp(Math.atan2(-dy, dx) * (180 / Math.PI), -35, 60);
+          a.aimDeg = SquadRig.lerp(a.aimDeg, deg, Math.min(1, dt * 24));
+          if ((pointerDown || enemies.length > 0) && a.fireCd <= 0) {
+            fireFrom(a, 1.35);
+            SquadRig.sfx.shoot(a.id);
+          }
+        } else {
+          // AI picks nearest enemy
+          let best = null, bd = Infinity;
+          for (const e of enemies) {
+            const d = Math.hypot(e.x - a.x, (e.kind === 'mech' ? e.y - 12 : e.y) - (a.y - 20));
+            if (d < bd) { bd = d; best = e; }
+          }
+          if (best) {
+            const dx = Math.max(4, best.x - a.x);
+            const dy = (best.kind === 'mech' ? best.y - 12 : best.y) - (a.y - 20);
+            const deg = SquadRig.clamp(Math.atan2(-dy, dx) * (180 / Math.PI), -25, 50);
+            a.aimDeg = SquadRig.lerp(a.aimDeg, deg > 18 ? 40 : 0, Math.min(1, dt * 12));
+            if (a.fireCd <= 0) fireFrom(a, 0.85);
+          }
+        }
+        SquadRig.stepActor(a, dt, LEDGES[i].y, time);
+      });
+
+      for (let i = shots.length - 1; i >= 0; i--) {
+        const s = shots[i];
+        s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+        let hit = false;
+        for (let j = enemies.length - 1; j >= 0; j--) {
+          const e = enemies[j];
+          const ey = e.kind === 'mech' ? e.y - 12 : e.y;
+          if (Math.abs(s.x - e.x) < 11 && Math.abs(s.y - ey) < 12) {
+            e.hp -= s.dmg; e.flash = 0.1; hit = true; burst(s.x, s.y, s.col, 3);
+            if (e.hp <= 0) {
+              score += e.kind === 'mech' ? 150 : 100;
+              burst(e.x, ey, '#ffba38', 12); SquadRig.sfx.explode(e.kind === 'mech');
+              shake = Math.max(shake, 2.0); enemies.splice(j, 1);
+            }
+            break;
+          }
+        }
+        if (hit || s.life <= 0 || s.x > VW + 12 || s.y < -10 || s.y > VH + 10) shots.splice(i, 1);
+      }
+
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        e.x += e.vx * dt; e.flash = Math.max(0, e.flash - dt);
+        if (e.kind === 'drone') e.y += Math.sin(time * 3 + e.phase) * 10 * dt;
+        if (e.x < 64) {
+          // Breached scaffolding!
+          shake = 3.0; burst(e.x, e.y, '#ff4252', 10); SquadRig.sfx.hit();
+          enemies.splice(i, 1);
+        }
+      }
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i]; p.vy += 110 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+        if (p.life <= 0) parts.splice(i, 1);
+      }
+
+      document.getElementById('hud-wave').textContent = `WAVE ${wave}`;
+      document.getElementById('hud-score').textContent = String(score).padStart(4, '0');
+      const bb = document.getElementById('btn-burst');
+      bb.textContent = burstCd > 0 ? `BURST ${burstCd.toFixed(1)}s` : 'BURST! (SPACE)';
+      bb.classList.toggle('active', burstCd <= 0);
+    }
+
+    function render() {
+      ctx.save();
+      if (shake > 0.1) ctx.translate(Math.round((Math.random() - 0.5) * shake * 2), Math.round((Math.random() - 0.5) * shake * 2));
+      SquadRig.drawBackdrop(ctx, VW, VH, 214, 'arcade', 0, time);
+
+      // Multi-tier wooden/iron scaffolding tower (inspired by the concept shot!)
+      ctx.fillStyle = '#382a20';
+      ctx.fillRect(10, 68, 3, 148); ctx.fillRect(78, 68, 3, 148);
+      ctx.fillStyle = '#6c5238';
+      ctx.fillRect(10, 68, 1, 148); ctx.fillRect(78, 68, 1, 148);
+      for (let i = 0; i < LEDGES.length; i++) {
+        const ly = LEDGES[i].y;
+        ctx.fillStyle = i === activeIdx ? '#f8b434' : '#7a5c3c';
+        ctx.fillRect(8, ly, 74, 4);
+        ctx.fillStyle = '#3a2a1c'; ctx.fillRect(8, ly + 3, 74, 2);
+      }
+
+      squad.forEach((a, i) => SquadRig.drawActor(ctx, a, time, { active: i === activeIdx }));
+
+      for (const e of enemies) {
+        const x = Math.round(e.x), y = Math.round(e.y);
+        if (e.kind === 'drone') {
+          ctx.fillStyle = '#120e16'; ctx.fillRect(x - 7, y - 5, 14, 10);
+          ctx.fillStyle = e.flash > 0 ? '#fff' : '#4a5872'; ctx.fillRect(x - 6, y - 4, 12, 8);
+          ctx.fillStyle = '#ff3b48'; ctx.fillRect(x - 4, y - 1, 4, 2);
+        } else {
+          ctx.fillStyle = '#120e16'; ctx.fillRect(x - 9, y - 22, 18, 22);
+          ctx.fillStyle = e.flash > 0 ? '#fff' : '#585e70'; ctx.fillRect(x - 8, y - 21, 16, 15);
+          ctx.fillStyle = '#ff4252'; ctx.fillRect(x - 6, y - 17, 6, 3);
+        }
+      }
+      for (const s of shots) {
+        ctx.fillStyle = s.col; ctx.fillRect(Math.round(s.x) - 4, Math.round(s.y) - 1, 8, 3);
+        ctx.fillStyle = s.core; ctx.fillRect(Math.round(s.x) - 2, Math.round(s.y), 4, 1);
+      }
+      for (const p of parts) { ctx.fillStyle = p.col; ctx.fillRect(Math.round(p.x), Math.round(p.y), p.sz, p.sz); }
+      ctx.restore();
+      sctx.drawImage(vc, 0, 0, VW, VH, 0, 0, stage.width, stage.height);
+    }
+
+    function toV(cx, cy) {
+      const r = stage.getBoundingClientRect();
+      return { x: ((cx - r.left) / r.width) * VW, y: ((cy - r.top) / r.height) * VH };
+    }
+    stage.addEventListener('pointerdown', (e) => {
+      const p = toV(e.clientX, e.clientY); pointerX = p.x; pointerY = p.y; pointerDown = true;
+      // Tapping left scaffolding hot-swaps directly to that fighter's ledge!
+      if (p.x < 84) {
+        let best = 0, bd = 999;
+        LEDGES.forEach((l, i) => { const d = Math.abs(l.y - 16 - p.y); if (d < bd) { bd = d; best = i; } });
+        selectFloor(best);
+      }
+    });
+    stage.addEventListener('pointermove', (e) => {
+      const p = toV(e.clientX, e.clientY); pointerX = p.x; pointerY = p.y;
+    });
+    window.addEventListener('pointerup', () => { pointerDown = false; });
+
+    document.querySelectorAll('#floor-pads button').forEach((b) => {
+      b.addEventListener('click', () => selectFloor(Number(b.dataset.idx)));
+    });
+    document.getElementById('btn-burst').addEventListener('click', triggerBurst);
+    document.getElementById('pad-burst').addEventListener('pointerdown', (e) => { e.preventDefault(); triggerBurst(); });
+    document.getElementById('btn-restart').addEventListener('click', reset);
+    window.addEventListener('keydown', (e) => {
+      if (e.code >= 'Digit1' && e.code <= 'Digit6') selectFloor(Number(e.code.slice(5)) - 1);
+      if (e.code === 'Space') triggerBurst();
+    });
+
+    window.__GAME_DEBUG = {
+      isReady: () => SquadRig.isReady(),
+      demoSnap: () => { triggerBurst(); for (let i = 0; i < 8; i++) step(1 / 60); render(); },
+    };
+
+    SquadRig.loadSprites().then(() => {
+      reset();
+      let last = performance.now();
+      (function loop(now) {
+        const dt = Math.min(0.05, (now - last) / 1000); last = now;
+        step(dt); render(); requestAnimationFrame(loop);
+      })(last);
+    });
+  })();
+  </script>
+</body>
+</html>

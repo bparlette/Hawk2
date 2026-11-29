@@ -1,0 +1,127 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><link rel="icon" href="data:,">
+<title>01 · Frankenfighter Arena</title><link rel="stylesheet" href="../squad-arcade/engine/arcade.css">
+<style>
+#panel{position:fixed;left:0;right:0;bottom:0;z-index:1200;padding:8px 10px max(10px,env(safe-area-inset-bottom));background:linear-gradient(transparent,#0b0f1be8 22%);display:flex;flex-direction:column;gap:5px;align-items:center}
+.srow{display:flex;align-items:center;gap:6px;width:100%;max-width:420px}.srow label{width:46px;font-size:11px;font-weight:800;color:#f8b434;letter-spacing:.05em}
+.srow .nm{flex:1;text-align:center;font-size:13px;font-weight:800;color:#eef6fc;background:#10182c;border:1px solid rgba(114,214,232,.4);border-radius:6px;padding:7px 0}
+.srow button{width:42px;height:34px;border-radius:7px;border:2px solid #5ce0f6;background:#16233d;color:#fff;font:800 15px ui-monospace,monospace}
+#acts{display:flex;gap:7px;width:100%;max-width:420px}#acts button{flex:1;height:38px;border-radius:8px;border:2px solid #5ce0f6;background:#16233d;color:#fff;font:800 12px ui-monospace,monospace}
+#acts button.go{border-color:#f8b434;background:#4a3010;color:#ffe28a}#code{font-size:11px;color:#8ea6be}
+</style></head><body>
+<canvas id="stage"></canvas>
+<div id="panel">
+  <div id="code"></div>
+  <div class="srow" data-s="0"><label>HEAD</label><button data-d="-1">◀</button><div class="nm"></div><button data-d="1">▶</button></div>
+  <div class="srow" data-s="1"><label>BODY</label><button data-d="-1">◀</button><div class="nm"></div><button data-d="1">▶</button></div>
+  <div class="srow" data-s="2"><label>GUN</label><button data-d="-1">◀</button><div class="nm"></div><button data-d="1">▶</button></div>
+  <div class="srow" data-s="3"><label>TAIL</label><button data-d="-1">◀</button><div class="nm"></div><button data-d="1">▶</button></div>
+  <div id="acts"><button id="roll">🎲 ROLL</button><button id="daily">DAILY: OFF</button><button id="fight" class="go">FIGHT ▶</button></div>
+</div>
+<script src="../squad-arcade/engine/roster-data.js"></script><script src="../squad-arcade/engine/squad-rig.js"></script><script src="./viral.js"></script>
+<script>
+(() => {
+  const V = Viral.init({ badge: '01 · FRANKENFIGHTER', scale: (p, cw, ch) => p ? Math.max(2, Math.floor(cw / 150)) : Math.max(3, Math.floor(ch / 170)), groundFrac: .52 });
+  const SR = V.SR, R = SR.ROSTER, D = window.SQUAD_SPRITES_DATA;
+  const IDS = ['ranger', 'capy', 'paws', 'chonk', 'bones', 'roo', 'glitch', 'zero', 'fox', 'shark'];
+  let sel = [0, 1, 2, 3], phase = 'build', daily = false, pv = null, F = null; const reg = {};
+  const q = new URLSearchParams(location.search); if (/^\d{4}$/.test(q.get('c') || '')) sel = q.get('c').split('').map(Number);
+  if (q.get('d')) daily = true;
+  const codeOf = s => s.join('');
+  function mash(s) {
+    const [h, b, g, t] = s.map(i => IDS[i]), uri = {};
+    for (const k in D[h]) if (/^(head|eyes)_/.test(k)) uri[k] = D[h][k];
+    for (const k in D[b]) if (/^(body_|coat_|hood|far_arm|near_arm)/.test(k)) uri[k] = D[b][k];
+    uri.gun = D[g].gun;
+    const cfg = Object.assign({}, R[g], { name: R[h].short + '·' + R[b].short + '·' + R[g].short, short: R[h].short, tailAnchor: R[t].tailAnchor, tailStyle: R[t].tailStyle, tailW: R[t].tailW, legs: R[b].legs });
+    return { id: 'fx' + codeOf(s), uri, cfg };
+  }
+  function ensure(s) { const m = mash(s); if (!reg[m.id]) reg[m.id] = SR.registerFighter(m.id, m.uri, m.cfg); return reg[m.id].then(() => m.id); }
+  // ---- build UI
+  const rows = [...document.querySelectorAll('.srow')];
+  function refresh() {
+    rows.forEach((r, i) => r.querySelector('.nm').textContent = R[IDS[sel[i]]].name);
+    document.getElementById('code').textContent = `CODE ${codeOf(sel)}  ·  ${R[IDS[sel[0]]].short}·${R[IDS[sel[1]]].short}·${R[IDS[sel[2]]].short}  (${R[IDS[sel[2]]].trait})`;
+    document.getElementById('daily').textContent = 'DAILY: ' + (daily ? 'ON' : 'OFF');
+    ensure(sel).then(id => { pv = SR.createActor(id, V.VW / 2, V.GY); pv.hp = 1; });
+    V.setInfo(daily ? 'DAILY ' + V.dailySeed() : 'FREE PLAY');
+  }
+  rows.forEach((r, i) => r.querySelectorAll('button').forEach(b => b.onclick = () => { sel[i] = (sel[i] + +b.dataset.d + 10) % 10; refresh(); }));
+  document.getElementById('roll').onclick = () => { sel = sel.map(() => Math.floor(Math.random() * 10)); refresh(); };
+  document.getElementById('daily').onclick = () => { daily = !daily; refresh(); };
+  document.getElementById('fight').onclick = startFight;
+  V.onRestart = () => { phase = 'build'; F = null; V.GY = Math.round(V.VH * .52); V.hideOverlay(); document.getElementById('panel').style.display = 'flex'; refresh(); };
+  // ---- fight
+  const shots = [];
+  async function startFight() {
+    document.getElementById('panel').style.display = 'none'; V.hideOverlay(); V.GY = Math.round(V.VH * .74);
+    const rng = V.mulberry(daily ? V.dailySeed() : (Math.random() * 1e9 | 0));
+    const waves = []; for (let w = 1; w <= 5; w++) { const n = Math.min(6, 2 + w), arr = []; for (let i = 0; i < n; i++) arr.push([0, 0, 0, 0].map(() => Math.floor(rng() * 10))); waves.push(arr); }
+    const ids = await ensure(sel); await Promise.all(waves.flat().map(ensure));
+    shots.length = 0;
+    F = { me: { a: SR.createActor(ids, V.VW * .2, V.GY), hp: 40, max: 40, team: 0, cd: .3, rally: 0, flash: 0, alive: true }, foes: [], wave: 0, kills: 0, score: 0, waves, t: 0, next: .6, over: false, rng, name: R[ids].name };
+    F.units = [F.me]; phase = 'fight'; V.banner('FIGHT!  ' + F.name, 1.6);
+  }
+  async function spawnWave() {
+    const arr = F.waves[F.wave]; F.wave++;
+    for (let i = 0; i < arr.length; i++) { const id = await ensure(arr[i]); const a = SR.createActor(id, V.VW + 16 + i * 17, V.GY); a.facing = -1;
+      const u = { a, hp: 5 + F.wave * 1.6, max: 5 + F.wave * 1.6, team: 1, cd: 1 + Math.random(), flash: 0, alive: true, off: 18 + i * 14 }; F.foes.push(u); F.units.push(u); }
+    V.banner('WAVE ' + F.wave + ' / 5   ·   ' + arr.length + ' MASHUPS', 1.5);
+  }
+  function foeOf(u) { let best = null, bd = 1e9; for (const o of F.units) if (o.alive && o.team !== u.team) { const d = Math.abs(o.a.x - u.a.x); if (d < bd) { bd = d; best = o; } } return best; }
+  function endFight(win) {
+    F.over = true; const bonus = win ? Math.round(F.me.hp * 20) : 0; F.score += bonus; phase = 'over';
+    const code = codeOf(sel), link = location.origin + location.pathname + '?c=' + code + (daily ? '&d=1' : '');
+    V.overlay(win ? 'YOU SURVIVED' : 'KNOCKED OUT', `<b>${F.name}</b> · code <b>${code}</b><br>wave ${Math.min(5, F.wave)}/5 · ${F.kills} mashups beaten · score <b>${F.score}</b>${daily ? '<br>DAILY ' + V.dailySeed() + ' — same crowd for everyone' : ''}`, [
+      { label: '📋 COPY CHALLENGE LINK', hot: true, fn: () => { (navigator.clipboard ? navigator.clipboard.writeText(link) : Promise.reject()).then(() => V.banner('LINK COPIED', 1.2)).catch(() => prompt('Share this link:', link)); } },
+      { label: '🔁 REMIX', fn: V.onRestart }, { label: '▶ AGAIN', fn: startFight }]);
+    if (V.overlayOn) { try { localStorage.setItem('fr_best', Math.max(+localStorage.getItem('fr_best') || 0, F.score)); } catch (_) {} }
+  }
+  function update(dt) {
+    V.stepParts(dt);
+    if (phase === 'build') { if (pv) { V.aim(pv, V.ptr.x > -50 ? V.ptr.x : V.VW, V.ptr.y > -50 ? V.ptr.y : pv.y - 24, .25); SR.stepActor(pv, dt, V.GY, V.time); if (V.ptr.down && pv.fireCd <= 0) { pv.fireCd = .18; pv.recoil = 4; SR.sfx.shoot(pv.id); const m = SR.getMuzzle(pv, V.time); V.burst(m.x, m.y, '#ffe28a', 4, 40); } } return; }
+    if (!F) return;
+    if (phase === 'fight') {
+      F.t += dt;
+      const cleared = F.foes.every(u => !u.alive);
+      if (cleared && !F.spawning && F.wave < 5) { F.spawning = 'cool'; F.next = F.wave ? 1.3 : .5; if (F.wave) { F.me.hp = Math.min(F.me.max, F.me.hp + 4); } }
+      if (F.spawning === 'cool') { F.next -= dt; if (F.next <= 0) { F.spawning = 'wait'; spawnWave().then(() => { F.spawning = false; }); } }
+      if (cleared && !F.spawning && F.wave >= 5) return endFight(true);
+      if (!F.me.alive) return endFight(false);
+    }
+    for (const u of F.units) {
+      if (!u.alive) continue; const a = u.a, cfg = R[a.id], tgt = foeOf(u);
+      u.flash = Math.max(0, u.flash - dt); u.cd -= dt; if (u.rally) u.rally = Math.max(0, u.rally - dt);
+      let want = a.x;
+      if (u === F.me && V.ptr.down) { want = V.ptr.x; u.rally = .4; }
+      else if (tgt) { const d = tgt.a.x - a.x, ad = Math.abs(d), pref = u.team ? u.off + 40 : 80; if (ad > pref + 14) want = a.x + Math.sign(d) * 40; else if (ad < pref - 14) want = a.x - Math.sign(d) * 40; else want = a.x + Math.sin(V.time * 1.7 + a.x) * 12; }
+      a.vx += (clamp(want - a.x, -1, 1) * (u.team ? 34 : 62) - a.vx) * Math.min(1, dt * 8); a.x = clamp(a.x + a.vx * dt, 12, V.VW - 12);
+      if (tgt) V.aim(a, tgt.a.x, tgt.a.y - 18, .3); SR.stepActor(a, dt, V.GY, V.time);
+      if (tgt && u.cd <= 0 && phase === 'fight' && (u.team ? a.x < V.VW - 6 : true)) { u.cd = cfg.cd * (u.team ? 2.6 : 1.1) * (u.rally ? .55 : 1); const b = V.fireBullet(a); b.team = u.team; shots.push(b); }
+    }
+    for (let i = shots.length - 1; i >= 0; i--) { const b = shots[i]; b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt; let dead = b.life <= 0 || b.x < -6 || b.x > V.VW + 6 || b.y > V.GY + 4;
+      for (const u of F.units) if (!dead && u.alive && u.team !== b.team && Math.abs(b.x - u.a.x) < 8 && b.y > u.a.y - 38 && b.y < u.a.y + 2) {
+        u.hp -= b.dmg * (u.team ? 1.5 : .7); u.a.flash = .08; u.flash = .1; dead = true; V.burst(b.x, b.y, b.col, 4, 35); SR.sfx.hit();
+        if (u.hp <= 0) { u.alive = false; u.a.alive = false; V.burst(u.a.x, u.a.y - 16, '#ffe28a', 14, 70); SR.sfx.explode(true); if (u.team) { F.kills++; F.score += 100; V.pop(u.a.x, u.a.y - 40, '+100'); } V.shake = 5; } }
+      if (dead) shots.splice(i, 1); }
+    V.setScore(F ? `W${F.wave} · HP ${Math.max(0, Math.ceil(F.me.hp))} · ${F.score}` : '');
+  }
+  const clamp = V.clamp;
+  function render(ctx) {
+    SR.drawBackdrop(ctx, V.VW, V.VH, V.GY, 'city', 0, V.time);
+    ctx.fillStyle = '#0b0f1b'; ctx.fillRect(0, V.GY + 9, V.VW, V.VH);
+    if (phase === 'build') {
+      if (pv) { SR.drawActor(ctx, pv, V.time, { scale: 1.9 }); ctx.fillStyle = '#ffe28a'; ctx.font = '8px ui-monospace,monospace'; ctx.textAlign = 'center'; ctx.fillText('TAP TO FIRE · TURN THE DIALS', V.VW / 2, V.GY + 22); }
+      else { ctx.fillStyle = '#8ea6be'; ctx.font = '8px ui-monospace,monospace'; ctx.textAlign = 'center'; ctx.fillText('BUILDING…', V.VW / 2, V.GY - 10); }
+      V.drawParts(); return;
+    }
+    if (F) {
+      for (const u of F.units) { if (!u.alive) continue; SR.drawActor(ctx, u.a, V.time, { active: u === F.me });
+        const w = 18, x = Math.round(u.a.x - w / 2), y = Math.round(u.a.y - 44); ctx.fillStyle = '#0b0f1b'; ctx.fillRect(x - 1, y - 1, w + 2, 4); ctx.fillStyle = u.team ? '#ff4252' : '#48f078'; ctx.fillRect(x, y, Math.max(0, Math.round(w * u.hp / u.max)), 2); }
+      for (const b of shots) V.drawBullet(b);
+    }
+    V.drawParts();
+  }
+  V.ready.then(() => { refresh(); V.start(update, render); window.__g = { phase: () => phase, units: () => F ? F.units.filter(u => u.alive).length : 0, code: () => codeOf(sel), shots: () => shots.length, wave: () => F ? F.wave : 0, fight: startFight }; });
+})();
+</script></body></html>

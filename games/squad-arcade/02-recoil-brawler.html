@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>02 · Single-Screen Recoil Brawler</title>
+  <link rel="stylesheet" href="./engine/arcade.css" />
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div class="hud-top">
+    <div class="bar">
+      <a class="btn" href="./index.html">◀ ARCADE</a>
+      <span class="badge">02 · RECOIL BRAWLER</span>
+      <span class="score-text" id="hud-ko">KO 0</span>
+    </div>
+    <div class="bar">
+      <button class="btn active" id="btn-map">ROOFTOP</button>
+      <button class="btn cyan" id="btn-char">GLITCH-BOT</button>
+      <button class="btn" id="btn-restart">↻</button>
+    </div>
+  </div>
+  <div class="hud-bottom">
+    <div class="pad-group">
+      <button class="touch-btn" id="pad-left">◀</button>
+      <button class="touch-btn" id="pad-right">▶</button>
+    </div>
+    <div class="pad-group">
+      <button class="touch-btn" id="pad-down">▼JMP</button>
+      <button class="touch-btn" id="pad-up">▲AIM</button>
+      <button class="touch-btn fire" id="pad-fire">FIRE</button>
+    </div>
+  </div>
+
+  <script src="./engine/roster-data.js"></script>
+  <script src="./engine/squad-rig.js"></script>
+  <script>
+  (() => {
+    const stage = document.getElementById('stage');
+    const sctx = stage.getContext('2d', { alpha: false });
+    const vc = document.createElement('canvas');
+    const ctx = vc.getContext('2d', { alpha: false });
+    const VW = 240, VH = 156;
+    vc.width = VW; vc.height = VH;
+    ctx.imageSmoothingEnabled = false;
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      stage.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+      stage.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+      sctx.imageSmoothingEnabled = false;
+    }
+    window.addEventListener('resize', resize); resize();
+
+    // Distinct weapon-trait brawlers from the prompt!
+    const CAST = ['glitch', 'zero', 'capy', 'chonk'];
+    let p1Idx = 0, mapTheme = 'arcade', kos = 0, time = 0, shake = 0;
+    const keys = { left: false, right: false, up: false, down: false, fire: false };
+    let fighters = [], shots = [], puddles = [], parts = [];
+
+    const MAPS = {
+      arcade: [
+        { x: 14, y: 138, w: 212 },
+        { x: 24, y: 98, w: 66 }, { x: 150, y: 98, w: 66 },
+        { x: 86, y: 66, w: 68 },
+      ],
+      jungle: [
+        { x: 10, y: 138, w: 92 }, { x: 138, y: 138, w: 92 },
+        { x: 64, y: 102, w: 112 },
+        { x: 18, y: 66, w: 64 }, { x: 158, y: 66, w: 64 },
+      ],
+    };
+
+    function spawnAll() {
+      fighters = []; shots = []; puddles = []; parts = [];
+      const order = [CAST[p1Idx], ...CAST.filter((_, i) => i !== p1Idx)];
+      const spawns = [[44, 98], [194, 98], [120, 66], [120, 138]];
+      order.forEach((fid, i) => {
+        const a = SquadRig.createActor(fid, spawns[i][0], spawns[i][1]);
+        a.isPlayer = (i === 0);
+        a.hp = 5; a.maxHp = 5; a.aiT = 0.2 + i * 0.15; a.respawn = 0;
+        fighters.push(a);
+      });
+      document.getElementById('btn-char').textContent = SquadRig.ROSTER[order[0]].name;
+    }
+
+    function burst(x, y, col, n) {
+      for (let i = 0; i < n; i++) {
+        const ang = Math.random() * Math.PI * 2, spd = 24 + Math.random() * 60;
+        parts.push({ x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 14, col, life: 0.22 + Math.random() * 0.2, sz: i < 3 ? 2 : 1 });
+      }
+    }
+
+    function shootBrawler(a) {
+      const cfg = SquadRig.ROSTER[a.id];
+      if (a.fireCd > 0) return;
+      a.fireCd = cfg.cd * 1.1;
+      a.recoil = cfg.recoil;
+      const m = SquadRig.getMuzzle(a, time);
+
+      // RECOIL-JUMP MECHANIC: firing diagonally down/up kicks you in the opposite direction!
+      const kick = a.id === 'chonk' ? 145 : (a.id === 'glitch' ? 128 : 108);
+      a.vx -= m.vx * kick * 0.65;
+      a.vy -= m.vy * kick;
+      if (m.vy > 0.25) a.onGround = false;
+
+      shots.push({
+        owner: a, id: a.id, x: m.x, y: m.y,
+        vx: m.vx * cfg.spd, vy: m.vy * cfg.spd,
+        col: cfg.color, core: cfg.core, dmg: cfg.dmg,
+        pierce: a.id === 'glitch',
+        acid: a.id === 'zero',
+        rocket: a.id === 'chonk',
+        life: a.id === 'glitch' ? 0.55 : 0.9,
+      });
+      SquadRig.sfx.shoot(a.id);
+    }
+
+    function step(dt) {
+      time += dt; shake = Math.max(0, shake - dt * 16);
+      const plats = MAPS[mapTheme];
+
+      for (const a of fighters) {
+        if (a.respawn > 0) {
+          a.respawn -= dt;
+          if (a.respawn <= 0) {
+            a.x = 40 + Math.random() * 160; a.y = 32; a.vx = 0; a.vy = 0; a.hp = a.maxHp;
+          }
+          continue;
+        }
+
+        if (a.isPlayer) {
+          const mv = (keys.right ? 1 : 0) - (keys.left ? 1 : 0);
+          if (mv !== 0) { a.vx = SquadRig.lerp(a.vx, mv * 84, Math.min(1, dt * 12)); a.facing = mv; }
+          else a.vx *= Math.pow(0.06, dt);
+          a.aimDeg = keys.down ? -52 : (keys.up ? 48 : 0);
+          if (keys.fire) shootBrawler(a);
+        } else {
+          // Chaotic AI brawler using recoil-jumps!
+          a.aiT -= dt;
+          let target = fighters.find((o) => o !== a && o.respawn <= 0) || fighters[0];
+          if (target) {
+            const dx = target.x - a.x, dy = target.y - a.y;
+            a.facing = dx >= 0 ? 1 : -1;
+            if (Math.abs(dx) > 42) a.vx = SquadRig.lerp(a.vx, a.facing * 64, Math.min(1, dt * 6));
+            if (dy < -18 && a.onGround && a.aiT <= 0) {
+              a.aimDeg = -60; shootBrawler(a); a.aiT = 0.6;
+            } else {
+              a.aimDeg = dy < -14 ? 42 : (dy > 20 ? -42 : 0);
+              if (a.aiT <= 0 && Math.abs(dx) < 130) { shootBrawler(a); a.aiT = 0.45 + Math.random() * 0.45; }
+            }
+          }
+        }
+
+        const prevY = a.y;
+        a.vy += 350 * dt;
+        a.x += a.vx * dt; a.y += a.vy * dt;
+
+        // Wrap-around arena!
+        if (a.x < 0) a.x += VW;
+        if (a.x > VW) a.x -= VW;
+        if (a.y > VH + 18) { a.y = 10; a.vy = 10; }
+
+        a.onGround = false;
+        let gy = VH + 40;
+        if (a.vy >= 0) {
+          for (const p of plats) {
+            if (a.x >= p.x - 4 && a.x <= p.x + p.w + 4 && prevY <= p.y + 3 && a.y >= p.y) {
+              a.y = p.y; a.vy = 0; a.onGround = true; gy = p.y; break;
+            }
+          }
+        }
+        SquadRig.stepActor(a, dt, gy, time);
+
+        // Acid puddle damage (Patient-Zero trait!)
+        for (const pd of puddles) {
+          if (pd.owner !== a && a.onGround && Math.abs(a.x - pd.x) < 12 && Math.abs(a.y - pd.y) < 4) {
+            a.hp -= 1.8 * dt; a.flash = 0.08;
+            if (a.hp <= 0) {
+              a.respawn = 1.8; burst(a.x, a.y - 14, '#88ff32', 14); SquadRig.sfx.explode(true);
+              if (pd.owner.isPlayer) kos++;
+            }
+          }
+        }
+      }
+
+      // Projectiles
+      for (let i = shots.length - 1; i >= 0; i--) {
+        const s = shots[i];
+        s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+        let dead = false;
+
+        // Platform collision -> Patient-Zero leaves glowing acid puddles!
+        for (const p of plats) {
+          if (s.x >= p.x && s.x <= p.x + p.w && Math.abs(s.y - p.y) < 3) {
+            if (s.acid) puddles.push({ x: s.x, y: p.y, owner: s.owner, life: 4.5 });
+            if (!s.pierce) { dead = true; burst(s.x, s.y, s.col, s.rocket ? 12 : 4); }
+          }
+        }
+        for (const a of fighters) {
+          if (a === s.owner || a.respawn > 0) continue;
+          if (Math.abs(s.x - a.x) < 10 && Math.abs(s.y - (a.y - 16)) < 14) {
+            a.hp -= s.dmg; a.flash = 0.14; a.vx += Math.sign(s.vx) * 65; a.vy = -65;
+            burst(s.x, s.y, s.col, 6); SquadRig.sfx.hit(); shake = 2.2;
+            if (a.hp <= 0) {
+              a.respawn = 1.8; burst(a.x, a.y - 14, '#ffba38', 16); SquadRig.sfx.explode(true);
+              if (s.owner.isPlayer) kos++;
+            }
+            if (!s.pierce) dead = true;
+          }
+        }
+        if (dead || s.life <= 0 || s.x < -10 || s.x > VW + 10 || s.y < -10 || s.y > VH + 10) shots.splice(i, 1);
+      }
+
+      for (let i = puddles.length - 1; i >= 0; i--) { puddles[i].life -= dt; if (puddles[i].life <= 0) puddles.splice(i, 1); }
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i]; p.vy += 120 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+        if (p.life <= 0) parts.splice(i, 1);
+      }
+      document.getElementById('hud-ko').textContent = `KO ${kos}`;
+    }
+
+    function render() {
+      ctx.save();
+      if (shake > 0.1) ctx.translate(Math.round((Math.random() - 0.5) * shake * 2), Math.round((Math.random() - 0.5) * shake * 2));
+      SquadRig.drawBackdrop(ctx, VW, VH, VH, mapTheme, 0, time);
+
+      // Platforms
+      for (const p of MAPS[mapTheme]) {
+        ctx.fillStyle = '#120e16'; ctx.fillRect(p.x - 1, p.y - 1, p.w + 2, 7);
+        ctx.fillStyle = mapTheme === 'jungle' ? '#58783a' : '#3a4a66'; ctx.fillRect(p.x, p.y, p.w, 5);
+        ctx.fillStyle = mapTheme === 'jungle' ? '#88b44c' : '#7090b8'; ctx.fillRect(p.x, p.y, p.w, 2);
+      }
+
+      // Acid puddles
+      for (const pd of puddles) {
+        ctx.fillStyle = '#52c424'; ctx.fillRect(Math.round(pd.x - 10), Math.round(pd.y - 2), 20, 3);
+        ctx.fillStyle = '#b4ff5c'; ctx.fillRect(Math.round(pd.x - 7), Math.round(pd.y - 2), 14, 1);
+      }
+
+      for (const a of fighters) {
+        if (a.respawn > 0) continue;
+        SquadRig.drawActor(ctx, a, time, { active: a.isPlayer });
+        // Mini HP bar
+        ctx.fillStyle = '#120e16'; ctx.fillRect(Math.round(a.x - 8), Math.round(a.y - 38), 16, 3);
+        ctx.fillStyle = a.isPlayer ? '#48f078' : '#ff4252';
+        ctx.fillRect(Math.round(a.x - 7), Math.round(a.y - 37), Math.max(0, Math.round((a.hp / a.maxHp) * 14)), 1);
+      }
+
+      for (const s of shots) {
+        const x = Math.round(s.x), y = Math.round(s.y);
+        if (s.pierce) {
+          ctx.fillStyle = s.col; ctx.fillRect(x - 8, y - 1, 16, 3);
+          ctx.fillStyle = '#fff'; ctx.fillRect(x - 6, y, 12, 1);
+        } else {
+          ctx.fillStyle = s.col; ctx.fillRect(x - 3, y - 1, 7, 3);
+          ctx.fillStyle = s.core; ctx.fillRect(x - 1, y, 3, 1);
+        }
+      }
+      for (const p of parts) { ctx.fillStyle = p.col; ctx.fillRect(Math.round(p.x), Math.round(p.y), p.sz, p.sz); }
+      ctx.restore();
+      sctx.drawImage(vc, 0, 0, VW, VH, 0, 0, stage.width, stage.height);
+    }
+
+    document.getElementById('btn-map').addEventListener('click', (e) => {
+      mapTheme = mapTheme === 'arcade' ? 'jungle' : 'arcade';
+      e.target.textContent = mapTheme === 'arcade' ? 'ROOFTOP' : 'JUNGLE';
+      spawnAll();
+    });
+    document.getElementById('btn-char').addEventListener('click', () => { p1Idx = (p1Idx + 1) % CAST.length; spawnAll(); });
+    document.getElementById('btn-restart').addEventListener('click', () => { kos = 0; spawnAll(); });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = true;
+      if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = true;
+      if (e.code === 'KeyW' || e.code === 'ArrowUp') keys.up = true;
+      if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.down = true;
+      if (e.code === 'Space' || e.code === 'KeyJ') keys.fire = true;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'KeyA' || e.code === 'ArrowLeft') keys.left = false;
+      if (e.code === 'KeyD' || e.code === 'ArrowRight') keys.right = false;
+      if (e.code === 'KeyW' || e.code === 'ArrowUp') keys.up = false;
+      if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.down = false;
+      if (e.code === 'Space' || e.code === 'KeyJ') keys.fire = false;
+    });
+    const bind = (id, k) => {
+      const el = document.getElementById(id);
+      el.addEventListener('pointerdown', (e) => { e.preventDefault(); keys[k] = true; el.classList.add('pressed'); });
+      const off = () => { keys[k] = false; el.classList.remove('pressed'); };
+      el.addEventListener('pointerup', off); el.addEventListener('pointercancel', off); el.addEventListener('pointerleave', off);
+    };
+    bind('pad-left', 'left'); bind('pad-right', 'right'); bind('pad-up', 'up'); bind('pad-down', 'down'); bind('pad-fire', 'fire');
+
+    window.__GAME_DEBUG = {
+      isReady: () => SquadRig.isReady(),
+      demoSnap: () => { keys.down = true; keys.fire = true; for (let i = 0; i < 12; i++) step(1 / 60); render(); },
+    };
+
+    SquadRig.loadSprites().then(() => {
+      spawnAll();
+      let last = performance.now();
+      (function loop(now) {
+        const dt = Math.min(0.05, (now - last) / 1000); last = now;
+        step(dt); render(); requestAnimationFrame(loop);
+      })(last);
+    });
+  })();
+  </script>
+</body>
+</html>

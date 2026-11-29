@@ -1,0 +1,66 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><link rel="icon" href="data:,">
+<title>02 · Eyes On You</title><link rel="stylesheet" href="../squad-arcade/engine/arcade.css"></head><body>
+<canvas id="stage"></canvas>
+<script src="../squad-arcade/engine/roster-data.js"></script><script src="../squad-arcade/engine/squad-rig.js"></script><script src="./viral.js"></script>
+<script>
+/* EYES ON YOU — 36+ fighters on ledges all turn to stare at your finger; each locks its aim, telegraphs (muzzle flash), then fires at where you WERE.
+   Thread the volleys; graze bullets for combo. One thumb. */
+(() => {
+  const V = Viral.init({ badge: '02 · EYES ON YOU', scale: (p, cw, ch) => p ? Math.max(2, Math.floor(cw / 190)) : Math.max(2, Math.floor(ch / 230)), groundFrac: .96 });
+  const SR = V.SR, R = SR.ROSTER, IDS = SR.ROSTER_IDS.filter(i => i.length < 8), clamp = V.clamp;
+  let foes = [], bullets = [], me, lives, score, graze, combo, comboT, surviveT, best = +localStorage.getItem('eoy_best') || 0, over = false, volleyT, hit = 0, started = false;
+  function layout() {
+    foes = []; const cols = Math.max(5, Math.floor(V.VW / 21)), rows = 4, top = 52, gap = 47;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const id = IDS[(r * 3 + c * 7 + (r % 2)) % IDS.length], a = SR.createActor(id, Math.round((c + .5) * V.VW / cols), top + r * gap);
+      foes.push({ a, r, c, cd: 2.5 + Math.random() * 6, tele: 0, lockX: 0, lockY: 0, id });
+    }
+  }
+  function reset() {
+    layout(); bullets = []; me = { x: V.VW / 2, y: V.VH * .8, tx: V.VW / 2, ty: V.VH * .8 }; lives = 3; score = 0; graze = 0; combo = 1; comboT = 0; surviveT = 0; over = false; volleyT = 6; hit = 0; V.hideOverlay(); started = false;
+    V.banner('PUT YOUR FINGER DOWN — THEY\'RE WATCHING', 2);
+  }
+  V.onRestart = reset; V.onResize = () => { if (foes.length) { const keep = lives; layout(); } };
+  V.onDown = () => { started = true; };
+  function fire(f) { const b = V.fireBullet(f.a, .55 + Math.min(.5, surviveT / 120)); const dx = f.lockX - b.x, dy = f.lockY - b.y, d = Math.hypot(dx, dy) || 1, sp = 52 + Math.min(40, surviveT * .7); b.vx = dx / d * sp; b.vy = dy / d * sp; b.life = 5; b.graze = false; b.dmg = 1; bullets.push(b); }
+  function end() { over = true; best = Math.max(best, Math.floor(score)); try { localStorage.setItem('eoy_best', best); } catch (_) {}
+    V.overlay('THEY SAW YOU', `survived <b>${surviveT.toFixed(1)}s</b> · grazes <b>${graze}</b><br>score <b>${Math.floor(score)}</b> · best <b>${best}</b>`, [{ label: '▶ AGAIN', hot: true, fn: reset }]); }
+  function update(dt) {
+    V.stepParts(dt);
+    const target = (V.ptr.x > -50) ? { x: V.ptr.x, y: clamp(V.ptr.y, V.VH * .52, V.VH - 8) } : { x: me.x, y: me.y };
+    if (V.keys['arrowleft'] || V.keys['a']) target.x = me.x - 50; if (V.keys['arrowright'] || V.keys['d']) target.x = me.x + 50; if (V.keys['arrowup'] || V.keys['w']) target.y = me.y - 50; if (V.keys['arrowdown'] || V.keys['s']) target.y = me.y + 50;
+    me.x += (clamp(target.x, 4, V.VW - 4) - me.x) * Math.min(1, dt * 16); me.y += (clamp(target.y, V.VH * .52, V.VH - 6) - me.y) * Math.min(1, dt * 16);
+    for (const f of foes) { V.aim(f.a, me.x, me.y - 2, .22); f.a.vx = 0; SR.stepActor(f.a, dt, f.a.y, V.time); }
+    if (over) return;
+    if (!started) return;
+    surviveT += dt; score += dt * 10 * combo; comboT -= dt; if (comboT <= 0) combo = Math.max(1, combo - dt * 2); hit = Math.max(0, hit - dt);
+    // difficulty: shot interval shrinks; volleys ripple across rows on a timer
+    const rate = Math.max(.35, 1 - surviveT / 90); volleyT -= dt;
+    if (volleyT <= 0) { volleyT = Math.max(4, 9 - surviveT / 20); const row = Math.floor(Math.random() * 4); foes.forEach(f => { if (f.r === row || (surviveT > 30 && f.r === (row + 2) % 4)) { f.cd = Math.min(f.cd, f.c * .06); } }); V.banner('VOLLEY!', .6); }
+    for (const f of foes) {
+      f.cd -= dt; if (f.cd <= 0 && f.tele <= 0) { f.tele = .42; f.lockX = me.x + (Math.random() - .5) * 6; f.lockY = me.y; }
+      if (f.tele > 0) { f.tele -= dt; f.a.flash = f.tele > .04 && Math.floor(f.tele * 30) % 2 ? .02 : 0; if (f.tele <= 0) { fire(f); f.cd = (3.4 + Math.random() * 4.5) * rate; } }
+    }
+    for (let i = bullets.length - 1; i >= 0; i--) { const b = bullets[i]; b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+      const d = Math.hypot(b.x - me.x, b.y - me.y);
+      if (d < 2.6 && hit <= 0) { lives--; hit = 1.3; combo = 1; V.shake = 8; V.burst(me.x, me.y, '#ff4252', 18, 80); SR.sfx.hit(); bullets.splice(i, 1); if (lives <= 0) end(); continue; }
+      if (!b.graze && d < 9 && d > 2.6) { b.graze = true; graze++; combo = Math.min(9, combo + .5); comboT = 1.6; score += 25 * combo; V.pop(me.x, me.y - 8, 'GRAZE x' + combo.toFixed(1), '#5ce0f6'); SR.sfx.rescue(); }
+      if (b.life <= 0 || b.x < -8 || b.x > V.VW + 8 || b.y < -8 || b.y > V.VH + 8) bullets.splice(i, 1); }
+    V.setScore(`${surviveT.toFixed(1)}s · x${combo.toFixed(1)} · ${'♥'.repeat(Math.max(0, lives))}`); V.setInfo(`${foes.length} WATCHING`);
+  }
+  function render(ctx) {
+    ctx.fillStyle = '#0c0a18'; ctx.fillRect(0, 0, V.VW, V.VH); const g = ctx.createLinearGradient(0, 0, 0, V.VH); g.addColorStop(0, '#2a1230'); g.addColorStop(.6, '#12102a'); g.addColorStop(1, '#0a0e1c'); ctx.fillStyle = g; ctx.fillRect(0, 0, V.VW, V.VH);
+    for (let i = 0; i < 40; i++) { ctx.fillStyle = i % 5 ? '#2a2850' : '#5a3a6a'; ctx.fillRect((i * 53) % V.VW, (i * 31 + Math.floor(V.time * 3)) % V.VH, 1, 1); }
+    // ledges
+    const rowsY = [...new Set(foes.map(f => f.a.y))]; for (const y of rowsY) { ctx.fillStyle = '#1a1a34'; ctx.fillRect(0, y + 1, V.VW, 4); ctx.fillStyle = '#4a3a72'; ctx.fillRect(0, y + 1, V.VW, 1); }
+    for (const f of foes) { SR.drawActor(ctx, f.a, V.time, { noShadow: true }); if (f.tele > 0) { const m = SR.getMuzzle(f.a, V.time); ctx.fillStyle = Math.floor(f.tele * 24) % 2 ? '#ffffff' : '#ff4252'; ctx.fillRect(Math.round(m.x) - 1, Math.round(m.y) - 1, 3, 3); } }
+    for (const b of bullets) { ctx.fillStyle = '#ff4252'; ctx.fillRect(Math.round(b.x) - 2, Math.round(b.y) - 2, 4, 4); ctx.fillStyle = '#fff'; ctx.fillRect(Math.round(b.x) - 1, Math.round(b.y) - 1, 2, 2); }
+    // you: a bright orb with a graze halo
+    const mx = Math.round(me.x), my = Math.round(me.y); ctx.fillStyle = 'rgba(92,224,246,.18)'; ctx.fillRect(mx - 9, my - 1, 18, 2); ctx.fillRect(mx - 1, my - 9, 2, 18);
+    if (hit <= 0 || Math.floor(hit * 14) % 2) { ctx.fillStyle = '#5ce0f6'; ctx.fillRect(mx - 2, my - 2, 5, 5); ctx.fillStyle = '#fff'; ctx.fillRect(mx - 1, my - 1, 3, 3); }
+    V.drawParts();
+  }
+  V.ready.then(() => { reset(); V.start(update, render); window.__g = { foes: () => foes.length, bullets: () => bullets.length, lives: () => lives, graze: () => graze, t: () => +surviveT.toFixed(1) }; });
+})();
+</script></body></html>

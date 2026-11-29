@@ -1,0 +1,78 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover"><link rel="icon" href="data:,">
+<title>04 · Kickback Cannons</title><link rel="stylesheet" href="../squad-arcade/engine/arcade.css">
+<style>#fireall{position:fixed;right:10px;bottom:max(12px,env(safe-area-inset-bottom));z-index:1200;height:52px;padding:0 16px;border-radius:12px;border:2px solid #f8b434;background:#4a3010;color:#ffe28a;font:800 14px ui-monospace,monospace}</style></head><body>
+<canvas id="stage"></canvas><button id="fireall">💥 FIRE ALL</button>
+<script src="../squad-arcade/engine/roster-data.js"></script><script src="../squad-arcade/engine/squad-rig.js"></script><script src="./viral.js"></script>
+<script>
+/* KICKBACK CANNONS — recoil is your jetpack. Tap a hero, drag to aim, release: the bullet goes where you aim, the hero is launched the OTHER way.
+   Get 3 of your 5 squad to the flag. FIRE ALL launches the whole squad at once. Heavier guns kick harder (CHONK's RPG is a rocket-jump). */
+(() => {
+  const V = Viral.init({ badge: '04 · KICKBACK', scale: (p, cw, ch) => p ? Math.max(2, Math.floor(cw / 150)) : Math.max(3, Math.floor(ch / 140)), groundFrac: .78 });
+  const SR = V.SR, R = SR.ROSTER, clamp = V.clamp, G = 360, K = 38;
+  const SQUAD = ['ranger', 'capy', 'paws', 'chonk', 'roo'];
+  let heroes = [], plats = [], stars = [], flag, lvl = 0, sel = 0, aim = null, shots = [], score = 0, won = false, tLvl = 0, spawn;
+  // levels are fractions of the viewport so they fit any screen: platforms [x0,y0,x1,y1], stars [x,y], flag [x,y]
+  const LEVELS = [
+    { name: 'FIRST KICK', plats: [[0, .84, .30, 1], [.48, .84, .62, 1], [.80, .70, 1, 1]], stars: [[.40, .62], [.56, .55], [.70, .5]], flag: [.90, .70], need: 3 },
+    { name: 'STAIRCASE', plats: [[0, .86, .22, 1], [.28, .72, .44, .76], [.50, .58, .66, .62], [.72, .44, .90, .48], [.40, .94, .58, 1]], stars: [[.36, .6], [.58, .46], [.80, .3], [.2, .5]], flag: [.82, .44], need: 3 },
+    { name: 'THE TOWER', plats: [[0, .9, .34, 1], [.58, .9, 1, 1], [.10, .66, .30, .70], [.62, .52, .82, .56], [.20, .38, .40, .42], [.62, .24, .90, .28]], stars: [[.2, .56], [.7, .42], [.3, .28], [.5, .5]], flag: [.78, .24], need: 3 },
+  ];
+  function build() {
+    const L = LEVELS[lvl % LEVELS.length]; const W = V.VW, H = V.VH;
+    plats = L.plats.map(p => ({ x0: p[0] * W, y0: p[1] * H, x1: p[2] * W, y1: p[3] * H })); stars = L.stars.map(s => ({ x: s[0] * W, y: s[1] * H, got: false })); flag = { x: L.flag[0] * W, y: L.flag[1] * H };
+    spawn = { x: 14, y: plats[0].y0 }; heroes = SQUAD.map((id, i) => { const a = SR.createActor(id, 12 + i * 14, plats[0].y0); a.vx = 0; a.vy = 0; a.hp = 1; a.shotT = 0; a.aimDeg = 20; return a; });
+    shots = []; aim = null; sel = 0; won = false; tLvl = 0; V.hideOverlay(); V.banner(`LEVEL ${lvl % 3 + 1}: ${L.name} — get ${L.need} to the flag`, 2.4);
+  }
+  V.onResize = () => { if (heroes.length) build(); };
+  V.onRestart = () => { lvl = 0; score = 0; build(); };
+  function heroAt(x, y) { let b = -1, bd = 22 * 22; heroes.forEach((a, i) => { const d = (a.x - x) ** 2 + (a.y - 14 - y) ** 2; if (d < bd) { bd = d; b = i; } }); return b; }
+  V.onDown = (x, y) => { const i = heroAt(x, y); if (i >= 0) sel = i; aim = { x, y }; };
+  V.onMove = (x, y) => { if (V.ptr.down) aim = { x, y }; };
+  V.onUp = (x, y) => { if (won) return; if (aim) { shoot(heroes[sel], x, y); } aim = null; };
+  V.onKey = k => { if (k === ' ') fireAll(); if (k >= '1' && k <= '5') sel = +k - 1; };
+  document.getElementById('fireall').onclick = fireAll;
+  function fireAll() { if (won) return; const tx = V.ptr.x > -50 ? V.ptr.x : V.VW * .8, ty = V.ptr.y > -50 ? V.ptr.y : V.VH * .3; heroes.forEach((a, i) => setTimeout(() => shoot(a, tx, ty + (i - 2) * 6), i * 40)); }
+  function shoot(a, tx, ty) {
+    if (a.shotT > 0) return; const cfg = R[a.id]; V.aim(a, tx, ty - 14, 1); a.aimDeg = clamp(a.aimDeg, -90, 90); const f = a.facing, rad = a.aimDeg * Math.PI / 180; a.shotT = Math.max(.35, cfg.cd * 3);
+    const dx = Math.cos(rad) * f, dy = -Math.sin(rad); const m = SR.getMuzzle(a, V.time);
+    a.recoil = cfg.recoil; a.vx -= dx * cfg.recoil * K; a.vy -= dy * cfg.recoil * K * 1.05; a.onGround = false; V.shake = 2 + cfg.recoil; SR.sfx.shoot(a.id); V.burst(m.x, m.y, cfg.color, 6, 60);
+    const b = { x: m.x, y: m.y, dx, dy, id: a.id, col: cfg.color, len: 0 }; shots.push(b);
+    // instant hitscan along the barrel line: breaks stars and pops (only star pickups) within 3px of the ray
+    for (const s of stars) if (!s.got) { const px = s.x - m.x, py = s.y - m.y, t = px * dx + py * dy; if (t > 0 && t < 220) { const cx = m.x + dx * t, cy = m.y + dy * t; if (Math.hypot(cx - s.x, cy - s.y) < 6) { s.got = true; score += 150; V.burst(s.x, s.y, '#ffe28a', 14, 70); V.pop(s.x, s.y - 8, '+150'); SR.sfx.rescue(); } } }
+  }
+  function collide(a, dt) {
+    a.x += a.vx * dt; for (const p of plats) { if (a.x + 4 > p.x0 && a.x - 4 < p.x1 && a.y > p.y0 + 3 && a.y - 26 < p.y1) { if (a.vx > 0) a.x = p.x0 - 4; else if (a.vx < 0) a.x = p.x1 + 4; a.vx *= -.35; } }
+    a.vy += G * dt; const py = a.y; a.y += a.vy * dt; a.onGround = false;
+    for (const p of plats) { if (a.x + 3 > p.x0 && a.x - 3 < p.x1) { if (a.vy >= 0 && py <= p.y0 + 2 && a.y >= p.y0) { a.y = p.y0; if (a.vy > 90) { a.landSquash = 2; V.burst(a.x, a.y, '#aab', 4, 30); } a.vy = 0; a.onGround = true; } else if (a.vy < 0 && py - 26 >= p.y1 - 2 && a.y - 26 <= p.y1) { a.y = p.y1 + 26; a.vy *= -.3; } } }
+    if (a.onGround) a.vx *= Math.pow(.0009, dt); else a.vx *= Math.pow(.6, dt);
+    a.x = clamp(a.x, 6, V.VW - 6);
+    if (a.y > V.VH + 40) { a.x = spawn.x + 4; a.y = spawn.y - 40; a.vx = a.vy = 0; V.pop(a.x, a.y, 'RESPAWN', '#ff7a7a'); }
+  }
+  function update(dt) {
+    V.stepParts(dt); tLvl += dt;
+    for (const a of heroes) { a.shotT = Math.max(0, a.shotT - dt); collide(a, dt); SR.stepActor(a, dt, a.onGround ? a.y : a.y, V.time); }
+    for (let i = shots.length - 1; i >= 0; i--) { shots[i].len += dt * 400; if (shots[i].len > 40) shots.splice(i, 1); }
+    if (aim && V.ptr.down) { const a = heroes[sel]; V.aim(a, aim.x, aim.y - 14, .5); }
+    const at = heroes.filter(a => a.onGround && Math.hypot(a.x - flag.x, (a.y - flag.y)) < 16 || (Math.abs(a.x - flag.x) < 14 && Math.abs(a.y - flag.y) < 20)).length;
+    const need = LEVELS[lvl % 3].need;
+    if (!won && at >= need) { won = true; score += 500 + Math.max(0, Math.round(120 - tLvl) * 5); V.shake = 6; SR.sfx.rescue(); V.burst(flag.x, flag.y - 20, '#ffe28a', 40, 110);
+      const last = lvl % 3 === 2; V.overlay(last ? 'ALL 3 CLEARED' : 'FLAG REACHED!', `${at} squad on the flag · ${stars.filter(s => s.got).length}/${stars.length} stars · score <b>${score}</b>`, [{ label: last ? '↻ REPLAY' : 'NEXT LEVEL ▶', hot: true, fn: () => { lvl = last ? 0 : lvl + 1; if (last) score = 0; build(); } }]); }
+    V.setScore(`${at}/${need} ON FLAG · ${score}`); V.setInfo(`LVL ${lvl % 3 + 1}`);
+  }
+  function render(ctx) {
+    SR.drawBackdrop(ctx, V.VW, V.VH, V.VH + 60, 'city', 0, V.time);
+    for (const p of plats) { ctx.fillStyle = '#0f1421'; ctx.fillRect(Math.round(p.x0), Math.round(p.y0), Math.round(p.x1 - p.x0), Math.round(p.y1 - p.y0)); ctx.fillStyle = '#536988'; ctx.fillRect(Math.round(p.x0), Math.round(p.y0), Math.round(p.x1 - p.x0), 2); ctx.fillStyle = '#263246'; ctx.fillRect(Math.round(p.x0), Math.round(p.y0) + 2, Math.round(p.x1 - p.x0), 4); for (let x = Math.round(p.x0) + 3; x < p.x1 - 3; x += 12) { ctx.fillStyle = '#5ae0d8'; ctx.fillRect(x, Math.round(p.y0) + 4, 2, 1); } }
+    // flag
+    const fx = Math.round(flag.x), fy = Math.round(flag.y); ctx.fillStyle = '#e8e4d0'; ctx.fillRect(fx, fy - 30, 2, 30); ctx.fillStyle = '#ff4252'; ctx.fillRect(fx + 2, fy - 30, 13, 8 + Math.round(Math.sin(V.time * 5))); ctx.fillStyle = '#ffe28a'; ctx.fillRect(fx - 9, fy - 2, 20, 2);
+    for (const s of stars) if (!s.got) { const y = Math.round(s.y + Math.sin(V.time * 3 + s.x) * 2); ctx.fillStyle = '#ffe28a'; ctx.fillRect(Math.round(s.x) - 1, y - 4, 3, 9); ctx.fillRect(Math.round(s.x) - 4, y - 1, 9, 3); ctx.fillStyle = '#fff'; ctx.fillRect(Math.round(s.x), y - 1, 1, 3); }
+    heroes.forEach((a, i) => { SR.drawActor(ctx, a, V.time, { active: i === sel, noShadow: !a.onGround }); });
+    for (const b of shots) { ctx.fillStyle = b.col; for (let t = 0; t < Math.min(b.len, 40); t += 4) ctx.fillRect(Math.round(b.x + b.dx * (b.len + t)), Math.round(b.y + b.dy * (b.len + t)), 3, 2); }
+    // aim guide: aim line (where the bullet goes) + launch arrow (where YOU go)
+    if (aim && V.ptr.down) { const a = heroes[sel], cfg = R[a.id], sx = a.x, sy = a.y - 24, dx = aim.x - sx, dy = aim.y - sy, d = Math.hypot(dx, dy) || 1; ctx.fillStyle = 'rgba(255,255,255,.55)'; for (let t = 10; t < 90; t += 6) ctx.fillRect(Math.round(sx + dx / d * t), Math.round(sy + dy / d * t), 2, 1);
+      ctx.fillStyle = '#ffe28a'; for (let t = 4; t < 8 + cfg.recoil * 5; t += 5) ctx.fillRect(Math.round(sx - dx / d * t), Math.round(sy - dy / d * t), 2, 2); ctx.fillStyle = '#fff'; ctx.font = '7px ui-monospace,monospace'; ctx.textAlign = 'center'; ctx.fillText('KICK', Math.round(sx - dx / d * (14 + cfg.recoil * 5)), Math.round(sy - dy / d * (14 + cfg.recoil * 5)) + 3); }
+    V.drawParts();
+  }
+  V.ready.then(() => { build(); V.start(update, render); window.__g = { heroes: () => heroes.length, airborne: () => heroes.filter(a => !a.onGround).length, onFlag: () => heroes.filter(a => Math.abs(a.x - flag.x) < 14).length, lvl: () => lvl, score: () => score }; });
+})();
+</script></body></html>

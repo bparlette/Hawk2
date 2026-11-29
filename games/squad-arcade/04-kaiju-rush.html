@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>04 · Kaiju Mega-Boss Hive-Mind Rush</title>
+  <link rel="stylesheet" href="./engine/arcade.css" />
+</head>
+<body>
+  <canvas id="stage"></canvas>
+  <div class="hud-top">
+    <div class="bar">
+      <a class="btn" href="./index.html">◀ ARCADE</a>
+      <span class="badge">04 · KAIJU RUSH</span>
+      <span class="score-text" id="hud-lives">SQUAD 8</span>
+    </div>
+    <div class="bar">
+      <span class="badge" style="color:#ff6470">BOSS HP</span>
+      <div class="boss-bar-wrap"><div class="boss-bar-fill" id="boss-fill"></div></div>
+      <button class="btn" id="btn-restart">↻</button>
+    </div>
+  </div>
+  <div class="banner" id="banner">RESCUE! +1 SQUAD</div>
+  <div class="hud-bottom">
+    <div class="pad-group">
+      <button class="touch-btn green pressed" id="btn-stack">STACK</button>
+      <button class="touch-btn cyan" id="btn-scatter">SCATTER</button>
+      <button class="touch-btn fire" id="btn-burst">BURST!</button>
+    </div>
+    <div class="pad-group">
+      <button class="touch-btn" id="pad-up">▲</button>
+      <button class="touch-btn" id="pad-down">▼</button>
+    </div>
+  </div>
+
+  <script src="./engine/roster-data.js"></script>
+  <script src="./engine/squad-rig.js"></script>
+  <script>
+  (() => {
+    const stage = document.getElementById('stage');
+    const sctx = stage.getContext('2d', { alpha: false });
+    const vc = document.createElement('canvas');
+    const ctx = vc.getContext('2d', { alpha: false });
+    const VW = 200, VH = 240, GY = 212;
+    vc.width = VW; vc.height = VH;
+    ctx.imageSmoothingEnabled = false;
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      stage.width = Math.max(1, Math.floor(window.innerWidth * dpr));
+      stage.height = Math.max(1, Math.floor(window.innerHeight * dpr));
+      sctx.imageSmoothingEnabled = false;
+    }
+    window.addEventListener('resize', resize); resize();
+
+    const CAST = ['ranger', 'roo', 'bones', 'chonk', 'shark', 'glitch', 'paws', 'fox'];
+    let squad = [], shots = [], drones = [], lasers = [], parts = [], capsule = null;
+    let mode = 'stack', focusY = 128, bossHp = 420, bossMax = 420, bossFlash = 0, bossPhase = 0;
+    let time = 0, shake = 0, laserT = 2.6, droneT = 1.8, burstCd = 0, bannerT = 0;
+    const keys = { up: false, down: false };
+
+    function showBanner(msg) {
+      const el = document.getElementById('banner');
+      el.textContent = msg; el.classList.add('show'); bannerT = 1.6;
+    }
+
+    function setMode(m) {
+      mode = m;
+      document.getElementById('btn-stack').classList.toggle('pressed', m === 'stack');
+      document.getElementById('btn-scatter').classList.toggle('pressed', m === 'scatter');
+    }
+
+    function reset() {
+      squad = CAST.map((fid, i) => SquadRig.createActor(fid, 24 + (i % 2) * 26, 76 + Math.floor(i / 2) * 38));
+      shots = []; drones = []; lasers = []; parts = [];
+      bossHp = bossMax; bossFlash = 0; laserT = 2.4; droneT = 1.4; burstCd = 0;
+      capsule = { x: 98, y: 102, fid: 'capy', hp: 4, phase: 0 };
+      drones.push({ x: 158, y: 112, vx: -16, hp: 5, flash: 0, phase: 0 });
+      drones.push({ x: 168, y: 156, vx: -14, hp: 5, flash: 0, phase: 2 });
+      setMode('stack');
+    }
+
+    function burstFx(x, y, col, n) {
+      for (let i = 0; i < n; i++) {
+        const ang = Math.random() * Math.PI * 2, spd = 22 + Math.random() * 64;
+        parts.push({ x, y, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 12, col, life: 0.24 + Math.random() * 0.22, sz: i < 5 ? 2 : 1 });
+      }
+    }
+
+    function triggerBurst() {
+      if (burstCd > 0) return;
+      burstCd = 3.5; shake = 3.4;
+      for (const a of squad) {
+        const cfg = SquadRig.ROSTER[a.id];
+        a.recoil = cfg.recoil * 1.2;
+        const m = SquadRig.getMuzzle(a, time);
+        shots.push({ x: m.x, y: m.y, vx: m.vx * cfg.spd * 1.15, vy: m.vy * cfg.spd * 1.15, col: cfg.color, core: cfg.core, dmg: cfg.dmg * 2.5, life: 1.0 });
+      }
+      SquadRig.sfx.explode(true);
+    }
+
+    function step(dt) {
+      time += dt; bossPhase += dt;
+      bossFlash = Math.max(0, bossFlash - dt);
+      shake = Math.max(0, shake - dt * 15);
+      burstCd = Math.max(0, burstCd - dt);
+      if (bannerT > 0) { bannerT -= dt; if (bannerT <= 0) document.getElementById('banner').classList.remove('show'); }
+
+      if (keys.up) focusY = Math.max(66, focusY - 88 * dt);
+      if (keys.down) focusY = Math.min(204, focusY + 88 * dt);
+
+      // Boss weak-point core position
+      const bossX = 172;
+      const weakY = 92 + Math.sin(bossPhase * 1.4) * 18;
+
+      // Hive-mind formation: STACK clusters tightly to focus-fire weak point; SCATTER spreads across ledges to dodge sweeping lasers!
+      squad.forEach((a, i) => {
+        const tx = mode === 'stack' ? (26 + (i % 2) * 20) : (20 + (i % 2) * 34);
+        const ty = mode === 'stack'
+          ? SquadRig.clamp(focusY + (Math.floor(i / 2) - 1.5) * 16, 66, 206)
+          : (68 + (i / Math.max(1, squad.length - 1)) * 138);
+        a.x = SquadRig.lerp(a.x, tx, Math.min(1, dt * 8));
+        a.y = SquadRig.lerp(a.y, ty, Math.min(1, dt * 8));
+        a.onGround = true;
+
+        const dx = bossX - a.x, dy = weakY - (a.y - 20);
+        const deg = SquadRig.clamp(Math.atan2(-dy, Math.max(8, dx)) * (180 / Math.PI), -35, 52);
+        a.aimDeg = SquadRig.lerp(a.aimDeg, deg, Math.min(1, dt * 16));
+        SquadRig.stepActor(a, dt, a.y, time);
+
+        if (a.fireCd <= 0) {
+          const cfg = SquadRig.ROSTER[a.id];
+          a.fireCd = cfg.cd * 1.25;
+          a.recoil = cfg.recoil * 0.85;
+          const m = SquadRig.getMuzzle(a, time);
+          shots.push({ x: m.x, y: m.y, vx: m.vx * cfg.spd, vy: m.vy * cfg.spd, col: cfg.color, core: cfg.core, dmg: cfg.dmg, life: 1.0 });
+        }
+      });
+
+      // Boss sweeping laser warning -> fire
+      laserT -= dt;
+      if (laserT <= 0) {
+        laserT = 3.2;
+        lasers.push({ y: 74 + Math.random() * 116, warn: 0.9, active: 0.55 });
+      }
+      for (let i = lasers.length - 1; i >= 0; i--) {
+        const l = lasers[i];
+        if (l.warn > 0) l.warn -= dt;
+        else {
+          l.active -= dt;
+          if (l.active > 0) {
+            shake = Math.max(shake, 1.4);
+            // Hits stacked squad if they didn't scatter/dodge!
+            for (let j = squad.length - 1; j >= 0; j--) {
+              if (Math.abs((squad[j].y - 16) - l.y) < 10 && squad.length > 2) {
+                squad[j].flash = 0.2;
+              }
+            }
+          } else lasers.splice(i, 1);
+        }
+      }
+
+      droneT -= dt;
+      if (droneT <= 0) {
+        droneT = 2.0;
+        drones.push({ x: 162, y: 74 + Math.random() * 110, vx: -18, hp: 5, flash: 0, phase: Math.random() * 6 });
+      }
+      for (let i = drones.length - 1; i >= 0; i--) {
+        const d = drones[i];
+        d.x += d.vx * dt; d.y += Math.sin(time * 3 + d.phase) * 10 * dt; d.flash = Math.max(0, d.flash - dt);
+        if (d.x < 12) drones.splice(i, 1);
+      }
+
+      if (capsule) {
+        capsule.phase += dt * 3;
+        capsule.y = 102 + Math.sin(capsule.phase) * 6;
+      }
+
+      // Shots vs Boss, Drones, and Rescue Capsule
+      for (let i = shots.length - 1; i >= 0; i--) {
+        const s = shots[i];
+        s.x += s.vx * dt; s.y += s.vy * dt; s.life -= dt;
+        let hit = false;
+
+        if (capsule && Math.abs(s.x - capsule.x) < 12 && Math.abs(s.y - capsule.y) < 15) {
+          capsule.hp -= 1; hit = true; burstFx(s.x, s.y, '#5ce0f6', 4);
+          if (capsule.hp <= 0) {
+            squad.push(SquadRig.createActor(capsule.fid, 38, focusY));
+            SquadRig.sfx.rescue();
+            showBanner(`NEW MEMBER: ${SquadRig.ROSTER[capsule.fid].name}!`);
+            capsule = null;
+          }
+        }
+        if (!hit) {
+          for (let j = drones.length - 1; j >= 0; j--) {
+            const d = drones[j];
+            if (Math.abs(s.x - d.x) < 10 && Math.abs(s.y - d.y) < 10) {
+              d.hp -= s.dmg; d.flash = 0.1; hit = true; burstFx(s.x, s.y, s.col, 4);
+              if (d.hp <= 0) { burstFx(d.x, d.y, '#ffba38', 12); SquadRig.sfx.explode(false); drones.splice(j, 1); }
+              break;
+            }
+          }
+        }
+        if (!hit && s.x >= bossX - 18 && s.y > 32 && s.y < 208) {
+          const isCrit = Math.abs(s.y - weakY) < 18;
+          bossHp -= s.dmg * (isCrit ? 1.8 : 0.7);
+          bossFlash = 0.08; hit = true;
+          burstFx(s.x, s.y, isCrit ? '#ffba38' : s.col, isCrit ? 6 : 3);
+          if (bossHp <= 0) {
+            burstFx(bossX, weakY, '#ffba38', 28); SquadRig.sfx.explode(true);
+            showBanner('KAIJU MECH DESTROYED! NEXT BOSS!');
+            bossMax += 150; bossHp = bossMax;
+          }
+        }
+        if (hit || s.life <= 0 || s.x > VW + 10 || s.y < -10 || s.y > VH + 10) shots.splice(i, 1);
+      }
+
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const p = parts[i]; p.vy += 110 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt;
+        if (p.life <= 0) parts.splice(i, 1);
+      }
+
+      document.getElementById('hud-lives').textContent = `SQUAD ${squad.length}`;
+      document.getElementById('boss-fill').style.width = `${Math.max(0, (bossHp / bossMax) * 100)}%`;
+    }
+
+    function drawKaijuBoss() {
+      const bx = 166, by = Math.round(44 + Math.sin(bossPhase * 1.4) * 14);
+      const col = bossFlash > 0 ? '#ffffff' : '#4a5464';
+      const dark = bossFlash > 0 ? '#ffd2a8' : '#2a303c';
+      // Giant articulated 16-bit Kaiju Mech Boss looming on right!
+      ctx.fillStyle = '#120e16'; ctx.fillRect(bx - 12, by, 46, 150);
+      // Legs & torso
+      ctx.fillStyle = dark; ctx.fillRect(bx - 4, by + 90, 16, 60); ctx.fillRect(bx + 16, by + 90, 16, 60);
+      ctx.fillStyle = col; ctx.fillRect(bx - 10, by + 26, 42, 68);
+      // Shoulder pauldron
+      ctx.fillStyle = '#68768a'; ctx.fillRect(bx - 14, by + 20, 22, 18);
+      // Head & glowing red visor eyes
+      ctx.fillStyle = col; ctx.fillRect(bx - 2, by + 2, 26, 22);
+      ctx.fillStyle = '#ff3242'; ctx.fillRect(bx + 1, by + 10, 6, 4); ctx.fillRect(bx + 11, by + 10, 6, 4);
+      // Glowing weak-point chest reactor!
+      const coreY = by + 48;
+      ctx.fillStyle = '#120e16'; ctx.fillRect(bx - 6, coreY - 8, 18, 16);
+      ctx.fillStyle = '#ff8828'; ctx.fillRect(bx - 4, coreY - 6, 14, 12);
+      ctx.fillStyle = '#fff0a8'; ctx.fillRect(bx - 1, coreY - 3, 8, 6);
+    }
+
+    function render() {
+      ctx.save();
+      if (shake > 0.1) ctx.translate(Math.round((Math.random() - 0.5) * shake * 2), Math.round((Math.random() - 0.5) * shake * 2));
+      SquadRig.drawBackdrop(ctx, VW, VH, GY, 'boss', 0, time);
+
+      // Left scaffolding
+      ctx.fillStyle = '#3a2b20'; ctx.fillRect(10, 64, 3, 150); ctx.fillRect(68, 64, 3, 150);
+      for (const y of [74, 114, 154, 194]) {
+        ctx.fillStyle = '#6e5236'; ctx.fillRect(8, y, 64, 3);
+      }
+
+      drawKaijuBoss();
+
+      // Sweeping boss lasers
+      for (const l of lasers) {
+        const y = Math.round(l.y);
+        if (l.warn > 0) {
+          ctx.fillStyle = 'rgba(255, 66, 82, 0.45)';
+          ctx.fillRect(0, y - 1, 164, 2);
+        } else {
+          ctx.fillStyle = '#ff3848'; ctx.fillRect(0, y - 5, 164, 10);
+          ctx.fillStyle = '#fff4c4'; ctx.fillRect(0, y - 2, 164, 4);
+        }
+      }
+
+      // Rescue cryo-capsule
+      if (capsule) {
+        const x = Math.round(capsule.x), y = Math.round(capsule.y);
+        ctx.fillStyle = '#121826'; ctx.fillRect(x - 10, y - 14, 20, 28);
+        ctx.fillStyle = '#4de8ff'; ctx.fillRect(x - 9, y - 11, 18, 22);
+        ctx.fillStyle = '#1c3248'; ctx.fillRect(x - 7, y - 9, 14, 18);
+        ctx.fillStyle = SquadRig.ROSTER[capsule.fid].color; ctx.fillRect(x - 4, y - 4, 8, 9);
+        ctx.fillStyle = '#ffe494'; ctx.fillRect(x - 8, y - 14, 16, 3); ctx.fillRect(x - 8, y + 11, 16, 3);
+      }
+
+      for (const a of squad) SquadRig.drawActor(ctx, a, time, { noShadow: true });
+
+      for (const d of drones) {
+        const x = Math.round(d.x), y = Math.round(d.y);
+        ctx.fillStyle = '#120e16'; ctx.fillRect(x - 7, y - 5, 14, 10);
+        ctx.fillStyle = d.flash > 0 ? '#fff' : '#4e5d75'; ctx.fillRect(x - 6, y - 4, 12, 8);
+        ctx.fillStyle = '#ff3b48'; ctx.fillRect(x - 4, y - 1, 4, 2);
+      }
+
+      for (const s of shots) {
+        ctx.fillStyle = s.col; ctx.fillRect(Math.round(s.x) - 4, Math.round(s.y) - 1, 9, 3);
+        ctx.fillStyle = s.core; ctx.fillRect(Math.round(s.x) - 2, Math.round(s.y), 5, 1);
+      }
+      for (const p of parts) { ctx.fillStyle = p.col; ctx.fillRect(Math.round(p.x), Math.round(p.y), p.sz, p.sz); }
+      ctx.restore();
+      sctx.drawImage(vc, 0, 0, VW, VH, 0, 0, stage.width, stage.height);
+    }
+
+    document.getElementById('btn-stack').addEventListener('click', () => setMode('stack'));
+    document.getElementById('btn-scatter').addEventListener('click', () => setMode('scatter'));
+    document.getElementById('btn-burst').addEventListener('click', triggerBurst);
+    document.getElementById('btn-restart').addEventListener('click', reset);
+
+    stage.addEventListener('pointerdown', (e) => {
+      const r = stage.getBoundingClientRect();
+      focusY = SquadRig.clamp(((e.clientY - r.top) / r.height) * VH, 66, 204);
+    });
+    stage.addEventListener('pointermove', (e) => {
+      if (e.buttons > 0) {
+        const r = stage.getBoundingClientRect();
+        focusY = SquadRig.clamp(((e.clientY - r.top) / r.height) * VH, 66, 204);
+      }
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.code === 'KeyW' || e.code === 'ArrowUp') keys.up = true;
+      if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.down = true;
+      if (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'Tab') { e.preventDefault(); setMode(mode === 'stack' ? 'scatter' : 'stack'); }
+      if (e.code === 'Space') triggerBurst();
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.code === 'KeyW' || e.code === 'ArrowUp') keys.up = false;
+      if (e.code === 'KeyS' || e.code === 'ArrowDown') keys.down = false;
+    });
+    const bind = (id, k) => {
+      const el = document.getElementById(id);
+      el.addEventListener('pointerdown', (e) => { e.preventDefault(); keys[k] = true; el.classList.add('pressed'); });
+      const off = () => { keys[k] = false; el.classList.remove('pressed'); };
+      el.addEventListener('pointerup', off); el.addEventListener('pointercancel', off); el.addEventListener('pointerleave', off);
+    };
+    bind('pad-up', 'up'); bind('pad-down', 'down');
+
+    window.__GAME_DEBUG = {
+      isReady: () => SquadRig.isReady(),
+      demoSnap: () => { triggerBurst(); for (let i = 0; i < 10; i++) step(1 / 60); render(); },
+    };
+
+    SquadRig.loadSprites().then(() => {
+      reset();
+      let last = performance.now();
+      (function loop(now) {
+        const dt = Math.min(0.05, (now - last) / 1000); last = now;
+        step(dt); render(); requestAnimationFrame(loop);
+      })(last);
+    });
+  })();
+  </script>
+</body>
+</html>
