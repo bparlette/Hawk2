@@ -50,6 +50,17 @@
   #bombBtn .lbl { font-size:10px; font-weight:900; letter-spacing:.5px; margin-top:2px; }
   #bombBtn.cd { filter:grayscale(.4) brightness(.75); }
   #bombBtn:active { transform:scale(.93); }
+  #rideBtn { right:22px; bottom:calc(122px + env(safe-area-inset-bottom)); width:84px; height:60px;
+    border-radius:20px; z-index:1200; pointer-events:auto; cursor:pointer;
+    border:3px solid rgba(255,255,255,.55); color:#fff;
+    display:none; flex-direction:column; align-items:center; justify-content:center;
+    font-size:24px; line-height:1; user-select:none; -webkit-user-select:none;
+    background:radial-gradient(circle at 35% 30%, #7a5a34, #4a3319 70%); }
+  #rideBtn .lbl { font-size:10px; font-weight:900; letter-spacing:.5px; margin-top:2px; }
+  #rideBtn:active { transform:scale(.93); }
+  #savePop { top:38%; left:0; right:0; text-align:center; pointer-events:none; z-index:1150;
+    font-size:30px; font-weight:900; color:#ffe066; letter-spacing:1px;
+    text-shadow:0 3px 0 #7a4d00, 0 0 26px rgba(255,200,60,.85); opacity:0; }
 
   /* ---------- screens ---------- */
   .screen { position:absolute; inset:0; z-index:1300; display:flex; flex-direction:column;
@@ -77,10 +88,12 @@
 <div id="muteBtn" class="hud">🔊</div>
 <div id="banner" class="hud"></div>
 <div id="powerPop" class="hud">⚡ POWER UP! ⚡</div>
+<div id="savePop" class="hud">🐴 SAVED BY YOUR HORSE!</div>
 
 <!-- touch controls -->
 <div id="joyBase"></div><div id="joyKnob"></div>
 <div id="bombBtn" class="hud"><span>💣</span><span class="lbl">BOMB</span></div>
+<div id="rideBtn" class="hud"><span id="rideIco">🐴</span><span class="lbl" id="rideLbl">RIDE</span></div>
 
 <!-- start screen -->
 <div id="startScreen" class="screen">
@@ -89,6 +102,7 @@
   <div class="how">
     🕹️ Left thumb — move &nbsp;·&nbsp; 💣 button — roll a bomb<br>
     Bombs ricochet like pinballs… then 💥 BOOM<br>
+    🐴 Hop on a horse! It runs faster — and takes the blast for you<br>
     ☠️ Last one standing wins. Mind the poison gas!
   </div>
   <button id="playBtn" class="bigbtn">▶ PLAY</button>
@@ -167,6 +181,8 @@ const AudioSys = {
   },
   powerup(){ [523,659,784,1046].forEach((f,i)=> this.tone(f, 0.12, 'square', 0.16, null, i*0.07)); },
   pop(){ this.tone(880, 0.06, 'square', 0.12, 1320); },
+  neigh(){ this.tone(760, 0.32, 'sawtooth', 0.10, 190); this.tone(1180, 0.1, 'square', 0.05, 700, 0.02); },
+  clipclop(){ this.noise(0.03, 0.06, 900, 300); },
   win(){ [523,659,784,1046,1318].forEach((f,i)=> this.tone(f, 0.22, 'triangle', 0.22, null, i*0.11)); },
   lose(){ [392,330,262,196].forEach((f,i)=> this.tone(f, 0.25, 'triangle', 0.2, null, i*0.13)); },
 };
@@ -334,6 +350,7 @@ function makeFighter(x, y, name, color, isPlayer){
     flop:0, deadT:0, inGrass:false,
     cd:0, thinkT:Math.random()*0.25, mode:'roam', tx:x, ty:y, modeT:0,
     lastHitBy:null, flash:0, step:Math.random()*TAU,
+    mount:null, invulnT:0,
   };
 }
 function spawnFighters(){
@@ -349,6 +366,218 @@ const player = ()=> fighters[0];
 const aliveCount = ()=> fighters.reduce((n,f)=> n+(f.alive?1:0), 0);
 function blastRadius(f){ return 80 + (f.level-1)*11; }
 function maxBombs(f){ return f.level >= 4 ? 2 : 1; }
+
+/* ---------------- mounts (rideable protection) ----------------
+   Horses / donkeys / pigs wander the arena. Ride one for speed;
+   if a blast would hit a mounted fighter, the MOUNT dies instead
+   and the rider walks away unharmed with 1s of shimmer. */
+let mounts = [], mountRespawnT = 0, mountsLost = 0;
+const MOUNT_KINDS = {
+  horse:  { label:'horse',  emoji:'🐴', speedMult:1.35, hp:34, r:20, len:47, wid:21 },
+  donkey: { label:'donkey', emoji:'🫏', speedMult:1.18, hp:34, r:19, len:43, wid:20 },
+  pig:    { label:'pig',    emoji:'🐷', speedMult:1.12, hp:30, r:19, len:40, wid:24 },
+};
+const HORSE_COATS = [
+  { col:'#8a5a2b', mane:'#4a2e12' }, { col:'#38302c', mane:'#14100e' },
+  { col:'#e6dfd2', mane:'#9a8a70' }, { col:'#d9a441', mane:'#7a4d16' },
+  { col:'#a0522d', mane:'#54280e' },
+];
+function makeMount(x, y, kind){
+  const K = MOUNT_KINDS[kind];
+  const coat = kind === 'horse' ? HORSE_COATS[irand(0, HORSE_COATS.length-1)]
+             : kind === 'donkey' ? { col:'#8d8d96', mane:'#55555e' }
+             : { col:'#f2a7bb', mane:'#d97f9c' };
+  return {
+    x, y, vx:0, vy:0, r:K.r, kind, label:K.label, emoji:K.emoji,
+    speedMult:K.speedMult, hp:K.hp, maxhp:K.hp,
+    col:coat.col, mane:coat.mane, len:K.len, wid:K.wid,
+    face: rand(0, TAU), alive:true, deadT:0, rider:null,
+    trot: rand(0, TAU), gait:0, mode:'graze', tx:x, ty:y, modeT: rand(0.5, 2.5),
+    fleeT:0, flash:0, wob: rand(0, TAU),
+  };
+}
+function spotFree(x, y, r){
+  const m = WORLD.margin + 2;
+  if (x < m + r || x > WORLD.w - m - r || y < m + r || y > WORLD.h - m - r) return false;
+  for (const w of walls){
+    const nx = clamp(x, w.x, w.x + w.w), ny = clamp(y, w.y, w.y + w.h);
+    if (dist2(x, y, nx, ny) < r*r) return false;
+  }
+  for (const c of crates){
+    if (c.dead) continue;
+    const nx = clamp(x, c.x, c.x + c.w), ny = clamp(y, c.y, c.y + c.h);
+    if (dist2(x, y, nx, ny) < r*r) return false;
+  }
+  for (const b of barrels){
+    if (b.dead) continue;
+    if (dist2(x, y, b.x, b.y) < (r + b.r + 2)*(r + b.r + 2)) return false;
+  }
+  return true;
+}
+function randomMountKind(){
+  const roll = Math.random();
+  return roll < 0.6 ? 'horse' : roll < 0.8 ? 'donkey' : 'pig';
+}
+function spawnOneMount(atEdge){
+  for (let tries = 0; tries < 40; tries++){
+    let x, y;
+    if (atEdge){
+      const side = irand(0, 3), inset = WORLD.margin + 58;
+      if (side === 0){ x = rand(inset, WORLD.w - inset); y = inset; }
+      else if (side === 1){ x = rand(inset, WORLD.w - inset); y = WORLD.h - inset; }
+      else if (side === 2){ x = inset; y = rand(inset, WORLD.h - inset); }
+      else { x = WORLD.w - inset; y = rand(inset, WORLD.h - inset); }
+    } else { x = rand(90, WORLD.w - 90); y = rand(90, WORLD.h - 90); }
+    const kind = randomMountKind();
+    if (!spotFree(x, y, MOUNT_KINDS[kind].r + 4)) continue;
+    if (fighters.some(f=> f.alive && dist2(x, y, f.x, f.y) < 110*110)) continue;
+    mounts.push(makeMount(x, y, kind));
+    return true;
+  }
+  return false;
+}
+function spawnMounts(){
+  mounts = []; mountRespawnT = 5;
+  for (let i = 0; i < 7; i++) spawnOneMount(false);
+}
+const aliveMounts = ()=> mounts.reduce((n,m)=> n + (m.alive ? 1 : 0), 0);
+function nearestMount(f, maxD){
+  let best = null, bd = maxD * maxD;
+  for (const m of mounts){
+    if (!m.alive || m.rider) continue;
+    const d = dist2(f.x, f.y, m.x, m.y);
+    if (d < bd){ bd = d; best = m; }
+  }
+  return best;
+}
+function doMount(f, m){
+  if (!f.alive || f.mount || !m || !m.alive || m.rider || f.flop > 0) return false;
+  f.mount = m; m.rider = f;
+  m.mode = 'ridden';
+  floater(f.x, f.y - 6, m.emoji + ' MOUNTED!', '#ffe066');
+  AudioSys.pop();
+  return true;
+}
+function dismountFighter(f, saved){
+  const m = f.mount;
+  if (!m) return;
+  m.rider = null; m.mode = 'graze'; m.modeT = rand(1, 2.5);
+  f.mount = null;
+  if (saved) f.invulnT = 1.0;
+}
+function releaseMount(f){ // fighter died: mount walks away riderless
+  if (!f.mount) return;
+  f.mount.rider = null; f.mount.mode = 'graze'; f.mount.modeT = rand(1, 2);
+  f.mount = null;
+}
+function startleMount(m, fromX, fromY, dist){
+  if (!m.alive || m.rider) return;
+  const a = Math.atan2(m.y - fromY, m.x - fromX);
+  m.tx = clamp(m.x + Math.cos(a) * dist, 60, WORLD.w - 60);
+  m.ty = clamp(m.y + Math.sin(a) * dist, 60, WORLD.h - 60);
+  m.mode = 'flee'; m.fleeT = 0.85;
+}
+function killMount(m, killer, cause){
+  if (!m.alive) return;
+  m.alive = false; m.deadT = 0; m.hp = 0;
+  const rider = m.rider;
+  AudioSys.neigh();
+  spawnParticles(m.x, m.y, 14, ['#ffffff', m.col, '#ffd94a'], 200, 0.55, 5, 120);
+  floater(m.x, m.y - 8, m.emoji + '✕', '#fff');
+  if (rider){
+    const saved = cause === 'blast';
+    dismountFighter(rider, saved);
+    if (rider.isPlayer){
+      mountsLost++;
+      if (saved) showSavePop();
+    }
+    addMountFeed(killer, rider, m, cause);
+  } else {
+    addMountFeed(killer, null, m, cause);
+  }
+}
+function damageMount(m, amt, attacker, fromX, fromY){
+  if (!m.alive) return;
+  m.hp -= amt; m.flash = 0.12;
+  if (m.hp <= 0) killMount(m, attacker, 'blast');
+  else startleMount(m, fromX, fromY, 170);
+}
+function addMountFeed(killer, rider, m, cause){
+  const div = document.createElement('div');
+  div.className = 'kf' + ((killer && killer.isPlayer) || (rider && rider.isPlayer) ? ' you' : '');
+  const kname = killer ? killer.name : (cause === 'gas' ? '☠ GAS' : '💥');
+  div.textContent = rider ? `${kname} ⚔ ${rider.name}'s ${m.label} ${m.emoji}✕`
+                          : `${kname} ⚔ wild ${m.label} ${m.emoji}✕`;
+  feedEl.prepend(div);
+  while (feedEl.children.length > 4) feedEl.lastChild.remove();
+  setTimeout(()=>{ div.style.opacity = '0'; setTimeout(()=> div.remove(), 450); }, 3600);
+}
+function updateMounts(dt){
+  // respawn at the edges so mounts stay available all match
+  mountRespawnT -= dt;
+  if (mountRespawnT <= 0){
+    mountRespawnT = 5;
+    if (aliveMounts() < 7) spawnOneMount(true);
+  }
+  for (const m of mounts){
+    if (m.flash > 0) m.flash -= dt;
+    if (!m.alive){ m.deadT += dt; continue; }
+    if (m.rider) continue;   // position synced in updateFighter
+    // startle from sparking bombs
+    for (const b of bombs){
+      if (b.dead || b.fuse > 1.3) continue;
+      if (dist2(m.x, m.y, b.x, b.y) < 105*105){ startleMount(m, b.x, b.y, 150); break; }
+    }
+    let spd = 0;
+    if (m.mode === 'flee'){
+      m.fleeT -= dt; spd = 138;
+      if (m.fleeT <= 0){ m.mode = 'graze'; m.modeT = rand(1, 2.5); }
+    } else if (m.mode === 'walk'){
+      spd = 52;
+      if (Math.hypot(m.tx - m.x, m.ty - m.y) < 14){ m.mode = 'graze'; m.modeT = rand(1.2, 3.6); }
+    } else { // graze
+      m.modeT -= dt;
+      if (m.modeT <= 0){
+        m.tx = clamp(m.x + rand(-170, 170), 60, WORLD.w - 60);
+        m.ty = clamp(m.y + rand(-170, 170), 60, WORLD.h - 60);
+        m.mode = 'walk';
+      }
+    }
+    if (spd > 0){
+      const dx = m.tx - m.x, dy = m.ty - m.y, d = Math.hypot(dx, dy);
+      if (d > 4){
+        m.vx = lerp(m.vx, (dx/d) * spd, 1 - Math.pow(0.001, dt));
+        m.vy = lerp(m.vy, (dy/d) * spd, 1 - Math.pow(0.001, dt));
+        m.face = Math.atan2(dy, dx);
+        m.trot += dt * (m.mode === 'flee' ? 13 : 8);
+      }
+    } else {
+      m.vx = lerp(m.vx, 0, 1 - Math.pow(0.001, dt));
+      m.vy = lerp(m.vy, 0, 1 - Math.pow(0.001, dt));
+    }
+    m.gait = lerp(m.gait, spd > 0 ? (m.mode === 'flee' ? 1 : 0.5) : 0, 1 - Math.pow(0.001, dt));
+    m.x += m.vx * dt; m.y += m.vy * dt;
+    collideCircleWalls(m, 0);
+    // gentle separation from fighters + other mounts
+    for (const f of fighters){
+      if (!f.alive || f.mount === m) continue;
+      const dx = m.x - f.x, dy = m.y - f.y, rr = m.r + f.r - 4, d2 = dx*dx + dy*dy;
+      if (d2 > 0.01 && d2 < rr*rr){
+        const d = Math.sqrt(d2), push = (rr - d) * 0.4;
+        m.x += (dx/d) * push; m.y += (dy/d) * push;
+      }
+    }
+    for (const o of mounts){
+      if (o === m || !o.alive) continue;
+      const dx = m.x - o.x, dy = m.y - o.y, rr = m.r + o.r, d2 = dx*dx + dy*dy;
+      if (d2 > 0.01 && d2 < rr*rr){
+        const d = Math.sqrt(d2), push = (rr - d) * 0.3;
+        m.x += (dx/d) * push; m.y += (dy/d) * push;
+      }
+    }
+  }
+  mounts = mounts.filter(m=> m.alive || m.deadT < 2.4);
+}
 
 /* ---------------- FX helpers ---------------- */
 function spawnParticles(x,y,n,cols,spd,life,size,grav){
@@ -370,12 +599,14 @@ function floater(x, y, txt, col){
 /* ---------------- damage / explosions ---------------- */
 function damageFighter(f, amt, attacker, kx, ky){
   if (!f.alive) return;
+  if (f.invulnT > 0) return;   // shimmering after a mount save — blast passes by
   f.hp -= amt; f.lastHitBy = attacker || f.lastHitBy; f.flash = 0.12;
   if (kx || ky){ f.vx += kx; f.vy += ky; }
   addDmg(f.x, f.y, amt, f.isPlayer ? '#ff7b6b' : '#ffffff');
   AudioSys.thud();
   if (f.hp <= 0){
     f.hp = 0; f.alive = false; f.deadT = 0; f.flop = 999;
+    releaseMount(f);
     const killer = attacker && attacker !== f ? attacker : f.lastHitBy;
     onKill(killer, f);
   } else if (Math.hypot(kx||0, ky||0) > 130){
@@ -393,12 +624,29 @@ function explode(x, y, radius, maxDmg, owner, isBarrel){
     if (!f.alive) continue;
     const d = Math.hypot(f.x-x, f.y-y);
     if (d < radius + f.r){
+      if (f.mount){
+        // THE SAVE: the mount takes the blast and dies; rider unharmed.
+        killMount(f.mount, owner, 'blast');
+        continue;
+      }
+      if (f.invulnT > 0) continue;
       const fall = clamp(1 - d/(radius + f.r), 0.12, 1);
       const dmg = maxDmg * fall;
       const kb = 430 * fall + 60;
       const a = Math.atan2(f.y-y, f.x-x);
       damageFighter(f, dmg, owner, Math.cos(a)*kb, Math.sin(a)*kb);
       if (f.alive && fall > 0.4) f.flop = Math.max(f.flop, 0.7);
+    }
+  }
+  // riderless mounts caught in the blast
+  for (const m of mounts){
+    if (!m.alive || m.rider) continue;
+    const d = Math.hypot(m.x-x, m.y-y);
+    if (d < radius + m.r){
+      const fall = clamp(1 - d/(radius + m.r), 0.12, 1);
+      damageMount(m, maxDmg * fall, owner, x, y);
+    } else if (d < radius + 110){
+      startleMount(m, x, y, 170);
     }
   }
   // barrels chain
@@ -536,12 +784,23 @@ function updateGas(dt){
   }
   gas.inset = lerp(gas.inset, gas.target, 1 - Math.pow(0.55, dt));
   const r = gasRect();
+  const inGas = (x, y)=> x < r.x || x > r.x + r.w || y < r.y || y > r.y + r.h;
   for (const f of fighters){
     if (!f.alive) continue;
-    if (f.x < r.x || f.x > r.x + r.w || f.y < r.y || f.y > r.y + r.h){
+    if (inGas(f.x, f.y)){
+      if (f.invulnT > 0) continue;   // the 1s save-shimmer covers gas too — no longer
       f.hp -= 11 * dt; f.flash = Math.max(f.flash, 0.03);
       if (Math.random() < dt*6) spawnParticles(f.x, f.y - 8, 1, ['#7ee787','#4caf50'], 40, 0.6, 5, -30);
-      if (f.hp <= 0){ f.hp = 0; f.alive = false; f.deadT = 0; f.flop = 999; onKill(null, f); }
+      if (f.hp <= 0){ f.hp = 0; f.alive = false; f.deadT = 0; f.flop = 999; releaseMount(f); onKill(null, f); }
+    }
+  }
+  // mounts caught in gas die like fighters; the rider is left on foot (no shimmer)
+  for (const m of mounts){
+    if (!m.alive) continue;
+    if (inGas(m.x, m.y)){
+      m.hp -= 26 * dt; m.flash = Math.max(m.flash, 0.03);
+      if (Math.random() < dt*6) spawnParticles(m.x, m.y - 8, 1, ['#7ee787','#4caf50'], 40, 0.6, 5, -30);
+      if (m.hp <= 0) killMount(m, null, 'gas');
     }
   }
 }
@@ -562,6 +821,16 @@ function aiThink(f){
     if (outsideGas){ f.tx = gr.x + gr.w/2 + rand(-60,60); f.ty = gr.y + gr.h/2 + rand(-60,60); }
     else { const a = Math.atan2(f.y - danger.y, f.x - danger.x); f.tx = f.x + Math.cos(a)*190; f.ty = f.y + Math.sin(a)*190; }
     return;
+  }
+  // rideable nearby? grab it for speed + blast protection (occasional goal)
+  if (!f.mount){
+    if (f.mode === 'mount' && f.mountTarget && f.mountTarget.alive && !f.mountTarget.rider){
+      f.tx = f.mountTarget.x; f.ty = f.mountTarget.y; return;
+    }
+    const mnt = nearestMount(f, 300);
+    if (mnt && Math.random() < 0.10){
+      f.mode = 'mount'; f.mountTarget = mnt; f.tx = mnt.x; f.ty = mnt.y; return;
+    }
   }
   // nearest enemy + nearest cube
   let foe = null, fd = 1e9, cube = null, cd2 = 1e9;
@@ -596,6 +865,7 @@ function aiThink(f){
 function updateFighter(f, dt){
   if (f.cd > 0) f.cd -= dt;
   if (f.flash > 0) f.flash -= dt;
+  if (f.invulnT > 0) f.invulnT -= dt;
   if (!f.alive){ f.deadT += dt; return; }
   if (f.flop > 0 && f.flop < 900) f.flop -= dt;
   const canMove = f.flop <= 0;
@@ -609,7 +879,7 @@ function updateFighter(f, dt){
     const dx = f.tx - f.x, dy = f.ty - f.y, d = Math.hypot(dx, dy);
     if (d > 12){ mx = dx/d; my = dy/d; }
   }
-  const SPEED = f.isPlayer ? 172 : 152;
+  const SPEED = (f.isPlayer ? 172 : 152) * (f.mount ? f.mount.speedMult : 1);
   if (canMove && (mx || my)){
     const m = Math.hypot(mx, my) || 1;
     f.vx = lerp(f.vx, (mx/m) * SPEED * Math.min(1, m), 1 - Math.pow(0.0001, dt));
@@ -622,7 +892,27 @@ function updateFighter(f, dt){
   }
   // knockback decay rides on top
   f.x += f.vx * dt; f.y += f.vy * dt;
-  collideCircleWalls(f, 0);
+  if (f.mount){ // collide with the mount's bigger footprint
+    const saveR = f.r; f.r = f.mount.r;
+    collideCircleWalls(f, 0);
+    f.r = saveR;
+  } else {
+    collideCircleWalls(f, 0);
+  }
+  // sync mount to rider + trot while moving
+  if (f.mount){
+    const m = f.mount;
+    m.x = f.x; m.y = f.y + 7;
+    m.face = f.face;
+    const spd = Math.hypot(f.vx, f.vy);
+    if (spd > 24) m.trot += dt * (6 + spd * 0.055);
+    m.gait = clamp(spd / 230, 0, 1);
+  }
+  // AI hops on when it reaches its target mount
+  if (!f.isPlayer && !f.mount && f.mode === 'mount' && f.mountTarget){
+    const m = f.mountTarget;
+    if (m.alive && !m.rider && dist2(f.x, f.y, m.x, m.y) < 46*46) doMount(f, m);
+  }
   // fighter-fighter soft separation
   for (const o of fighters){
     if (o === f || !o.alive) continue;
@@ -704,11 +994,15 @@ function updateBombs(dt){
 
 /* ---------------- per-frame update ---------------- */
 let fpsEMA = 60;
+let playerNearMount = null;
 function update(dt){
   gameTime += dt;
   updateGas(dt);
   for (const f of fighters) updateFighter(f, dt);
+  updateMounts(dt);
   updateBombs(dt);
+  const p0 = player();
+  playerNearMount = (p0 && p0.alive && !p0.mount) ? nearestMount(p0, 52) : null;
   for (const c of cubes) c.t += dt*3;
   cubes = cubes.filter(c=> { c.life -= dt; return c.life > 0; });
   for (const p of particles){
@@ -734,9 +1028,13 @@ function update(dt){
 const joy = { id:null, ax:0, ay:0, x:0, y:0, active:false };
 const keys = {};
 let bombQueued = false;
+let mountQueued = false;
 const joyBase = document.getElementById('joyBase');
 const joyKnob = document.getElementById('joyKnob');
 const bombBtn = document.getElementById('bombBtn');
+const rideBtn = document.getElementById('rideBtn');
+const rideIco = document.getElementById('rideIco');
+const rideLbl = document.getElementById('rideLbl');
 const JOY_R = 52;
 function setJoyUI(){
   if (joy.active){
@@ -751,6 +1049,7 @@ function setJoyUI(){
 window.addEventListener('pointerdown', e=>{
   AudioSys.init(); AudioSys.resume();
   if (e.target === bombBtn || bombBtn.contains(e.target)) return;
+  if (e.target === rideBtn || rideBtn.contains(e.target)) return;
   if (e.clientX < window.innerWidth/2 && joy.id === null && state === 'playing'){
     joy.id = e.pointerId; joy.ax = joy.x = e.clientX; joy.ay = joy.y = e.clientY;
     joy.active = true; setJoyUI();
@@ -769,9 +1068,15 @@ bombBtn.addEventListener('pointerdown', e=>{
   AudioSys.init(); AudioSys.resume();
   bombQueued = true;
 }, { passive:false });
+rideBtn.addEventListener('pointerdown', e=>{
+  e.preventDefault(); e.stopPropagation();
+  AudioSys.init(); AudioSys.resume();
+  mountQueued = true;
+}, { passive:false });
 window.addEventListener('keydown', e=>{
   keys[e.code] = true;
   if (e.code === 'Space'){ bombQueued = true; e.preventDefault(); }
+  if ((e.code === 'KeyE' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') && !e.repeat) mountQueued = true;
   if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
 });
 window.addEventListener('keyup', e=>{ keys[e.code] = false; });
@@ -824,10 +1129,33 @@ function showPowerPop(){
   if (powerAnim) clearTimeout(powerAnim);
   powerAnim = setTimeout(()=>{ powerPopEl.style.opacity = '0'; }, 900);
 }
+const savePopEl = document.getElementById('savePop');
+let saveAnim = null;
+function showSavePop(){
+  savePopEl.style.opacity = '1';
+  savePopEl.style.transition = 'none'; savePopEl.style.transform = 'scale(1.3)';
+  requestAnimationFrame(()=>{ savePopEl.style.transition = 'all .22s'; savePopEl.style.transform = 'scale(1)'; });
+  if (saveAnim) clearTimeout(saveAnim);
+  saveAnim = setTimeout(()=>{ savePopEl.style.opacity = '0'; }, 1400);
+}
+let rideBtnMode = '';
+function updateRideBtn(){
+  const p = player();
+  let mode = 'hide', ico = '🐴', lbl = 'RIDE';
+  if (state === 'playing' && p && p.alive){
+    if (p.mount){ mode = 'dismount'; ico = p.mount.emoji; lbl = 'DISMOUNT'; }
+    else if (playerNearMount){ mode = 'ride'; ico = playerNearMount.emoji; lbl = 'RIDE'; }
+  }
+  if (mode === rideBtnMode) return;
+  rideBtnMode = mode;
+  rideBtn.style.display = mode === 'hide' ? 'none' : 'flex';
+  if (mode !== 'hide'){ rideIco.textContent = ico; rideLbl.textContent = lbl; }
+}
 function startMatch(){
-  buildWorld(); buildStatic(); spawnFighters();
+  buildWorld(); buildStatic(); spawnFighters(); spawnMounts();
   bombs = []; cubes = []; particles = []; dmgNums = []; floaters = [];
-  kills = 0; placement = 0; matchOver = false; gameTime = 0;
+  kills = 0; placement = 0; matchOver = false; gameTime = 0; mountsLost = 0;
+  playerNearMount = null; rideBtnMode = ''; updateRideBtn();
   gas.inset = 0; gas.target = 0; gas.stage = 0; gas.warnT = 0; gas.nextStageAt = 45;
   const p = player(); cam.x = p.x; cam.y = p.y;
   feedEl.innerHTML = '';
@@ -843,7 +1171,7 @@ function endMatch(won){
   const s = document.getElementById('endStats');
   if (won){ t.textContent = '🏆 LAST ONE STANDING'; AudioSys.win(); }
   else { t.textContent = `You placed #${placement} of 11`; AudioSys.lose(); }
-  s.innerHTML = `💀 Your kills: <b>${kills}</b><br>⭐ Level reached: <b>${player().level}</b>`;
+  s.innerHTML = `💀 Your kills: <b>${kills}</b><br>⭐ Level reached: <b>${player().level}</b><br>🐴 Mounts lost: <b>${mountsLost}</b>`;
   document.getElementById('endScreen').style.display = 'flex';
 }
 document.getElementById('playBtn').addEventListener('click', ()=>{ AudioSys.init(); AudioSys.resume(); startMatch(); });
@@ -854,6 +1182,121 @@ document.getElementById('muteBtn').addEventListener('click', function(){
 });
 
 /* ---------------- rendering ---------------- */
+function drawMount(m){
+  ctx.save();
+  ctx.translate(m.x, m.y);
+  if (!m.alive && m.deadT > 1.2) ctx.globalAlpha = Math.max(0, 1 - (m.deadT - 1.2));
+  // shadow
+  ctx.beginPath();
+  ctx.ellipse(0, m.wid * 0.62, m.len * 0.52, 8, 0, 0, TAU);
+  ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fill();
+  // rider ring under a ridden mount
+  if (m.rider && m.alive){
+    ctx.beginPath();
+    ctx.ellipse(0, m.wid * 0.62, m.len * 0.56, 9.5, 0, 0, TAU);
+    ctx.fillStyle = m.rider.isPlayer ? 'rgba(46,230,110,0.85)' : 'rgba(255,70,60,0.8)';
+    ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.stroke();
+  }
+  ctx.rotate(m.face);
+  if (!m.alive) ctx.rotate(1.45);   // flopped over
+  const L = m.len, W = m.wid;
+  const bodyCol = m.flash > 0 ? '#ffffff' : m.col;
+  // legs — four, diagonal pairs swing with the trot
+  ctx.fillStyle = m.kind === 'pig' ? '#e58ca6' : '#5d4630';
+  if (m.kind !== 'pig' && m.flash <= 0) ctx.fillStyle = m.mane;
+  const swing = Math.sin(m.trot) * 4.6 * m.gait;
+  const swing2 = Math.sin(m.trot + Math.PI) * 4.6 * m.gait;
+  for (const s of [-1, 1]) for (const e of [-1, 1]){
+    const sw = (e * s > 0) ? swing : swing2;
+    ctx.save();
+    ctx.translate(e * L * 0.30 + (m.alive ? sw : 0), s * (W/2 + 2.5));
+    ctx.rotate(m.alive ? sw * 0.05 : s * 0.7);
+    ctx.beginPath(); ctx.roundRect(-3, -3, 6.5, 8, 3); ctx.fill();
+    ctx.restore();
+  }
+  // tail
+  ctx.strokeStyle = m.kind === 'pig' ? '#d97f9c' : m.mane;
+  ctx.lineWidth = m.kind === 'pig' ? 2.5 : 4.5; ctx.lineCap = 'round';
+  ctx.beginPath();
+  if (m.kind === 'pig'){
+    const tw = Math.sin(gameTime * 5 + m.wob) * 2;
+    ctx.arc(-L/2 - 3, tw * 0.3, 4.5, Math.PI * 0.4, Math.PI * 1.9);
+  } else {
+    const tw = Math.sin(gameTime * 2.6 + m.wob) * 5;
+    ctx.moveTo(-L/2 + 2, 0);
+    ctx.quadraticCurveTo(-L/2 - 8, tw, -L/2 - 14, tw * 1.5);
+  }
+  ctx.stroke();
+  // body
+  ctx.beginPath(); ctx.roundRect(-L/2, -W/2, L, W, W/2);
+  ctx.fillStyle = bodyCol; ctx.fill();
+  ctx.lineWidth = 2.5; ctx.strokeStyle = 'rgba(20,10,30,0.45)'; ctx.stroke();
+  // saddle blanket under the rider
+  if (m.rider && m.alive){
+    ctx.beginPath(); ctx.roundRect(-11, -W/2 - 1.5, 22, W + 3, 5);
+    ctx.fillStyle = m.rider.color; ctx.globalAlpha *= 0.9; ctx.fill();
+    ctx.globalAlpha /= 0.9;
+    ctx.lineWidth = 1.5; ctx.strokeStyle = 'rgba(20,10,30,0.4)'; ctx.stroke();
+  }
+  // mane stripe (horse / donkey) down the back toward the head
+  if (m.kind !== 'pig'){
+    ctx.beginPath(); ctx.roundRect(-L * 0.08, -3.2, L * 0.55, 6.4, 3);
+    ctx.fillStyle = m.flash > 0 ? '#fff' : m.mane; ctx.fill();
+  }
+  // head
+  ctx.save();
+  ctx.translate(L/2 + 4, 0);
+  if (m.kind === 'pig'){
+    ctx.beginPath(); ctx.arc(1, 0, 9.5, 0, TAU);
+    ctx.fillStyle = bodyCol; ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(20,10,30,0.4)'; ctx.stroke();
+    // ears
+    ctx.fillStyle = '#e58ca6';
+    for (const s of [-1, 1]){
+      ctx.beginPath();
+      ctx.moveTo(-4, s * 7); ctx.lineTo(-9, s * 12); ctx.lineTo(1, s * 10);
+      ctx.closePath(); ctx.fill();
+    }
+    // snout
+    ctx.beginPath(); ctx.ellipse(9, 0, 5.5, 4.6, 0, 0, TAU);
+    ctx.fillStyle = '#e58ca6'; ctx.fill();
+    ctx.fillStyle = '#b95c78';
+    ctx.beginPath(); ctx.arc(10, -1.8, 1.1, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(10, 1.8, 1.1, 0, TAU); ctx.fill();
+  } else {
+    // ears — donkeys get the long ones
+    ctx.fillStyle = m.flash > 0 ? '#fff' : m.mane;
+    for (const s of [-1, 1]){
+      ctx.save();
+      ctx.translate(-3, s * 6.5);
+      ctx.rotate(s * (m.kind === 'donkey' ? 0.85 : 0.5));
+      if (m.kind === 'donkey'){ ctx.beginPath(); ctx.roundRect(-10, -2.2, 11, 4.4, 2.2); ctx.fill(); }
+      else { ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-6.5, s * 2.5); ctx.lineTo(-1.5, s * 5.5); ctx.closePath(); ctx.fill(); }
+      ctx.restore();
+    }
+    ctx.rotate(0.22);
+    ctx.beginPath(); ctx.ellipse(3, 0, 11.5, 7.6, 0, 0, TAU);
+    ctx.fillStyle = bodyCol; ctx.fill();
+    ctx.lineWidth = 2.2; ctx.strokeStyle = 'rgba(20,10,30,0.45)'; ctx.stroke();
+    // muzzle
+    ctx.beginPath(); ctx.ellipse(11.5, 0.8, 5.5, 4.6, 0, 0, TAU);
+    ctx.fillStyle = m.kind === 'donkey' ? '#c9c9d2' : 'rgba(255,235,210,0.55)'; ctx.fill();
+    // eye
+    ctx.beginPath(); ctx.arc(2, -3.6, 1.7, 0, TAU);
+    ctx.fillStyle = '#26222e'; ctx.fill();
+  }
+  ctx.restore();
+  if (!m.alive){ // ✕ eyes on the head
+    ctx.save();
+    ctx.translate(L/2 + 6, 0);
+    ctx.fillStyle = '#26222e';
+    ctx.font = `900 13px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('✕', 0, 0);
+    ctx.restore();
+  }
+  ctx.restore();
+}
 function drawFighter(f){
   const sx = f.x, sy = f.y;
   const R = f.r;
@@ -863,21 +1306,35 @@ function drawFighter(f){
   ctx.save();
   ctx.globalAlpha = alpha;
   if (!f.alive && f.deadT > 1.2) ctx.globalAlpha = Math.max(0, alpha * (1 - (f.deadT - 1.2)));
-  // ring
-  ctx.beginPath();
-  ctx.ellipse(sx, sy + R*0.82, R*0.95, R*0.4, 0, 0, TAU);
-  ctx.fillStyle = f.isPlayer ? 'rgba(46,230,110,0.85)' : 'rgba(255,70,60,0.8)';
-  ctx.fill();
-  ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.stroke();
-  // shadow
-  ctx.beginPath();
-  ctx.ellipse(sx, sy + R*0.8, R*0.8, R*0.3, 0, 0, TAU);
-  ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fill();
+  // ring + shadow (a mounted rider's ring/shadow come from the mount)
+  if (!f.mount){
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + R*0.82, R*0.95, R*0.4, 0, 0, TAU);
+    ctx.fillStyle = f.isPlayer ? 'rgba(46,230,110,0.85)' : 'rgba(255,70,60,0.8)';
+    ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + R*0.8, R*0.8, R*0.3, 0, 0, TAU);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fill();
+  }
   ctx.translate(sx, sy);
   const flopped = f.flop > 0;
   if (flopped) ctx.rotate(1.35);
-  const bob = (f.alive && !flopped) ? Math.sin(f.step) * R * 0.05 : 0;
-  ctx.translate(0, bob - (flopped ? R*0.3 : 0));
+  const mounted = !!f.mount && f.alive && !flopped;
+  const bob = mounted ? Math.sin(f.mount.trot) * 1.7
+            : (f.alive && !flopped) ? Math.sin(f.step) * R * 0.05 : 0;
+  ctx.translate(0, bob - (flopped ? R*0.3 : 0) - (mounted ? R*0.85 : 0));
+  // seated legs over the mount's sides
+  if (mounted){
+    ctx.fillStyle = '#2e2a3a';
+    for (const s of [-1, 1]){
+      ctx.save();
+      ctx.translate(s * R * 0.78, R * 0.3);
+      ctx.rotate(s * 0.45);
+      ctx.beginPath(); ctx.roundRect(-3.6, 0, 7.2, R * 1.05, 3.6); ctx.fill();
+      ctx.restore();
+    }
+  }
   // body (hooded suit)
   ctx.beginPath(); ctx.arc(0, 0, R, 0, TAU);
   ctx.fillStyle = f.color; ctx.fill();
@@ -898,6 +1355,13 @@ function drawFighter(f){
     ctx.beginPath(); ctx.arc(-R*0.2 + ex, -R*0.08 + ey, R*0.09, 0, TAU); ctx.fill();
     ctx.beginPath(); ctx.arc( R*0.2 + ex, -R*0.08 + ey, R*0.09, 0, TAU); ctx.fill();
     ctx.beginPath(); ctx.arc(ex, R*0.22 + ey, R*0.1, 0, Math.PI); ctx.stroke();
+  }
+  // invulnerability shimmer after a mount save
+  if (f.invulnT > 0 && f.alive){
+    ctx.beginPath(); ctx.arc(0, 0, R + 5 + Math.sin(gameTime * 26) * 1.6, 0, TAU);
+    ctx.strokeStyle = 'rgba(255,224,102,0.95)'; ctx.lineWidth = 2.6; ctx.stroke();
+    ctx.beginPath(); ctx.arc(0, 0, R + 9.5, 0, TAU);
+    ctx.strokeStyle = 'rgba(255,224,102,0.35)'; ctx.lineWidth = 1.6; ctx.stroke();
   }
   ctx.restore();
   if (!f.alive) return;
@@ -1014,9 +1478,16 @@ function render(){
     ctx.fillStyle = '#ff9d2e';
     ctx.beginPath(); ctx.arc(sxp, syp, 1.3, 0, TAU); ctx.fill();
   }
-  // fighters sorted by y
-  const sorted = [...fighters].sort((a,b)=> a.y - b.y);
-  for (const f of sorted) drawFighter(f);
+  // mounts + fighters sorted by y (a rider draws right after its mount)
+  const drawList = [];
+  for (const m of mounts) if (!m.rider) drawList.push({ y: m.y, m });
+  for (const f of fighters) if (!f.mount) drawList.push({ y: f.y, f });
+  for (const m of mounts) if (m.rider) drawList.push({ y: m.y + 1, m, riderToo: true });
+  drawList.sort((a, b)=> a.y - b.y);
+  for (const d of drawList){
+    if (d.m){ drawMount(d.m); if (d.riderToo) drawFighter(d.m.rider); }
+    else drawFighter(d.f);
+  }
   // particles
   for (const p of particles){
     if (p.ring){
@@ -1077,6 +1548,7 @@ function render(){
       spawnParticles(rand(r.x, r.x + r.w), Math.random() < 0.5 ? r.y : r.y + r.h, 1, ['#7ee787'], 26, 0.8, 5, -20);
   }
   ctx.restore();
+  updateRideBtn();
   // bomb button cooldown sweep
   const p = player();
   if (p && state === 'playing'){
@@ -1103,6 +1575,14 @@ function frame(ts){
       const p = player();
       if (p && p.alive) rollBomb(p);
     }
+    if (mountQueued){
+      mountQueued = false;
+      const p = player();
+      if (p && p.alive && p.flop <= 0){
+        if (p.mount) dismountFighter(p, false);
+        else if (playerNearMount) doMount(p, playerNearMount);
+      }
+    }
     update(dt);
   } else {
     gameTime += dt; // keep torches flickering behind menus
@@ -1122,11 +1602,18 @@ window.__dbg = {
   get fps(){ return Math.round(fpsEMA); },
   get state(){ return state; },
   get gasStage(){ return gas.stage; },
+  get mountsAlive(){ return aliveMounts(); },
+  get mountsTotal(){ return mounts.length; },
+  get playerMounted(){ const p = player(); return !!(p && p.mount); },
+  get playerInvuln(){ const p = player(); return p ? +p.invulnT.toFixed(2) : 0; },
+  get mountsLost(){ return mountsLost; },
 };
 window.__bb = {
   fighters: ()=> fighters, bombs: ()=> bombs, barrels: ()=> barrels, crates: ()=> crates,
   cubes: ()=> cubes, player, startMatch, rollBomb,
+  mounts: ()=> mounts, doMount, dismountFighter, nearestMount, killMount,
   teleport(f, x, y){ f.x = x; f.y = y; f.vx = 0; f.vy = 0; },
+  teleportMount(m, x, y){ m.x = x; m.y = y; m.vx = 0; m.vy = 0; },
   setFace(f, a){ f.face = a; },
   setTime(t){ gameTime = t; },
   explodeAt(x, y){ explode(x, y, 90, 50, null, false); },
