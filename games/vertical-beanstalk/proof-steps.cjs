@@ -1,0 +1,10 @@
+const bot = `const g = __game, P = __pinball; const b = g.physics.balls[0]; let L = false, R = false;
+  if (b) for (const F of g.physics.m.flippers) { if (Math.abs(F.py - b.y) < 46 && Math.abs(F.px - b.x) < 92 && b.vy > -50 && !b.rampState && !b.wireformState) { if (F.px < 286) L = true; else R = true; } }
+  P.setFlippers(L, R);`;
+module.exports = [
+  { name: 'goose_laying', code: `(() => { const P = __pinball; P.simFrames(200); for (let i = 0; i < 4; i++) P.stepFrames(1); const S = __genre.proof.S; return { laid: S.log.laid, liveEggs: __genre.proof.pool.filter(e => e.on).length, gooseX: Math.round(S.gooseX) }; })()`, shot: true },
+  { name: 'catch_egg', code: `(() => { const P = __pinball, S = __genre.proof.S; const e = __genre.proof.pool.find(q => q.on) || Object.assign(__genre.proof.pool[0], { on: true, x: 300, y: (10 - S.layer) * 920 + 400, vy: 60, vx: 0 }); const c0 = S.log.caught; P.placeBall(e.x, e.y + 8, 0, -100); let f = 0; for (; f < 30; f++) { P.simFrames(1); if (S.log.caught > c0) break; } return { frames: f, caught: S.log.caught - c0 }; })()` },
+  { name: 'bot_layer_60s', code: `(() => { const P = __pinball, S = __genre.proof.S; let f = 0; const l0 = S.layer; while (f < 3600 && S.layer === l0 && S.state !== 'done') { ${bot} P.simFrames(1); f++; } P.setFlippers(false, false); return { simSec: +(f / 60).toFixed(1), layer: S.layer, log: S.log, eggs: S.eggs }; })()` },
+  { name: 'canopy_open_climb', code: `(() => { const P = __pinball, S = __genre.proof.S; S.state = 'climb'; const l0 = S.layer; S.layerEggs = 99; __genre.proof.openCanopy(__game); let f = 0; for (; f < 300; f++) { P.simFrames(1); if (S.layer > l0) break; } for (let i = 0; i < 30; i++) P.stepFrames(1); return { from: l0, to: S.layer, frames: f }; })()`, shot: true },
+  { name: 'castle_harp', code: `(() => { const P = __pinball, S = __genre.proof.S; S.layer = 10; __genre.proof.startLayer(__game); P.simFrames(30); P.placeBall(286, 325 + 70, 0, -700); let f = 0; for (; f < 40; f++) { P.simFrames(1); if (S.harp) break; } for (let i = 0; i < 30; i++) P.stepFrames(1); return { harp: S.harp, balls: P.getState().activeBalls }; })()`, shot: true },
+];
