@@ -1,0 +1,731 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Big Snowman — roll it massive</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#8f96c8;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;image-rendering:pixelated;image-rendering:crisp-edges;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;text-shadow:0 2px 0 rgba(60,60,120,.55),0 0 12px rgba(80,80,160,.6);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;}
+  .chip{background:rgba(38,40,92,.55);border:2px solid rgba(255,255,255,.35);border-radius:14px;padding:5px 11px;font-weight:800;font-size:17px;letter-spacing:.3px;backdrop-filter:blur(2px);}
+  .chip small{display:block;font-size:10px;font-weight:700;opacity:.85;letter-spacing:1.2px;}
+  #hudMeter{left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));width:min(88vw,430px);text-align:center;}
+  #meterLabel{font-size:15px;font-weight:800;margin-bottom:5px;}
+  #meterBarWrap{height:14px;border-radius:8px;background:rgba(30,32,80,.55);border:2px solid rgba(255,255,255,.4);overflow:hidden;}
+  #meterBar{height:100%;width:0%;border-radius:6px;background:linear-gradient(90deg,#aee3ff,#fff);transition:width .15s;}
+  #toast{top:22%;left:50%;transform:translateX(-50%);font-size:30px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
+  #hint{bottom:calc(64px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:13px;font-weight:700;opacity:.9;text-align:center;width:92vw;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="hudTop">
+  <div class="chip"><small>SNOWMAN HEIGHT</small><span id="hudHeight">0.00 m</span></div>
+  <div class="chip" style="text-align:right"><small>BIGGEST BALL</small><span id="hudBig">Ø 0.40 m</span></div>
+</div>
+<div class="hud" id="hudMeter">
+  <div id="meterLabel">BASE needs Ø 2.00 m — yours: Ø 0.40 m</div>
+  <div id="meterBarWrap"><div id="meterBar"></div></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="hint">drag anywhere to walk — push the ball over fresh snow to grow it</div>
+
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ---------- guards: no double-tap zoom / gestures ----------
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive:false });
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
+
+// ---------- canvas: low internal resolution, chunky pixels ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const buf = document.createElement('canvas');
+const b = buf.getContext('2d');
+let VW = 0, VH = 0;           // screen css px
+let BW = 0, BH = 0;           // internal pixel buffer
+const PIX = 3;                // screen px per internal px at 390 wide (scaled by width)
+function resize(){
+  VW = innerWidth; VH = innerHeight;
+  cv.width = VW; cv.height = VH;
+  const scale = Math.max(2, Math.round(VW / 150));   // ~150 internal px across a phone
+  BW = Math.ceil(VW / scale); BH = Math.ceil(VH / scale);
+  buf.width = BW; buf.height = BH;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- utils ----------
+const clamp = (v,a,c) => v<a?a:(v>c?c:v);
+const lerp = (a,c,t) => a+(c-a)*t;
+const dist2 = (x1,y1,x2,y2) => { const dx=x2-x1, dy=y2-y1; return dx*dx+dy*dy; };
+function mulberry32(seed){ let t = seed>>>0; return function(){ t+=0x6D2B79F5; let r=Math.imul(t^t>>>15,1|t); r^=r+Math.imul(r^r>>>7,61|r); return ((r^r>>>14)>>>0)/4294967296; }; }
+const rng = mulberry32(20261129);
+
+// ---------- palette (lavender-blue dusk, from the reference) ----------
+const PAL = {
+  snowA:'#c3c6e8', snowB:'#b7bbdf', snowC:'#cfd2ef', drift:'#d8dbf4',
+  shadow:'rgba(96,102,166,0.42)', track:'rgba(146,152,205,0.55)',
+  pineDark:'#3d4a63', pineMid:'#55688a', pineSnow:'#e8ecff', trunk:'#4a3b47',
+  bare:'#5d4a56', rock:'#8d90b8', rockHi:'#c9cdea',
+  lampGlow:'rgba(255,196,92,', charCoat:'#d84f4f', charHat:'#e8762c'
+};
+
+// ---------- world ----------
+const WORLD_R = 280;                       // metres, soft round world
+const objects = [];                        // {x,y,type,var,r,alive,seed}
+const ABSORB = {                           // type -> {minBallD, radiusGain}
+  pile:{ minD:0.0, gain:0.070 }, bush:{ minD:0.8, gain:0.045 },
+  pineS:{ minD:1.8, gain:0.090 }, pineM:{ minD:3.2, gain:0.150 }
+};
+function scatter(){
+  // build sites (one per round, spiralling out) stay clear of obstacles — it's a building site!
+  const sites = [];
+  for (let r=1;r<=10;r++){ const a=(r-1)*2.4, d=(r-1)*9; sites.push({ x: 3+Math.cos(a)*d, y: 10+Math.sin(a)*d }); }
+  const put = (type, n, rMin, rMax, clearR) => {
+    for (let i=0;i<n;i++){
+      for (let t=0;t<24;t++){
+        const a = rng()*Math.PI*2, d = rMin + Math.sqrt(rng())*(rMax-rMin);
+        const x = Math.cos(a)*d, y = Math.sin(a)*d;
+        if (Math.hypot(x,y) < clearR) continue;
+        let nearSite = false;
+        for (const s of sites){ if (dist2(x,y,s.x,s.y) < 4.2*4.2) { nearSite = true; break; } }
+        if (nearSite) continue;
+        let ok = true;
+        for (const o of objects){ if (dist2(x,y,o.x,o.y) < 2.9*2.9) { ok=false; break; } }
+        if (!ok) continue;
+        objects.push({ x, y, type, var:(rng()*3)|0, r:rMax, alive:true, seed:rng()*1000 });
+        break;
+      }
+    }
+  };
+  put('pineL', 330, 12, WORLD_R, 7);
+  put('pineM', 260, 10, WORLD_R, 7);
+  put('pineS', 300,  9, WORLD_R, 6);
+  put('bare',  220, 10, WORLD_R, 7);
+  put('rock',  130,  7, WORLD_R, 6);
+  put('bush',  260,  7, WORLD_R, 6);
+  put('pile',  200,  5, WORLD_R, 5);
+  // lamps near the middle, like the reference's warm glow pool
+  objects.push({x:6,y:4,type:'lamp',var:0,r:0.3,alive:true,seed:1});
+  objects.push({x:-14,y:-9,type:'lamp',var:0,r:0.3,alive:true,seed:2});
+  objects.push({x:20,y:-16,type:'lamp',var:0,r:0.3,alive:true,seed:3});
+}
+scatter();
+const drifts = [];
+for (let i=0;i<260;i++){ const a=rng()*Math.PI*2, d=Math.sqrt(rng())*WORLD_R; drifts.push({x:Math.cos(a)*d, y:Math.sin(a)*d, rx:2+rng()*6, ry:1+rng()*2.5, a:0.05+rng()*0.10}); }
+
+// ---------- sprites (procedural, drawn once) ----------
+function mkSprite(w,h,fn){ const c=document.createElement('canvas'); c.width=w; c.height=h; fn(c.getContext('2d'),w,h); return c; }
+function silhouette(src, color){
+  const c = document.createElement('canvas'); c.width=src.width; c.height=src.height;
+  const g = c.getContext('2d'); g.drawImage(src,0,0); g.globalCompositeOperation='source-in'; g.fillStyle=color; g.fillRect(0,0,c.width,c.height);
+  return c;
+}
+function pineSprite(s, snowy){
+  return mkSprite(24*s, 30*s, (g) => {
+    const R = mulberry32(s*77+ (snowy?5:9));
+    g.fillStyle = PAL.trunk; g.fillRect(11*s, 26*s, 2*s, 4*s);
+    for (let tier=0; tier<5; tier++){
+      const ty = 26*s - tier*5*s, wdt = (11 - tier*1.7)*s;
+      g.fillStyle = tier%2 ? PAL.pineMid : PAL.pineDark;
+      g.beginPath(); g.moveTo(12*s-wdt/2, ty); g.lineTo(12*s+wdt/2, ty); g.lineTo(12*s, ty-6.5*s); g.closePath(); g.fill();
+      if (snowy){ g.fillStyle = PAL.pineSnow; const n = 3+(R()*4|0);
+        for (let i=0;i<n;i++){ const px = 12*s + (R()-0.5)*wdt*0.8, py = ty - R()*3*s; g.fillRect(px, py, (1.6+R()*2)*s, 1.1*s); } }
+    }
+    g.fillStyle = PAL.pineSnow; g.fillRect(11*s, 0, 2*s, 2.4*s);
+  });
+}
+function bareSprite(v){
+  return mkSprite(30, 34, (g) => {
+    const R = mulberry32(v*131+7);
+    g.strokeStyle = PAL.bare; g.lineWidth = 1.6; g.lineCap='round';
+    const branch = (x,y,ang,len,w,depth) => {
+      if (depth<=0 || len<1.6) return;
+      const nx = x+Math.cos(ang)*len, ny = y+Math.sin(ang)*len;
+      g.lineWidth = w; g.beginPath(); g.moveTo(x,y); g.lineTo(nx,ny); g.stroke();
+      const n = depth>3 ? 2 : (R()<0.75?2:1);
+      for (let i=0;i<n;i++) branch(nx, ny, ang + (R()-0.5)*1.15 - 0.12, len*(0.68+R()*0.16), Math.max(0.6,w*0.66), depth-1);
+    };
+    branch(15, 33, -Math.PI/2, 9, 2.2, 5);
+    g.fillStyle = 'rgba(232,236,255,0.85)';
+    for (let i=0;i<7;i++) g.fillRect(4+R()*22, 6+R()*16, 1.6, 1);
+  });
+}
+const SPR = {
+  pineS: [pineSprite(1,true), pineSprite(1,true)], pineM: [pineSprite(2,true), pineSprite(2,true)],
+  pineL: [pineSprite(3,true), pineSprite(3,false)],
+  bare: [bareSprite(1), bareSprite(2), bareSprite(3)],
+  bush: mkSprite(14,9,(g)=>{ g.fillStyle=PAL.pineDark; for(let i=0;i<6;i++){ g.beginPath(); g.arc(3+i*1.8, 6-(i%2)*1.6, 2.6, 0, 7); g.fill(); } g.fillStyle=PAL.pineSnow; for(let i=0;i<7;i++) g.fillRect(1+i*1.9, 2.4+(i%3), 2, 1.2); }),
+  pile: mkSprite(14,8,(g)=>{ const gr=g.createRadialGradient(7,7,1,7,7,7); gr.addColorStop(0,'#f6f8ff'); gr.addColorStop(1,'#c6c9ea'); g.fillStyle=gr; g.beginPath(); g.ellipse(7,6,6.6,3.4,0,0,7); g.fill(); g.fillStyle='#fff'; g.fillRect(5,2,1.4,1.2); }),
+  rock: mkSprite(14,10,(g)=>{ g.fillStyle=PAL.rock; g.beginPath(); g.moveTo(1,9); g.lineTo(3,3); g.lineTo(8,1); g.lineTo(13,4); g.lineTo(13,9); g.closePath(); g.fill(); g.fillStyle=PAL.rockHi; g.beginPath(); g.moveTo(3,3); g.lineTo(8,1); g.lineTo(10,4); g.lineTo(5,5); g.closePath(); g.fill(); g.fillStyle=PAL.pineSnow; g.fillRect(4,1.6,6,1.6); }),
+  lamp: mkSprite(6,16,(g)=>{ g.fillStyle='#3a3550'; g.fillRect(2,5,2,11); g.fillStyle='#ffd98a'; g.fillRect(1,1,4,5); g.fillStyle='#fff3c4'; g.fillRect(2,2,2,3); g.fillStyle='#2c2844'; g.fillRect(0,0,6,1.4); })
+};
+const SHADOWSPR = {};
+for (const k of ['pineS','pineM','pineL','bare']) SHADOWSPR[k] = (Array.isArray(SPR[k])?SPR[k]:[SPR[k]]).map(s => silhouette(s, PAL.shadow));
+// object world radius (collision / absorb footprint) by type
+const OBJ_R = { pineS:0.55, pineM:0.8, pineL:1.05, bare:0.7, rock:0.65, bush:0.5, pile:0.55, lamp:0.25 };
+// sprite draw size (metres wide) by type
+const OBJ_W = { pineS:2.2, pineM:3.6, pineL:5.2, bare:4.6, rock:1.3, bush:1.2, pile:1.3, lamp:0.8 };
+// ---------- ground tile (dithered snow) ----------
+const tile = mkSprite(128,128,(g)=>{
+  g.fillStyle = PAL.snowA; g.fillRect(0,0,128,128);
+  const R = mulberry32(42);
+  for (let i=0;i<2600;i++){ g.fillStyle = R()<0.5?PAL.snowB:PAL.snowC; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+  for (let i=0;i<46;i++){ g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+});
+
+// ---------- tracks (flattened snow refills over ~20 s) ----------
+const TRACK_CELL = 0.6, TRACK_LIFE = 20;
+const tracks = new Map();   // key -> [expiry, stampTime] (seconds, game clock)
+const tkey = (gx,gy) => gx*100000 + gy;
+function sampleFresh(x, y, now){
+  const gx = Math.round(x/TRACK_CELL), gy = Math.round(y/TRACK_CELL);
+  const tv = tracks.get(tkey(gx,gy));
+  if (!tv) return 1.0;
+  if (now - tv[1] < 1.2) return 1.0;      // snow you are packing THIS pass still counts as fresh
+  return tv[0] > now ? 0.18 : 1.0;        // an old flattened track barely grows the ball
+}
+function flatten(x, y, r, now){
+  const span = Math.max(1, Math.round(r/TRACK_CELL));
+  const gx = Math.round(x/TRACK_CELL), gy = Math.round(y/TRACK_CELL);
+  for (let i=-span;i<=span;i++) for (let j=-span;j<=span;j++){
+    if (i*i+j*j <= span*span) tracks.set(tkey(gx+i,gy+j), [now + TRACK_LIFE, now]);
+  }
+}
+
+// ---------- game state ----------
+const PIECE_NAMES = ['BASE','MIDDLE','HEAD'];
+const game = {
+  t: 0, round: 1, piece: 0,               // piece: 0 base, 1 middle, 2 head
+  placed: [],                             // radii of current snowman's placed pieces
+  snowmen: [],                            // completed: {x,y,pieces:[r,r,r],height}
+  totalHeight: 0, biggestBall: 0.40,
+  site: { x: 3, y: 10 },
+  cam: { x: 1, y: 6, viewW: 26 },
+  over: false
+};
+function roundScale(){ return Math.pow(1.5, game.round-1); }
+function targetD(){ const s = roundScale(); return [2.0, 1.5, 1.05][game.piece] * s; }
+function siteForRound(r){
+  const a = (r-1) * 2.4, d = (r-1) * 9;    // each new snowman gets its own spot, spiralling out
+  return { x: 3 + Math.cos(a)*d, y: 10 + Math.sin(a)*d };
+}
+const player = { x: 0, y: 12, vx: 0, vy: 0, face: -Math.PI/2, walk: 0, strain: 0 };
+const ball = { x: 0, y: 10.6, vx: 0, vy: 0, r: 0.20, roll: 0, active: true, spawnAnim: 0 };
+function snowmanHeight(pieces){ return pieces.reduce((s,r)=> s + 2*r*0.82, 0); }
+
+// ---------- particles & popups ----------
+const parts = [], popups = [];
+function burst(x, y, n, col, spd){
+  for (let i=0;i<n;i++){ const a = rng()*Math.PI*2, s = (0.4+rng()*0.6)*(spd||2.4);
+    parts.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s - 0.8, life: 0.7+rng()*0.5, col: col||'#ffffff', r: 0.05+rng()*0.09 }); }
+}
+function popup(x, y, text, col, big){ popups.push({ x, y, text, col: col||'#fff', t: 0, big: !!big }); }
+
+// ---------- audio (procedural WebAudio, ASMR snow) ----------
+const AU = { ctx: null, master: null, windGain: null, ready: false };
+function audioInit(){
+  if (AU.ready) return;
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    const c = AU.ctx = new C();
+    AU.master = c.createGain(); AU.master.gain.value = 0.9; AU.master.connect(c.destination);
+    // silent buffer unlock (iOS)
+    const sb = c.createBuffer(1, 1, 22050), ss = c.createBufferSource(); ss.buffer = sb; ss.connect(c.destination); ss.start(0);
+    // wind bed: looped filtered noise, slow breathing gain
+    const len = 2 * c.sampleRate, nbuf = c.createBuffer(1, len, c.sampleRate), nd = nbuf.getChannelData(0);
+    let last = 0; for (let i=0;i<len;i++){ const w = Math.random()*2-1; last = (last + 0.02*w)/1.02; nd[i] = last*3.2; }
+    const wind = c.createBufferSource(); wind.buffer = nbuf; wind.loop = true;
+    const wf = c.createBiquadFilter(); wf.type='lowpass'; wf.frequency.value = 420;
+    AU.windGain = c.createGain(); AU.windGain.gain.value = 0.05;
+    wind.connect(wf); wf.connect(AU.windGain); AU.windGain.connect(AU.master); wind.start();
+    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.07; lg.gain.value = 0.02;
+    lfo.connect(lg); lg.connect(AU.windGain.gain); lfo.start();
+    AU.noiseBuf = nbuf; AU.ready = true;
+  } catch(e) { /* audio is garnish */ }
+}
+addEventListener('pointerdown', () => { audioInit(); if (AU.ctx && AU.ctx.state === 'suspended') AU.ctx.resume(); }, { passive:true });
+let crunchAcc = 0;
+function crunch(bigR, speed){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime;
+  const src = c.createBufferSource(); src.buffer = AU.noiseBuf; src.playbackRate.value = 0.9 + Math.random()*0.25;
+  const f = c.createBiquadFilter(); f.type='bandpass'; f.Q.value = 0.9;
+  f.frequency.value = clamp(1150 - bigR*330, 260, 1150);
+  const g = c.createGain(); g.gain.setValueAtTime(clamp(0.05 + speed*0.03, 0, 0.20), t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.09 + bigR*0.03);
+  src.connect(f); f.connect(g); g.connect(AU.master); src.start(t, Math.random()*1.5, 0.25);
+}
+function tone(freq, t0, dur, type, vol, slideTo){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime + t0;
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type||'sine'; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t+dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol||0.16, t+0.015);
+  g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t+dur+0.05);
+}
+const chimePlace = () => { tone(523.25, 0, 0.5, 'triangle', 0.20); tone(783.99, 0.07, 0.65, 'sine', 0.16); };
+const sparkleWin = () => { [659.25, 783.99, 987.77, 1318.5].forEach((f,i)=> tone(f, i*0.09, 0.7, 'sine', 0.15)); tone(1046.5, 0.4, 1.1, 'triangle', 0.10); };
+const poofSnd = () => { tone(190, 0, 0.16, 'sine', 0.12, 70); };
+
+// ---------- input: gptouch stick + keyboard ----------
+const tc = new TouchController({ buttons: [], zIndex: 1100 });
+const keys = {};
+addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (e.key.startsWith('Arrow')) e.preventDefault(); });
+addEventListener('keyup',   e => { keys[e.key.toLowerCase()] = false; });
+function readInput(){
+  let x = 0, y = 0;
+  const ti = tc.getInput();
+  if (ti) { x += ti.x; y += ti.y; }
+  if (keys['a'] || keys['arrowleft']) x -= 1;
+  if (keys['d'] || keys['arrowright']) x += 1;
+  if (keys['w'] || keys['arrowup']) y -= 1;
+  if (keys['s'] || keys['arrowdown']) y += 1;
+  const m = Math.hypot(x, y);
+  if (m > 1) { x/=m; y/=m; }
+  return { x, y, mag: Math.min(1, m) };
+}
+
+// ---------- placement ----------
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(text, ms){
+  toastEl.textContent = text; toastEl.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=> toastEl.style.opacity = 0, ms||1600);
+}
+let placeAnim = 0;
+function tryPlace(){
+  const need = targetD(), have = ball.r*2;
+  if (have < need*0.98) return;
+  const d = Math.hypot(ball.x - game.site.x, ball.y - game.site.y);
+  if (d > Math.max(1.1, ball.r*0.95)) return;
+  // PLOP!
+  game.placed.push(ball.r);
+  burst(game.site.x, game.site.y, 26, '#ffffff', 3);
+  chimePlace(); placeAnim = 1;
+  const ratio = have/need;
+  const rating = ratio>=1.6 ? 'ABSURD!!' : ratio>=1.25 ? 'MASSIVE!' : ratio>=1.05 ? 'HUGE!' : 'PERFECT FIT!';
+  popup(game.site.x, game.site.y - 1, rating + '  Ø ' + have.toFixed(2) + ' m', '#ffe9a8', true);
+  ball.active = false;
+  if (game.placed.length === 3){
+    const h = snowmanHeight(game.placed);
+    game.snowmen.push({ x: game.site.x, y: game.site.y, pieces: game.placed.slice(), height: h });
+    game.totalHeight += h;
+    game.placed = [];
+    burst(game.site.x, game.site.y - h*0.6, 60, '#ffffff', 4.5);
+    burst(game.site.x, game.site.y - h*0.6, 24, '#ffd98a', 3);
+    sparkleWin();
+    toast('⛄ SNOWMAN #' + game.snowmen.length + ' — ' + h.toFixed(2) + ' m tall!', 2400);
+    game.round++;
+    game.site = siteForRound(game.round);
+    game.piece = 0;
+  } else {
+    game.piece++;
+  }
+  // pat a fresh ball next to the player
+  setTimeout(() => {
+    ball.x = player.x + Math.cos(player.face)*0.9; ball.y = player.y + Math.sin(player.face)*0.9;
+    ball.vx = 0; ball.vy = 0; ball.r = 0.20; ball.active = true; ball.spawnAnim = 1;
+    burst(ball.x, ball.y, 10, '#ffffff', 1.4); poofSnd();
+  }, 450);
+}
+
+// ---------- update ----------
+function update(dt){
+  game.t += dt;
+  const inp = readInput();
+  // --- player movement (slower + strained when shoving a huge ball) ---
+  const dBall = Math.hypot(ball.x-player.x, ball.y-player.y);
+  const touching = ball.active && dBall < ball.r + 0.42;
+  let speed = 3.4;
+  if (touching && inp.mag > 0.1){
+    const toward = ((ball.x-player.x)*inp.x + (ball.y-player.y)*inp.y) / (dBall||1);
+    if (toward > 0.25) speed *= clamp(1.12 - ball.r*0.20, 0.30, 1);
+  }
+  player.vx = inp.x * speed * inp.mag; player.vy = inp.y * speed * inp.mag;
+  player.x += player.vx*dt; player.y += player.vy*dt;
+  const pd = Math.hypot(player.x, player.y);
+  if (pd > WORLD_R) { player.x *= WORLD_R/pd; player.y *= WORLD_R/pd; }
+  if (inp.mag > 0.1){ player.face = Math.atan2(inp.y, inp.x); player.walk += dt * (4 + inp.mag*6); }
+  player.strain = touching && inp.mag > 0.1 ? clamp(ball.r*0.5, 0, 1) : Math.max(0, player.strain - dt*3);
+
+  // --- ball physics: the player shoves it, it rolls with momentum ---
+  if (ball.active){
+    if (touching){
+      const nx = (ball.x-player.x)/(dBall||1), ny = (ball.y-player.y)/(dBall||1);
+      const push = (inp.x*nx + inp.y*ny);
+      if (push > 0){ ball.vx += nx * push * speed * 3.4 * dt; ball.vy += ny * push * speed * 3.4 * dt; }
+      const overlap = (ball.r + 0.30) - dBall;
+      if (overlap > 0){ ball.x += nx*overlap; ball.y += ny*overlap; }
+    }
+    const bs = Math.hypot(ball.vx, ball.vy), maxBs = 7.5;
+    if (bs > maxBs){ ball.vx *= maxBs/bs; ball.vy *= maxBs/bs; }
+    const prevX = ball.x, prevY = ball.y;
+    ball.x += ball.vx*dt; ball.y += ball.vy*dt;
+    const damp = Math.exp(-2.0*dt); ball.vx *= damp; ball.vy *= damp;
+    const bd = Math.hypot(ball.x, ball.y);
+    if (bd > WORLD_R){ ball.x *= WORLD_R/bd; ball.y *= WORLD_R/bd; ball.vx *= -0.3; ball.vy *= -0.3; }
+    // growth is driven by REAL distance rolled (incl. the player's shove), not just free velocity
+    const travel = Math.hypot(ball.x - prevX, ball.y - prevY);
+    if (travel > 0.001){
+      ball.roll += travel / Math.max(0.15, ball.r);
+      // growth: fresh snow packs on; your own flattened track barely helps
+      const fresh = sampleFresh(ball.x, ball.y, game.t);
+      ball.r += travel * 0.034 * (0.3 + ball.r*0.6) * fresh;
+      flatten(ball.x, ball.y, ball.r*0.92, game.t);
+      crunchAcc += travel;
+      const crunchEvery = 0.28 + ball.r*0.22;
+      if (crunchAcc > crunchEvery){ crunchAcc = 0; crunch(ball.r, travel/Math.max(dt,0.001)); }
+      if (Math.random() < 0.35) parts.push({ x: ball.x + (rng()-0.5)*ball.r, y: ball.y + ball.r*0.6, vx:(rng()-0.5)*0.4, vy: 0.4+rng()*0.5, life: 0.5, col:'#eef1ff', r: 0.04+rng()*0.05 });
+    }
+    if (ball.r*2 > game.biggestBall) game.biggestBall = ball.r*2;
+    if (ball.spawnAnim > 0) ball.spawnAnim = Math.max(0, ball.spawnAnim - dt*2.4);
+    // --- absorb & collide with world objects ---
+    for (const o of objects){
+      if (!o.alive) continue;
+      const orad = OBJ_R[o.type] || 0.5;
+      const dd = dist2(ball.x, ball.y, o.x, o.y);
+      const reach = ball.r + orad;
+      if (dd > reach*reach) continue;
+      const ab = ABSORB[o.type];
+      if (ab && ball.r*2 >= ab.minD){
+        o.alive = false; ball.r += ab.gain;
+        burst(o.x, o.y, o.type==='pile'?8:14, '#ffffff', 2);
+        crunch(ball.r+0.4, 3);
+        if (o.type !== 'pile') popup(o.x, o.y - 1, '+snow!', '#cfe8ff');
+        if (o.type === 'pile') setTimeout(()=>{ o.alive = true; }, 9000);
+      } else if (!ab || o.type === 'lamp'){
+        const d = Math.sqrt(dd)||0.01, nx = (ball.x-o.x)/d, ny = (ball.y-o.y)/d;
+        ball.x = o.x + nx*reach; ball.y = o.y + ny*reach;
+        const vn = ball.vx*nx + ball.vy*ny; if (vn < 0){ ball.vx -= vn*nx; ball.vy -= vn*ny; }
+      }
+    }
+    // wedge-breaker: a ball being actively shoved SQUEEZES through gaps between solids
+    // (as it grows, gaps it once fit through become traps — squash-through keeps it fun)
+    {
+      // sustained shove against a blocker builds wedge time; brief bumps still block
+      let blocked = false;
+      if (touching && inp.mag > 0.25){
+        for (const o of objects){
+          if (!o.alive) continue;
+          const ab = ABSORB[o.type];
+          if (ab && o.type !== 'lamp') continue;
+          const reach = ball.r + (OBJ_R[o.type] || 0.5);
+          if (dist2(ball.x, ball.y, o.x, o.y) < (reach + 0.06) * (reach + 0.06)) { blocked = true; break; }
+        }
+      }
+      const slow = Math.hypot(ball.vx, ball.vy) < 0.3;
+      ball.wedge = (blocked && slow && touching && inp.mag > 0.25) ? (ball.wedge || 0) + dt : 0;
+      if (ball.wedge > 0.6){
+        let deepest = 0;
+        for (const o of objects){
+          if (!o.alive) continue;
+          const ab = ABSORB[o.type];
+          if (ab && o.type !== 'lamp') continue;
+          const reach = ball.r + (OBJ_R[o.type] || 0.5);
+          const dd = dist2(ball.x, ball.y, o.x, o.y);
+          if (dd < reach*reach) deepest = Math.max(deepest, reach - Math.sqrt(dd));
+        }
+        const nx = (ball.x-player.x)/(dBall||1), ny = (ball.y-player.y)/(dBall||1);
+        ball.x += nx * (deepest + 0.14); ball.y += ny * (deepest + 0.14);
+      }
+    }
+    tryPlace();
+  }
+  // player vs solid objects (simple push-out)
+  for (const o of objects){
+    if (!o.alive || o.type==='pile' || o.type==='bush') continue;
+    const orad = (OBJ_R[o.type]||0.5) * 0.8, dd = dist2(player.x, player.y, o.x, o.y), rr = orad + 0.26;
+    if (dd < rr*rr && dd > 0.0001){ const d = Math.sqrt(dd); player.x = o.x + (player.x-o.x)/d*rr; player.y = o.y + (player.y-o.y)/d*rr; }
+  }
+  // --- prune expired track cells so the map stays bounded ---
+  if (game.t - (game._prune||0) > 4){
+    game._prune = game.t;
+    for (const [k, tv] of tracks) if (tv[0] <= game.t){ tracks.delete(k); trackPairs.delete(k); }
+  }
+  // --- particles / popups ---
+  for (let i=parts.length-1;i>=0;i--){ const p = parts[i]; p.life -= dt; if (p.life<=0){ parts.splice(i,1); continue; } p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 1.1*dt; }
+  for (let i=popups.length-1;i>=0;i--){ const p = popups[i]; p.t += dt; p.y -= dt*0.7; if (p.t > 1.6) popups.splice(i,1); }
+  if (placeAnim > 0) placeAnim = Math.max(0, placeAnim - dt*2);
+  // --- camera: follow the action, zoom out as things get big ---
+  const focusX = ball.active ? (player.x + ball.x)/2 : player.x;
+  const focusY = ball.active ? (player.y + ball.y)/2 : player.y;
+  const curH = snowmanHeight(game.placed.concat(game.snowmen.length && game.piece===0 ? [] : []));
+  const lastH = game.snowmen.length ? game.snowmen[game.snowmen.length-1].height : 0;
+  const wantW = clamp(Math.max(26, ball.r*2*7, lastH*2.0, targetD()*6), 26, 175);
+  game.cam.viewW = lerp(game.cam.viewW, wantW, 1 - Math.exp(-1.6*dt));
+  game.cam.x = lerp(game.cam.x, focusX, 1 - Math.exp(-5*dt));
+  game.cam.y = lerp(game.cam.y, focusY, 1 - Math.exp(-5*dt));
+}
+// ---------- rendering ----------
+const flakes = [];
+for (let i=0;i<90;i++) flakes.push({ x: Math.random(), y: Math.random(), s: 0.3+Math.random()*0.8, o: Math.random()*7 });
+function drawSnowmanFigure(x, y, pieces, decorated, ppm){
+  // shadow
+  b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y+1, pieces[0]*ppm*1.05, pieces[0]*ppm*0.34, 0, 0, 7); b.fill();
+  let baseY = y;
+  const centers = [];
+  for (let i=0;i<pieces.length;i++){
+    const r = pieces[i], cy = baseY - r*0.82*ppm - (i>0 ? 0 : 0);
+    centers.push({ cy, r });
+    baseY = cy - r*0.82*ppm;
+    // body ball: white with lavender shade crescent
+    b.fillStyle = '#f4f6ff'; b.beginPath(); b.arc(x, cy, r*ppm, 0, 7); b.fill();
+    b.save(); b.beginPath(); b.arc(x, cy, r*ppm, 0, 7); b.clip();
+    b.fillStyle = 'rgba(158,166,216,0.55)'; b.beginPath(); b.ellipse(x, cy + r*ppm*0.78, r*ppm*1.02, r*ppm*0.5, 0, 0, 7); b.fill();
+    b.fillStyle = 'rgba(255,255,255,0.95)'; b.fillRect(x - r*ppm*0.4, cy - r*ppm*0.62, Math.max(1.4, r*ppm*0.16), Math.max(1.2, r*ppm*0.12));
+    b.restore();
+    b.strokeStyle = 'rgba(120,128,190,0.5)'; b.lineWidth = 1; b.beginPath(); b.arc(x, cy, r*ppm-0.5, 0, 7); b.stroke();
+    if (decorated && i === 1){
+      // stick arms
+      b.strokeStyle = '#6b4a35'; b.lineWidth = Math.max(1, ppm*0.09);
+      b.beginPath(); b.moveTo(x - r*ppm*0.7, cy); b.lineTo(x - r*ppm*1.75, cy - r*ppm*0.55); b.stroke();
+      b.beginPath(); b.moveTo(x + r*ppm*0.7, cy); b.lineTo(x + r*ppm*1.75, cy - r*ppm*0.75); b.stroke();
+    }
+    if (decorated && i === 2){
+      const hr = r*ppm;
+      // scarf
+      b.fillStyle = '#d84f4f'; b.fillRect(x - hr*0.82, cy + hr*0.52, hr*1.64, hr*0.30);
+      b.fillRect(x + hr*0.42, cy + hr*0.62, hr*0.30, hr*0.72);
+      // coal eyes + buttons
+      b.fillStyle = '#26263e';
+      b.beginPath(); b.arc(x - hr*0.30, cy - hr*0.18, Math.max(0.8, hr*0.09), 0, 7); b.fill();
+      b.beginPath(); b.arc(x + hr*0.30, cy - hr*0.18, Math.max(0.8, hr*0.09), 0, 7); b.fill();
+      // carrot nose
+      b.fillStyle = '#ef7d1a'; b.beginPath(); b.moveTo(x + hr*0.06, cy + hr*0.02); b.lineTo(x + hr*1.25, cy + hr*0.22); b.lineTo(x + hr*0.02, cy + hr*0.30); b.closePath(); b.fill();
+    }
+    if (decorated && i === 0){
+      b.fillStyle = '#26263e';
+      b.beginPath(); b.arc(x, cy - r*ppm*0.15, Math.max(0.8, r*ppm*0.07), 0, 7); b.fill();
+      b.beginPath(); b.arc(x, cy + r*ppm*0.3, Math.max(0.8, r*ppm*0.07), 0, 7); b.fill();
+    }
+  }
+  if (placeAnim > 0 && decorated === false){ /* squash handled by caller scale */ }
+  return centers;
+}
+function render(){
+  const ppm = BW / game.cam.viewW;                    // internal px per metre
+  const camX = game.cam.x, camY = game.cam.y;
+  const W2 = (wx) => (wx - camX)*ppm + BW/2, H2 = (wy) => (wy - camY)*ppm + BH/2;
+  const viewH = game.cam.viewW * BH / BW;
+  // ground
+  const pat = b.createPattern(tile, 'repeat');
+  b.save(); b.translate(-((camX*ppm) % 128 + 128) % 128 - 0, -((camY*ppm) % 128 + 128) % 128);
+  b.fillStyle = pat; b.fillRect(-128, -128, BW+256, BH+256); b.restore();
+  b.fillStyle = PAL.snowA; // fallback tint under pattern edges
+  // drifts
+  for (const d of drifts){
+    if (Math.abs(d.x-camX) > game.cam.viewW*0.7 || Math.abs(d.y-camY) > viewH*0.7) continue;
+    b.fillStyle = PAL.drift; b.globalAlpha = d.a;
+    b.beginPath(); b.ellipse(W2(d.x), H2(d.y), d.rx*ppm, d.ry*ppm, 0, 0, 7); b.fill();
+  }
+  b.globalAlpha = 1;
+  // tracks (flattened snow, refilling)
+  drawTracks(W2, H2, ppm, viewH);
+  // build site: glowing ring + sign
+  const sx = W2(game.site.x), sy = H2(game.site.y);
+  const pulse = 1 + Math.sin(game.t*3)*0.05;
+  b.strokeStyle = 'rgba(255,214,110,0.95)'; b.lineWidth = 2;
+  b.beginPath(); b.arc(sx, sy, Math.max(6, targetD()*0.62*ppm)*pulse, 0, 7); b.stroke();
+  b.strokeStyle = 'rgba(255,214,110,0.35)'; b.lineWidth = 4;
+  b.beginPath(); b.arc(sx, sy, Math.max(6, targetD()*0.62*ppm)*pulse, 0, 7); b.stroke();
+  b.fillStyle = 'rgba(255,224,140,0.10)'; b.beginPath(); b.arc(sx, sy, Math.max(6, targetD()*0.62*ppm)*pulse, 0, 7); b.fill();
+  // little wooden sign
+  b.fillStyle = '#5a4232'; b.fillRect(sx-1, sy-13, 2, 8);
+  b.fillStyle = '#7a5a40'; b.fillRect(sx-9, sy-19, 18, 7);
+  b.fillStyle = '#e8d9b0'; b.font = 'bold 4.4px monospace'; b.textAlign = 'center'; b.fillText('BUILD', sx, sy-14.2);
+  // bouncing arrow
+  const ay = sy - targetD()*0.62*ppm - 8 + Math.sin(game.t*3.4)*2;
+  b.fillStyle = '#ffd873'; b.beginPath(); b.moveTo(sx-3.4, ay); b.lineTo(sx+3.4, ay); b.lineTo(sx, ay+5); b.closePath(); b.fill();
+
+  // ---- drawables sorted by y ----
+  const drawables = [];
+  for (const o of objects){
+    if (Math.abs(o.x-camX) > game.cam.viewW*0.62 || Math.abs(o.y-camY) > viewH*0.62) continue;
+    drawables.push({ y: o.y, o });
+  }
+  for (const sm of game.snowmen) drawables.push({ y: sm.y, sm });
+  if (game.placed.length) drawables.push({ y: game.site.y, partial: true });
+  if (ball.active) drawables.push({ y: ball.y, ball: true });
+  drawables.push({ y: player.y, player: true });
+  drawables.sort((p,q)=> p.y - q.y);
+  // shadows first for trees
+  for (const d of drawables){
+    if (!d.o) continue; const o = d.o;
+    const sprArr = SHADOWSPR[o.type]; if (!sprArr) continue;
+    const spr = sprArr[o.var % sprArr.length];
+    const w = OBJ_W[o.type]*ppm, h = w * spr.height/spr.width;
+    b.save(); b.translate(W2(o.x), H2(o.y)); b.transform(1, 0.28, 0.85, -1.55, 0, 0);
+    b.globalAlpha = o.alive ? 0.75 : 0.0;
+    if (o.alive) b.drawImage(spr, -w/2, -h, w, h);
+    b.restore(); b.globalAlpha = 1;
+  }
+  for (const d of drawables){
+    if (d.o){
+      const o = d.o; if (!o.alive) continue;
+      const x = W2(o.x), y = H2(o.y), w = OBJ_W[o.type]*ppm;
+      if (o.type === 'lamp'){
+        b.drawImage(SPR.lamp, x-w/2, y - w*(SPR.lamp.height/SPR.lamp.width), w, w*(SPR.lamp.height/SPR.lamp.width));
+      } else if (Array.isArray(SPR[o.type])){
+        const spr = SPR[o.type][o.var % SPR[o.type].length], h = w*spr.height/spr.width;
+        b.drawImage(spr, x-w/2, y-h, w, h);
+      } else {
+        const spr = SPR[o.type], h = w*spr.height/spr.width;
+        b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y, w*0.42, w*0.16, 0, 0, 7); b.fill();
+        b.drawImage(spr, x-w/2, y-h*0.72, w, h);
+      }
+    } else if (d.sm){
+      drawSnowmanFigure(W2(d.sm.x), H2(d.sm.y), d.sm.pieces, true, ppm);
+    } else if (d.partial){
+      drawSnowmanFigure(sx, sy, game.placed, false, ppm);
+    } else if (d.ball){
+      const x = W2(ball.x), y = H2(ball.y), r = ball.r*ppm;
+      b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x + r*0.24, y + r*0.55, r*1.02, r*0.4, 0, 0, 7); b.fill();
+      const squash = ball.spawnAnim > 0 ? 1 - Math.sin(ball.spawnAnim*Math.PI)*0.25 : 1;
+      b.save(); b.translate(x, y); b.scale(1/Math.sqrt(squash), squash);
+      b.fillStyle = '#f4f6ff'; b.beginPath(); b.arc(0, 0, r, 0, 7); b.fill();
+      b.save(); b.beginPath(); b.arc(0, 0, r, 0, 7); b.clip();
+      b.fillStyle = 'rgba(158,166,216,0.55)'; b.beginPath(); b.ellipse(0, r*0.8, r*1.05, r*0.52, 0, 0, 7); b.fill();
+      // rolling patches so you can see it turn
+      b.fillStyle = 'rgba(178,186,226,0.8)';
+      for (let i=0;i<3;i++){ const a = ball.roll + i*2.1; b.beginPath(); b.ellipse(Math.cos(a)*r*0.55, Math.sin(a)*r*0.55, r*0.20, r*0.13, a, 0, 7); b.fill(); }
+      b.fillStyle = 'rgba(255,255,255,0.95)'; b.fillRect(-r*0.42, -r*0.66, Math.max(1.4, r*0.18), Math.max(1.2, r*0.13));
+      b.restore();
+      b.strokeStyle = 'rgba(120,128,190,0.55)'; b.lineWidth = 1; b.beginPath(); b.arc(0, 0, Math.max(0.6, r-0.5), 0, 7); b.stroke();
+      b.restore();
+      if (ball.r < 0.4){ // finder ring so a fresh tiny ball is easy to spot
+        b.strokeStyle = 'rgba(255,255,255,' + (0.35 + Math.sin(game.t*5)*0.2) + ')'; b.lineWidth = 1;
+        b.beginPath(); b.arc(x, y, r + 2.5, 0, 7); b.stroke();
+      }
+    } else if (d.player){
+      const x = W2(player.x), y = H2(player.y), s = ppm;   // 1 m in px
+      b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y+1, s*0.34, s*0.13, 0, 0, 7); b.fill();
+      const lean = player.strain * 0.5 * Math.cos(player.face) + Math.sin(player.walk*2)*0.03;
+      b.save(); b.translate(x, y); b.rotate(lean * 0.6);
+      const step = Math.sin(player.walk*6) * s*0.07;
+      b.fillStyle = '#3c3f66'; b.fillRect(-s*0.16, -s*0.26 + Math.max(0,step), s*0.13, s*0.26); b.fillRect(s*0.04, -s*0.26 + Math.max(0,-step), s*0.13, s*0.26);
+      b.fillStyle = PAL.charCoat; b.fillRect(-s*0.24, -s*0.72, s*0.48, s*0.5);
+      b.fillStyle = '#2e9e7b'; b.fillRect(-s*0.24, -s*0.60, s*0.48, s*0.10);            // scarf band
+      b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -s*0.86, s*0.155, 0, 7); b.fill(); // head
+      b.fillStyle = PAL.charHat; b.fillRect(-s*0.17, -s*1.06, s*0.34, s*0.13);           // hat
+      b.fillStyle = '#fff'; b.beginPath(); b.arc(0, -s*1.09, s*0.06, 0, 7); b.fill();     // bobble
+      // arms reach toward the ball when pushing
+      if (player.strain > 0.05){ b.strokeStyle = PAL.charCoat; b.lineWidth = Math.max(1, s*0.09);
+        const bx = Math.cos(player.face)*s*0.5, by = Math.sin(player.face)*s*0.3;
+        b.beginPath(); b.moveTo(0, -s*0.6); b.lineTo(bx, -s*0.55 + by*0.4); b.stroke(); }
+      b.restore();
+    }
+  }
+  // particles
+  for (const p of parts){ b.globalAlpha = clamp(p.life*1.6, 0, 1); b.fillStyle = p.col; b.fillRect(W2(p.x)-p.r*ppm/2, H2(p.y)-p.r*ppm/2, Math.max(1, p.r*ppm), Math.max(1, p.r*ppm)); }
+  b.globalAlpha = 1;
+  // lamp glow pools (warm, like the reference)
+  b.save(); b.globalCompositeOperation = 'lighter';
+  for (const o of objects){
+    if (o.type !== 'lamp') continue;
+    const x = W2(o.x), y = H2(o.y), gr = 3.4*ppm*(1 + Math.sin(game.t*2 + o.seed)*0.04);
+    const g = b.createRadialGradient(x, y - ppm*0.8, 1, x, y - ppm*0.8, gr);
+    g.addColorStop(0, PAL.lampGlow + '0.20)'); g.addColorStop(1, PAL.lampGlow + '0)');
+    b.fillStyle = g; b.beginPath(); b.arc(x, y - ppm*0.8, gr, 0, 7); b.fill();
+  }
+  b.restore();
+  // falling snow sparkles
+  b.fillStyle = 'rgba(255,255,255,0.9)';
+  for (const f of flakes){
+    f.y += f.s*0.0016; f.x += Math.sin(game.t*0.7 + f.o)*0.0006 + 0.0007;
+    if (f.y > 1) { f.y = 0; f.x = Math.random(); }
+    b.globalAlpha = 0.35 + f.s*0.5;
+    b.fillRect(f.x*BW, f.y*BH, f.s > 0.75 ? 2 : 1, f.s > 0.75 ? 2 : 1);
+  }
+  b.globalAlpha = 1;
+  // popups
+  b.textAlign = 'center';
+  for (const p of popups){
+    b.globalAlpha = clamp(1.6 - p.t, 0, 1);
+    b.font = 'bold ' + (p.big ? 9 : 6) + 'px monospace';
+    b.fillStyle = '#3a3f78'; b.fillText(p.text, W2(p.x)+1, H2(p.y)+1);
+    b.fillStyle = p.col; b.fillText(p.text, W2(p.x), H2(p.y));
+  }
+  b.globalAlpha = 1;
+  // blit, chunky
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, VW, VH);
+  ctx.drawImage(buf, 0, 0, VW, VH);
+}
+// track cells drawn from the Map with proper key decode: key = gx*100000 + gy where gy may be negative.
+function drawTracks(W2, H2, ppm, viewH){
+  const now = game.t, cellPx = TRACK_CELL*ppm;
+  b.fillStyle = PAL.track;
+  for (const [k, tv] of tracks){
+    const e = tv[0];
+    if (e <= now) continue;
+    const pair = trackPairs.get(k); if (!pair) continue;
+    const wx = pair[0]*TRACK_CELL, wy = pair[1]*TRACK_CELL;
+    if (Math.abs(wx - game.cam.x) > game.cam.viewW*0.6 || Math.abs(wy - game.cam.y) > viewH*0.6) continue;
+    b.globalAlpha = clamp((e - now)/TRACK_LIFE, 0, 1) * 0.85;
+    b.fillRect(W2(wx) - cellPx/2, H2(wy) - cellPx/2, cellPx+0.6, cellPx+0.6);
+  }
+  b.globalAlpha = 1;
+}
+const trackPairs = new Map();
+flatten = function(x, y, r, now){
+  const span = Math.max(1, Math.round(r/TRACK_CELL));
+  const gx = Math.round(x/TRACK_CELL), gy = Math.round(y/TRACK_CELL);
+  for (let i=-span;i<=span;i++) for (let j=-span;j<=span;j++){
+    if (i*i+j*j <= span*span){ const k = tkey(gx+i, gy+j); tracks.set(k, [now + TRACK_LIFE, now]); trackPairs.set(k, [gx+i, gy+j]); }
+  }
+};
+
+// ---------- HUD ----------
+const hudHeight = document.getElementById('hudHeight'), hudBig = document.getElementById('hudBig');
+const meterLabel = document.getElementById('meterLabel'), meterBar = document.getElementById('meterBar');
+const hintEl = document.getElementById('hint');
+let hintShown = true;
+function updateHUD(){
+  const cur = game.totalHeight + snowmanHeight(game.placed);
+  hudHeight.textContent = cur.toFixed(2) + ' m';
+  hudBig.textContent = 'Ø ' + game.biggestBall.toFixed(2) + ' m';
+  const need = targetD(), have = ball.r*2;
+  meterLabel.textContent = ball.active
+    ? PIECE_NAMES[game.piece] + ' needs Ø ' + need.toFixed(2) + ' m — yours: Ø ' + have.toFixed(2) + ' m'
+    : 'patting a new ball…';
+  meterBar.style.width = clamp(have/need*100, 0, 100) + '%';
+  meterBar.style.background = have >= need ? 'linear-gradient(90deg,#ffe27a,#fff3c4)' : 'linear-gradient(90deg,#aee3ff,#fff)';
+  if (hintShown && game.t > 14){ hintShown = false; hintEl.style.opacity = 0; }
+}
+
+// ---------- main loop ----------
+let lastTs = 0;
+function frame(ts){
+  const dt = clamp((ts - lastTs)/1000 || 0.016, 0.001, 0.033);
+  lastTs = ts;
+  update(dt); render(); updateHUD();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- debug / QA hook ----------
+window.__dbg = {
+  game, player, ball,
+  state(){ return { round: game.round, piece: game.piece, placed: game.placed.slice(),
+    snowmen: game.snowmen.length, totalHeight: +(game.totalHeight + snowmanHeight(game.placed)).toFixed(3),
+    ballD: +(ball.r*2).toFixed(3), biggestBall: +game.biggestBall.toFixed(3),
+    targetD: +targetD().toFixed(3), site: { x: game.site.x, y: game.site.y }, camViewW: +game.cam.viewW.toFixed(1) }; },
+  grow(m){ ball.r += m; },
+  setBallD(d){ ball.r = d/2; },
+  toSite(){ ball.x = game.site.x; ball.y = game.site.y; ball.vx = 0; ball.vy = 0; },
+  completePiece(){ ball.r = targetD()/2 * 1.1; ball.x = game.site.x; ball.y = game.site.y; ball.vx = 0; ball.vy = 0; tryPlace(); },
+  placeSized(d){ ball.active = true; ball.r = d/2; ball.x = game.site.x; ball.y = game.site.y; ball.vx = 0; ball.vy = 0; tryPlace(); },
+  giveBall(){ ball.active = true; ball.r = 0.15; ball.x = player.x + 1; ball.y = player.y; }
+};
+</script>
+</body>
+</html>
