@@ -468,7 +468,12 @@ const PTS_FS = /* glsl */`#version 300 es
     oColor = vec4(uColor * a * 0.8, 1.0);
   }`;
 
-/* --- the character: a tiny hooded figure, pure SDF --- */
+/* --- the character: a tiny hooded figure, pure SDF ---
+   HARVESTED FROM EMBERWICK (shaders/batch.glsl.js): the figure is built
+   from tapered SDF capsules + a circle, each with an ANALYTIC gradient.
+   The winning primitive's gradient becomes a dome normal
+   (nrm = g * clamp(1 + d/R)) so lamp light wraps the figure like a
+   volume instead of a flat silhouette. */
 const CHAR_VS = /* glsl */`#version 300 es
   layout(location=0) in vec2 aPos;
   uniform vec2 uPos; uniform vec2 uCam; uniform vec2 uView;
@@ -483,9 +488,47 @@ const CHAR_VS = /* glsl */`#version 300 es
 const CHAR_FS = /* glsl */`#version 300 es
   precision highp float;
   in vec2 vLocal; out vec4 oColor;
+  uniform vec2 uPos;
   uniform float uTime; uniform float uRun; uniform float uFacing; uniform float uAir; uniform float uSquash;
   ${NOISE}
   ${PAL_UNIFORMS}
+  /* tapered capsule SDF with analytic gradient — Emberwick sdCapsule, ported */
+  float sdCapsule(vec2 p, vec2 a, vec2 b, float ra, float rb, out vec2 g, out float rl){
+    vec2 ab = b - a;
+    float len = length(ab);
+    vec2 t = ab / len;
+    vec2 n = vec2(-t.y, t.x);
+    vec2 q = p - a;
+    float y = dot(q, t);
+    float xs = dot(q, n);
+    float x = abs(xs);
+    float sx = xs < 0.0 ? -1.0 : 1.0;
+    float s = (ra - rb) / len;
+    float c = sqrt(max(0.0, 1.0 - s*s));
+    float k = c*y - s*x;
+    float d; vec2 gl;
+    if (k < 0.0) {
+      float l = length(vec2(x, y));
+      d = l - ra;
+      gl = l > 1e-5 ? vec2(x, y)/l : vec2(0.0);
+      rl = ra;
+    } else if (k > c*len) {
+      vec2 e = vec2(x, y - len);
+      float l = length(e);
+      d = l - rb;
+      gl = l > 1e-5 ? e/l : vec2(0.0);
+      rl = rb;
+    } else {
+      d = c*x + s*y - ra;
+      gl = vec2(c, s);
+      rl = mix(ra, rb, clamp(k / max(c*len, 1e-5), 0.0, 1.0));
+    }
+    g = n * (gl.x * sx) + t * gl.y;
+    return d;
+  }
+  void accum(float d, vec2 g, float r, float part, inout float dB, inout vec2 gB, inout float rB, inout float pB){
+    if (d < dB){ dB = d; gB = g; rB = r; pB = part; }
+  }
   void main(){
     vec2 p = vLocal;
     p.x *= uFacing;
@@ -493,25 +536,41 @@ const CHAR_FS = /* glsl */`#version 300 es
     float bob = uRun > 0.1 ? abs(sin(uTime*11.0))*0.07*uRun : sin(uTime*2.0)*0.015;
     p.y -= bob;
     p.y /= uSquash;
-    vec3 col; float alpha = 0.0;
-    // legs (two small capsules, run cycle)
+    vec2 wp = uPos + vLocal; // world position (for lamp lighting)
+    float dB = 1e5; vec2 gB = vec2(0.0, 1.0); float rB = 1.0; float pB = 0.0;
+    vec2 gg; float rl; float d;
+    // legs (tapered capsules, run cycle)
     float legSwing = sin(uTime*11.0)*0.16*uRun;
-    float legL = capsule(p, vec2(-0.11,0.34), vec2(-0.11-legSwing, 0.02), 0.075);
-    float legR = capsule(p, vec2( 0.11,0.34), vec2( 0.11+legSwing, 0.02), 0.075);
-    if (uAir > 0.5) { legL = capsule(p, vec2(-0.11,0.36), vec2(-0.2,0.14), 0.075); legR = capsule(p, vec2(0.11,0.36), vec2(0.22,0.2), 0.075); }
-    // cloak: tapered capsule, wider at hem
-    float cloak = capsule(p, vec2(0.0,0.98), vec2(0.0,0.3), 0.30 - (p.y-0.3)*0.10);
-    cloak = min(cloak, sdg_(p));
-    float body = min(min(legL,legR), cloak);
-    vec3 cloakCol = uPal[5]*2.6 + uPal[4]*0.6;
-    cloakCol += uPal[9]*0.20*smoothstep(0.35,0.0,abs(p.x-0.18))*step(0.3,p.y); // rim light right edge
-    col = cloakCol;
-    alpha = smoothstep(0.05,-0.05,body);
-    // hood
-    float hood = length(p - vec2(0.02,1.12)) - 0.30;
-    float hoodA = smoothstep(0.05,-0.05,hood);
-    col = mix(col, uPal[5]*3.0 + uPal[6]*0.12, hoodA);
-    alpha = max(alpha, hoodA);
+    vec2 la0 = vec2(-0.11,0.34), la1 = vec2(-0.11-legSwing, 0.02);
+    vec2 lb0 = vec2( 0.11,0.34), lb1 = vec2( 0.11+legSwing, 0.02);
+    if (uAir > 0.5) { la0.y = 0.36; lb0.y = 0.36; la1 = vec2(-0.20,0.14); lb1 = vec2(0.22,0.20); }
+    d = sdCapsule(p, la0, la1, 0.070, 0.055, gg, rl); accum(d, gg, rl, 1.0, dB, gB, rB, pB);
+    d = sdCapsule(p, lb0, lb1, 0.070, 0.055, gg, rl); accum(d, gg, rl, 1.0, dB, gB, rB, pB);
+    // cloak: tapered capsule, wide hem -> narrow shoulders
+    d = sdCapsule(p, vec2(0.0,0.30), vec2(0.0,0.98), 0.31, 0.22, gg, rl); accum(d, gg, rl, 0.0, dB, gB, rB, pB);
+    // hood: circle
+    vec2 hq = p - vec2(0.02,1.12); float hl = length(hq);
+    accum(hl - 0.30, hl > 1e-4 ? hq/hl : vec2(0.0,1.0), 0.30, 2.0, dB, gB, rB, pB);
+    // dome normal from the winning primitive's gradient (Emberwick shade mode 1)
+    vec2 nrm = gB * clamp(1.0 + dB/max(rB, 0.05), 0.0, 1.0);
+    vec3 N = vec3(nrm, sqrt(max(0.0, 1.0 - dot(nrm, nrm))));
+    // key light: the lantern in hand (local space)
+    vec2 lp = vec2(0.34, 0.62 + sin(uTime*2.2)*0.02);
+    vec3 L1 = normalize(vec3(lp - p, 0.6));
+    float diff = clamp((dot(N, L1) + 0.55)/1.55, 0.0, 1.0);
+    // fill: lit mushroom lamps (world space, gradient does the wrapping)
+    float lampDiff = 0.0;
+    for (int i=0;i<8;i++){
+      vec2 dv = uLamps[i].xy - wp; float dist = dot(dv, dv);
+      vec3 Ld = normalize(vec3(dv*vec2(uFacing, 1.0), 1.1));
+      lampDiff += uLamps[i].z * clamp(dot(N, Ld), 0.0, 1.0) / (1.0 + dist*0.55);
+    }
+    vec3 base = pB < 0.5 ? (uPal[5]*2.6 + uPal[4]*0.6) : pB < 1.5 ? (uPal[5]*2.2 + uPal[4]*0.4) : (uPal[5]*3.0 + uPal[6]*0.12);
+    float shade = 0.40 + 0.55*diff + 0.75*min(lampDiff, 1.2);
+    vec3 col = base * shade;
+    col += uPal[9] * pow(1.0 - N.z, 2.0) * 0.30;          // fresnel rim
+    col += uPal[7] * min(lampDiff, 1.0) * 0.25;           // lamp tint wrap
+    float alpha = smoothstep(0.05, -0.05, dB);
     // face shadow + glowing eyes
     float face = length((p - vec2(0.10,1.10))*vec2(1.0,1.15)) - 0.185;
     float faceA = smoothstep(0.04,-0.04,face);
@@ -520,18 +579,17 @@ const CHAR_FS = /* glsl */`#version 300 es
     float e2 = length(p - vec2(0.235,1.13)) - 0.028;
     float eyes = smoothstep(0.02,-0.02,min(e1,e2));
     col = mix(col, uPal[8]*1.8, eyes);
-    // scarf band
+    // scarf band (catches a little of the same light)
     float scarf = smoothstep(0.03,-0.03, abs(p.y-0.90) - 0.055) * smoothstep(0.30,0.1,abs(p.x-0.02));
-    col = mix(col, uPal[8]*0.8, scarf*0.85);
-    // lantern in hand (front)
-    vec2 lp = vec2(0.34, 0.62 + sin(uTime*2.2)*0.02);
+    col = mix(col, uPal[8]*0.8*(0.6+0.4*diff), scarf*0.85);
+    // lantern in hand (front, emissive)
     float lant = length(p-lp) - 0.075;
     float lantA = smoothstep(0.03,-0.03,lant);
     col = mix(col, uPal[8]*1.7, lantA);
     alpha = max(alpha, lantA);
     if (alpha < 0.02) discard;
     oColor = vec4(col, alpha);
-  }`.replace('sdg_(p)', '1e5'); // (placeholder guard — cloak is the capsule alone)
+  }`;
 
 /* ---------------- GL plumbing ---------------- */
 function makeProg(vs, fs){
