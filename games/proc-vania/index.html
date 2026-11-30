@@ -220,14 +220,14 @@ const LAYER_FS = /* glsl */`#version 300 es
       col = mix(uPal[1], uPal[0], uv.y);
       float fog = vnoise(p*vec2(0.05,0.11) + vec2(-uTime*0.008, 0.0)) * 0.6 + vnoise(p*vec2(0.13,0.27)) * 0.4;
       col += uPal[2] * fog * 0.13 * smoothstep(0.1, 0.9, uv.y);
-      // giant arching roots (SDF capsules bent via sin)
+      // giant arching roots (SDF capsules bent via sin) — denser grove (harvest dressing pass)
       float d = 1e5;
-      for (int i=0;i<4;i++){
+      for (int i=0;i<6;i++){
         float fi = float(i);
-        vec2 a = vec2(fi*17.0 - 6.0, -2.0 + fi*1.3);
-        vec2 b = vec2(a.x + 9.0 + fi*2.0, 15.0 + fi*2.2);
+        vec2 a = vec2(fi*11.5 - 6.0, -2.0 + fi*1.1);
+        vec2 b = vec2(a.x + 7.0 + fi*1.6, 15.0 + fi*2.0);
         vec2 mid = mix(a,b,0.5) + vec2(3.5*sin(fi*2.1), 2.0);
-        float dd = min(capsule(p, a, mid, 1.5+fi*0.3), capsule(p, mid, b, 1.3+fi*0.3));
+        float dd = min(capsule(p, a, mid, 1.4+fi*0.22), capsule(p, mid, b, 1.2+fi*0.22));
         d = min(d, dd);
       }
       float arch = smoothstep(0.25, -0.25, d);
@@ -239,24 +239,32 @@ const LAYER_FS = /* glsl */`#version 300 es
       col = vec3(0.0);
       float alpha = 0.0;
       float trunk = 0.0;
-      for (int i=0;i<7;i++){
+      for (int i=0;i<11;i++){
         float fi = float(i);
-        float tx = fi*9.7 + 2.0 + sin(fi*7.3)*2.0;
+        float tx = fi*6.1 + 2.0 + sin(fi*7.3)*2.0;
         float wob = sin(p.y*0.22 + fi*3.1)*0.55;
         float d = abs(p.x - tx - wob) - (0.55 + 0.3*sin(fi*5.0));
         trunk = max(trunk, smoothstep(0.3,-0.3,d));
       }
       float vine = 0.0;
-      for (int i=0;i<9;i++){
+      for (int i=0;i<15;i++){
         float fi = float(i);
-        float vx = fi*6.9 + 1.3;
+        float vx = fi*4.4 + 1.3;
         float sway = sin(uTime*0.5 + fi*1.7 + p.y*0.35)*0.3;
-        float top = 15.0 + fi*1.1;
+        float top = 13.5 + fi*0.8;
         float d = abs(p.x - vx - sway) - 0.07;
         float seg = smoothstep(top, top-3.0, p.y) * step(-2.0, p.y);
         vine = max(vine, smoothstep(0.12,-0.05,d) * seg);
       }
-      alpha = max(trunk, vine);
+      // low understory mounds along the floor line (dressing density)
+      float bush = 0.0;
+      for (int i=0;i<8;i++){
+        float fi = float(i);
+        vec2 bc = vec2(fi*8.3 + 1.0, -1.6 + sin(fi*3.7)*0.9);
+        float bd = length((p-bc)*vec2(1.0,1.9)) - (1.15 + 0.5*sin(fi*9.1));
+        bush = max(bush, smoothstep(0.3,-0.3,bd));
+      }
+      alpha = max(max(trunk, vine), bush*0.92);
       col = uPal[3];
       float fog = fbm(vec2(p.x*0.06 + uTime*0.01, p.y*0.15));
       col += uPal[2]*fog*0.06;
@@ -266,11 +274,19 @@ const LAYER_FS = /* glsl */`#version 300 es
     } else if (uMode == 2) {    /* ===== mid silhouettes: nearer roots + drifting fog banks ===== */
       vec2 p = worldAt(0.62);
       float d = 1e5;
-      for (int i=0;i<5;i++){
+      for (int i=0;i<8;i++){
         float fi = float(i);
-        vec2 a = vec2(fi*13.0 - 3.0, -3.0);
-        vec2 b = vec2(a.x + 5.0 + fi, 13.0 + fi*1.7);
-        d = min(d, capsule(p, a, b, 0.55 + fi*0.12));
+        vec2 a = vec2(fi*9.0 - 3.0, -3.0);
+        vec2 b = vec2(a.x + 4.0 + fi*0.8, 13.0 + fi*1.5);
+        d = min(d, capsule(p, a, b, 0.55 + fi*0.10));
+      }
+      // hanging strands off the canopy (Emberwick strand dressing)
+      for (int i=0;i<10;i++){
+        float fi = float(i);
+        float hx = fi*7.3 + 0.8;
+        float len = 2.0 + 2.2*fract(fi*0.41);
+        float sway = sin(uTime*0.5 + fi*2.3)*0.2;
+        d = min(d, capsule(p, vec2(hx, 15.5), vec2(hx+sway, 15.5-len), 0.05));
       }
       float sil = smoothstep(0.2,-0.2,d);
       float fog = fbm(vec2(p.x*0.045 + uTime*0.014, p.y*0.09 - uTime*0.004));
@@ -280,6 +296,9 @@ const LAYER_FS = /* glsl */`#version 300 es
       float a = sil*0.97;
       // fog banks drift through, in front of the silhouettes
       float bank = smoothstep(0.55, 0.85, fog) * 0.16;
+      // height mist pooling low (Emberwick composite height-fog, cheap cut)
+      float lowMist = smoothstep(2.4, 0.1, p.y) * smoothstep(0.42, 0.72, fog) * 0.20;
+      bank = max(bank, lowMist);
       col = mix(col, uPal[2], bank);
       a = max(a, bank);
       oColor = vec4(col, a);
@@ -288,9 +307,9 @@ const LAYER_FS = /* glsl */`#version 300 es
       vec2 uv = vClip*0.5+0.5;
       vec2 p = vec2(uv.x*uView.x + uCam.x*1.12, uv.y*uView.y);
       float d = 1e5;
-      for (int i=0;i<7;i++){
+      for (int i=0;i<10;i++){
         float fi = float(i);
-        float vx = (0.04 + 0.145*fi + 0.03*sin(fi*5.3)) * uView.x + uCam.x*1.12;
+        float vx = (0.04 + 0.105*fi + 0.03*sin(fi*5.3)) * uView.x + uCam.x*1.12;
         float len = uView.y * (0.16 + 0.13*fract(fi*0.37));
         float sway = sin(uTime*0.6 + fi*1.9 + p.y*0.4)*0.14;
         float dd = capsule(p, vec2(vx, uView.y+0.5), vec2(vx+sway, uView.y-len), 0.085 + 0.03*sin(fi*7.0));
@@ -330,6 +349,33 @@ const SOLID_FS = /* glsl */`#version 300 es
     vec2 p = floor(vW*7.0)/7.0;             // pixel-grid quantise = native pixels
     float top = vRect.y + vRect.w;
     float depthBelow = top - vW.y;
+    /* platform skirt: hanging roots below the slab — Emberwick's strand/drip
+       dressing generators (game/materials/common.js) re-expressed in-shader:
+       seeded per-column strands with ragged lip, sway and pale tips */
+    if (vKind > 0.5 && depthBelow > 0.55) {
+      float sy = depthBelow - 0.55;
+      float seed = vRect.x*13.7;
+      float swx = vW.x + sin(uTime*0.7 + seed + sy*2.5)*0.035*sy;
+      float cellX = floor(swx*7.0);
+      float h1 = hash21(vec2(cellX, seed));
+      float h2 = hash21(vec2(cellX, seed+31.0));
+      float h3 = hash21(vec2(cellX, seed+57.0));
+      float lip = 0.07 + 0.13*h3;
+      vec3 scol;
+      if (sy < lip) {
+        scol = uPal[5]*0.5;
+      } else {
+        if (h1 > 0.52) discard;                    // air between strands
+        float len = 0.35 + 1.15*h2;
+        if (sy > len) discard;
+        float tip = smoothstep(len-0.22, len, sy);
+        scol = mix(uPal[5]*0.72, uPal[4]*1.15, tip);
+        scol *= 0.8 + 0.2*h3;
+      }
+      scol = lampLight(vW, scol, 0.45);
+      oColor = vec4(scol, 1.0);
+      return;
+    }
     vec3 col = uPal[5];
     // earthy body: vertical streaks + speckle
     float streak = vnoise(vec2(p.x*7.0, p.y*0.7));
@@ -345,8 +391,11 @@ const SOLID_FS = /* glsl */`#version 300 es
     float mossN = vnoise(p*vec2(9.0, 26.0));
     col = mix(col, uPal[6]*(0.55+0.5*mossN), crust*0.85);
     if (depthBelow < 0.14) col += uPal[6]*0.35*(0.5+0.5*sin(p.x*22.0)); // bright rim line
-    // platform underside: hanging root drips
-    if (vKind > 0.5 && depthBelow > vRect.w - 0.02) { /* below slab handled by extended quad */ }
+    // chamfer AO (Emberwick bake.js distance field, approximated per-pixel):
+    // darken toward the nearest surface edge so slabs sit IN the world
+    float edgeD = min(vW.x - vRect.x, vRect.x + vRect.z - vW.x);
+    float chamf = min(depthBelow, max(edgeD, 0.0));
+    col *= 1.0 - 0.20*(1.0 - smoothstep(0.0, 0.55, chamf)) * smoothstep(1.3, 0.35, depthBelow);
     col = lampLight(vW, col, 0.5);
     // darken with depth underground
     col *= clamp(1.0 - depthBelow*0.045, 0.35, 1.0);
@@ -705,7 +754,7 @@ function setInstAttribs(prog, spec){ // spec: [loc, size, offsetFloats]
 /* terrain instances: grounds + platforms (platforms get a hanging-root skirt) */
 const solidItems = [];
 for (const [a,b,h] of GROUND) solidItems.push({ rect:[a,-6,b-a,h+6], kind:0 });
-for (const [cx,ty,w] of PLATFORMS) solidItems.push({ rect:[cx-w/2, ty-0.55, w, 0.55], kind:1 });
+for (const [cx,ty,w] of PLATFORMS) solidItems.push({ rect:[cx-w/2, ty-2.05, w, 2.05], kind:1 }); // slab (top 0.55) + hanging-root skirt below
 const solidGeo = instanced(progSolid, solidItems, 5, (d,o,it)=>{ d.set(it.rect,o); d[o+4]=it.kind; });
 setInstAttribs(progSolid, { stride:5, attrs:[['aRect',4,0],['aKind',1,4]] });
 
