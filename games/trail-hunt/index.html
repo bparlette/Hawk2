@@ -1,0 +1,964 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>TRAIL HUNT — an Oregon Trail hunt in the autumn woods</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#2a1d10;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;font-family:Georgia,'Times New Roman',serif}
+  #game{position:fixed;inset:0;display:block}
+  /* ---------- HUD (icons + numbers only) ---------- */
+  #hud{position:fixed;top:0;left:0;right:0;z-index:1250;display:none;justify-content:space-between;align-items:flex-start;padding:calc(8px + env(safe-area-inset-top)) 10px 0;pointer-events:none;color:#fff8e7;text-shadow:0 1px 3px rgba(30,15,0,.85);font-family:ui-monospace,Menlo,monospace}
+  .hudbox{background:rgba(43,28,12,.55);border:1px solid rgba(255,230,170,.35);border-radius:8px;padding:4px 9px;font-size:15px;letter-spacing:.5px;white-space:nowrap}
+  .hudbox small{display:block;font-size:9px;letter-spacing:2px;opacity:.75;text-align:center}
+  #sunbox{text-align:center;min-width:104px}
+  #sunbar{height:5px;background:rgba(255,255,255,.22);border-radius:3px;margin-top:4px;overflow:hidden}
+  #sunfill{height:100%;width:100%;background:linear-gradient(90deg,#ffd76a,#ff9a3c,#b5533c);border-radius:3px}
+  #carry{position:fixed;left:10px;bottom:calc(12px + env(safe-area-inset-bottom));z-index:1250;display:none;background:rgba(43,28,12,.55);border:1px solid rgba(255,230,170,.35);border-radius:8px;padding:4px 9px;color:#fff8e7;text-shadow:0 1px 3px rgba(30,15,0,.85);font-family:ui-monospace,Menlo,monospace;font-size:15px;pointer-events:none}
+  #carry small{font-size:9px;letter-spacing:2px;opacity:.75}
+  #carrybar{height:5px;background:rgba(255,255,255,.22);border-radius:3px;margin-top:3px;width:104px;overflow:hidden}
+  #carryfill{height:100%;width:0%;background:#e8b34b;border-radius:3px}
+  /* ---------- overlays ---------- */
+  .veil{position:fixed;inset:0;z-index:1300;display:flex;align-items:center;justify-content:center;background:rgba(24,14,4,.45)}
+  .panel{background:linear-gradient(180deg,#f3e5c3,#e7d3a4);color:#3a2410;border:3px solid #6d4c26;border-radius:10px;box-shadow:0 12px 44px rgba(0,0,0,.55), inset 0 0 0 2px #fbf2d5;max-width:min(88vw,380px);padding:22px 24px 20px;text-align:center}
+  .panel h1{margin:0 0 2px;font-size:34px;letter-spacing:3px;color:#5a3410}
+  .panel h2{margin:0 0 10px;font-size:21px;letter-spacing:1px;color:#5a3410}
+  .panel .sub{font-style:italic;font-size:13.5px;color:#7a5a30;margin-bottom:12px}
+  .panel p{font-size:14.5px;line-height:1.45;margin:6px 0}
+  .panel .got{font-size:19px;font-weight:bold;color:#4a2a08}
+  .panel .fine{font-size:12px;color:#8a6a3d;font-style:italic;margin-top:10px}
+  .btn{pointer-events:auto;cursor:pointer;margin-top:14px;background:#6d4c26;color:#fdf3d0;border:2px solid #4a2f12;border-radius:8px;font-family:Georgia,serif;font-size:17px;letter-spacing:1.5px;padding:11px 26px;box-shadow:0 3px 0 #4a2f12}
+  .btn:active{transform:translateY(2px);box-shadow:0 1px 0 #4a2f12}
+  #endveil{display:none}
+  .tally{display:inline-block;text-align:left;font-size:14px;line-height:1.5;margin-top:4px}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud">
+  <div class="hudbox"><small>AMMO</small><span id="h-ammo">40</span></div>
+  <div class="hudbox" id="sunbox"><small>SUN</small><span id="h-time">3:00</span><div id="sunbar"><div id="sunfill"></div></div></div>
+  <div class="hudbox"><small>BANKED</small><span id="h-bank">0</span> lb</div>
+</div>
+<div id="carry"><small>CARRYING</small> <span id="h-carry">0</span>/200 lb<div id="carrybar"><div id="carryfill"></div></div></div>
+
+<div class="veil" id="titleveil">
+  <div class="panel">
+    <h1>TRAIL HUNT</h1>
+    <div class="sub">an Oregon Trail hunt in the autumn woods</div>
+    <p>Your wagon waits on the path. Take your rifle into the clearing and bring back meat before the sun sets.</p>
+    <p>Left thumb to walk &nbsp;·&nbsp; <b>FIRE</b> to shoot<br>
+    Walk over game to pick it up — you can carry <b>200 lb</b>.<br>
+    Drop it off at the wagon to bank it.</p>
+    <p>Squirrel 1 lb · Rabbit 3 lb · Deer 60 lb<br>Elk 160 lb · Bear 250 lb — <i>mind the bear.</i></p>
+    <button class="btn" id="startbtn">START HUNT</button>
+    <div class="fine">Every leaf, shadow and note of music is generated in code —<br>after Peter Dedene's procedural autumn.</div>
+  </div>
+</div>
+
+<div class="veil" id="endveil">
+  <div class="panel">
+    <h2 id="endtitle">THE SUN HAS SET</h2>
+    <p class="got" id="endgot">You got 0 pounds of food.</p>
+    <div class="tally" id="endtally"></div>
+    <p class="fine" id="endnote"></p>
+    <button class="btn" id="againbtn">HUNT AGAIN</button>
+  </div>
+</div>
+
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+/* ================================================================
+   TRAIL HUNT — Oregon Trail hunting in a procedural autumn wood.
+   All art drawn in code on canvas; all music/SFX synthesized with
+   WebAudio. No external assets. Style after @dedene's procedural
+   autumn scene: top-down, dappled canopies, long raking shadows.
+   ================================================================ */
+
+/* ---------------- utils ---------------- */
+const clamp=(v,a,b)=>v<a?a:v>b?b:v;
+const lerp=(a,b,t)=>a+(b-a)*t;
+const dist2=(x1,y1,x2,y2)=>{const dx=x2-x1,dy=y2-y1;return dx*dx+dy*dy;};
+function mulberry(seed){let a=seed>>>0;return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+let R = Math.random;
+const rr=(a,b)=>a+R()*(b-a);
+const pick=arr=>arr[Math.floor(R()*arr.length)%arr.length];
+
+/* ---------------- audio (all synthesized) ---------------- */
+const AUD = { ctx:null, master:null, musicOn:false, step:0, nextT:0, timer:null };
+try{ if (navigator.audioSession) navigator.audioSession.type='playback'; }catch(e){}
+function audInit(){
+  try{
+    if (!AUD.ctx){
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      AUD.ctx = new AC();
+      AUD.master = AUD.ctx.createGain(); AUD.master.gain.value = 0.9;
+      AUD.master.connect(AUD.ctx.destination);
+      // 1-sample silent buffer unlock (iOS)
+      const b = AUD.ctx.createBuffer(1,1,22050), s = AUD.ctx.createBufferSource();
+      s.buffer=b; s.connect(AUD.ctx.destination); s.start(0);
+      startWind();
+    }
+    if (AUD.ctx.state==='suspended') AUD.ctx.resume();
+    if (!AUD.musicOn){ AUD.musicOn=true; AUD.step=0; AUD.nextT=AUD.ctx.currentTime+0.1; AUD.timer=setInterval(musicTick,120); }
+  }catch(e){ /* failure mode is silence */ }
+}
+addEventListener('pointerdown', audInit);
+addEventListener('touchend', audInit);
+addEventListener('keydown', audInit);
+document.addEventListener('visibilitychange', ()=>{ try{ if(!document.hidden && AUD.ctx && AUD.ctx.state==='suspended') AUD.ctx.resume(); }catch(e){} });
+
+function env(g,t0,a,peak,dur){ g.gain.setValueAtTime(0.0001,t0); g.gain.linearRampToValueAtTime(peak,t0+a); g.gain.exponentialRampToValueAtTime(0.0001,t0+dur); }
+function tone(freq,type,peak,dur,slideTo,delay=0){
+  if(!AUD.ctx) return;
+  try{
+    const t0=AUD.ctx.currentTime+delay, o=AUD.ctx.createOscillator(), g=AUD.ctx.createGain();
+    o.type=type; o.frequency.setValueAtTime(freq,t0);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo,t0+dur);
+    env(g,t0,0.008,peak,dur); o.connect(g); g.connect(AUD.master); o.start(t0); o.stop(t0+dur+0.05);
+  }catch(e){}
+}
+function noiseBurst(dur,peak,fFrom,fTo,delay=0,type='bandpass'){
+  if(!AUD.ctx) return;
+  try{
+    const t0=AUD.ctx.currentTime+delay, len=Math.max(1,(dur*AUD.ctx.sampleRate)|0);
+    const buf=AUD.ctx.createBuffer(1,len,AUD.ctx.sampleRate), d=buf.getChannelData(0);
+    for(let i=0;i<len;i++) d[i]=Math.random()*2-1;
+    const src=AUD.ctx.createBufferSource(); src.buffer=buf;
+    const f=AUD.ctx.createBiquadFilter(); f.type=type; f.frequency.setValueAtTime(fFrom,t0);
+    f.frequency.exponentialRampToValueAtTime(Math.max(30,fTo),t0+dur); f.Q.value=0.8;
+    const g=AUD.ctx.createGain(); env(g,t0,0.004,peak,dur);
+    src.connect(f); f.connect(g); g.connect(AUD.master); src.start(t0);
+  }catch(e){}
+}
+function startWind(){ // soft leaf-rustle bed
+  try{
+    const len=2*AUD.ctx.sampleRate, buf=AUD.ctx.createBuffer(1,len,AUD.ctx.sampleRate), d=buf.getChannelData(0);
+    let last=0; for(let i=0;i<len;i++){ const w=Math.random()*2-1; last=(last+0.02*w)/1.02; d[i]=last*3.2; }
+    const src=AUD.ctx.createBufferSource(); src.buffer=buf; src.loop=true;
+    const f=AUD.ctx.createBiquadFilter(); f.type='bandpass'; f.frequency.value=520; f.Q.value=0.45;
+    const g=AUD.ctx.createGain(); g.gain.value=0.016;
+    const lfo=AUD.ctx.createOscillator(), lg=AUD.ctx.createGain();
+    lfo.frequency.value=0.13; lg.gain.value=0.008; lfo.connect(lg); lg.connect(g.gain);
+    src.connect(f); f.connect(g); g.connect(AUD.master); src.start(); lfo.start();
+  }catch(e){}
+}
+/* gentle folk loop: D major pentatonic plucks over D–Bm–G–A pads */
+const MEL=[0,-1,2,-1, 4,-1,2,1, 0,-1,-1,2, -1,-1,1,-1, 0,-1,2,-1, 4,5,4,2, 1,-1,2,-1, -1,-1,-1,-1];
+const SCALE=[293.66,329.63,369.99,440.0,493.88,587.33];
+const CHORDS=[[146.83,220.0,293.66],[123.47,185.0,246.94],[196.0,246.94,293.66],[220.0,277.18,329.63]];
+function pluck(freq,t0,peak){
+  try{
+    const o=AUD.ctx.createOscillator(), g=AUD.ctx.createGain(), f=AUD.ctx.createBiquadFilter();
+    o.type='triangle'; o.frequency.value=freq; f.type='lowpass'; f.frequency.value=2100;
+    g.gain.setValueAtTime(0.0001,t0); g.gain.linearRampToValueAtTime(peak,t0+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+0.55);
+    o.connect(f); f.connect(g); g.connect(AUD.master); o.start(t0); o.stop(t0+0.6);
+  }catch(e){}
+}
+function pad(freqs,t0,dur){
+  try{
+    for(const fq of freqs){
+      const o=AUD.ctx.createOscillator(), g=AUD.ctx.createGain();
+      o.type='sine'; o.frequency.value=fq;
+      g.gain.setValueAtTime(0.0001,t0); g.gain.linearRampToValueAtTime(0.020,t0+dur*0.3);
+      g.gain.linearRampToValueAtTime(0.0001,t0+dur);
+      o.connect(g); g.connect(AUD.master); o.start(t0); o.stop(t0+dur+0.05);
+    }
+  }catch(e){}
+}
+function musicTick(){
+  if(!AUD.ctx || G.state!=='hunt'){ return; }
+  try{
+    const SPB=0.40; // eighth-note slot
+    while(AUD.nextT < AUD.ctx.currentTime + 0.28){
+      const s=AUD.step, bar=(s/8)|0;
+      if (s%8===0) pad(CHORDS[bar%4], AUD.nextT, SPB*8);
+      const m=MEL[s%32];
+      if (m>=0) pluck(SCALE[m], AUD.nextT, 0.055);
+      if (s%16===8) pluck(SCALE[0]/2, AUD.nextT, 0.03); // soft bass heartbeat
+      AUD.nextT+=SPB; AUD.step++;
+    }
+  }catch(e){}
+}
+const SFX = {
+  shot(){ noiseBurst(0.16,0.50,3200,300); tone(130,'sine',0.35,0.14,42); noiseBurst(0.05,0.3,5000,2000,0,'highpass'); },
+  hit(){ tone(170,'sine',0.30,0.11,64); noiseBurst(0.06,0.16,700,240); },
+  pickup(){ tone(620,'square',0.05,0.07,880); },
+  bank(){ [523.25,659.25,783.99].forEach((f,i)=>tone(f,'sine',0.12,0.34,null,i*0.07)); noiseBurst(0.2,0.03,3000,1200,0.02); },
+  full(){ tone(220,'square',0.05,0.09,190); },
+  growl(){ tone(72,'sawtooth',0.16,0.7,55); tone(58,'sawtooth',0.12,0.7,47,0.05); noiseBurst(0.5,0.05,300,140,0); },
+  caught(){ tone(196,'sine',0.3,0.5,49); noiseBurst(0.4,0.3,900,150); },
+  click(){ tone(740,'sine',0.06,0.05); },
+};
+
+/* ---------------- world ---------------- */
+const VW = 432;                 // world width in units (1 unit = 1 scene px)
+let VH = 768;                   // world height, adapts to screen aspect
+const SUN = { x: 0.93, y: 0.36 };  // shadow direction (low sun, raking right-down)
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const scene = document.createElement('canvas');       // low-res scene, upscaled = pixel look
+const sctx = scene.getContext('2d');
+let DPR = 1, SC = 1;
+
+const G = {
+  state:'title', time:0, timeLeft:180, bullets:40, shots:0, hits:0,
+  carry:0, banked:0, kills:{}, killCount:0, lostCarry:false,
+  spawnT:1.2, shake:0, flash:0, endReason:'',
+};
+const hunter = { x:VW/2, y:0, vx:0, vy:0, face:-Math.PI/2, moving:false, stride:0, cool:0 };
+let trees=[], lamps=[], benches=[], pathPts=[], wagon={x:0,y:0}, bankPt={x:0,y:0};
+let dappleSpots=[]; // warm sun patches through canopy gaps, shimmer subtly
+const dappleSprite=(()=>{ const c=document.createElement('canvas'); c.width=c.height=64;
+  const g=c.getContext('2d'); const gr=g.createRadialGradient(32,32,0,32,32,32);
+  gr.addColorStop(0,'rgba(255,233,170,0.85)'); gr.addColorStop(0.55,'rgba(255,220,140,0.35)'); gr.addColorStop(1,'rgba(255,220,140,0)');
+  g.fillStyle=gr; g.fillRect(0,0,64,64); return c; })();
+let animals=[], bulletsFly=[], meats=[], popups=[], parts=[], leaves=[];
+let groundStages=[]; // 3 prerendered light stages
+
+const TREE_FAMS = [
+  { name:'gold',  shades:['#caa14a','#bd9038','#dcbc6d','#a87e2c','#e8d189'], speck:'#8a6524', hi:'#f4e3a1' },
+  { name:'rust',  shades:['#c4703a','#b25f2c','#d98d52','#9c4e22','#e8a468'], speck:'#7e3d18', hi:'#f2bc85' },
+  { name:'sage',  shades:['#969c60','#858a4e','#adb27c','#747a42','#c0c491'], speck:'#5d6336', hi:'#d6daa8' },
+  { name:'cream', shades:['#dfd096','#d0ba77','#eee0ae','#bda55f','#f6ecc2'], speck:'#a08c4c', hi:'#fdf6d0' },
+];
+
+function catmull(pts, samples){
+  const out=[]; const P=[pts[0],...pts,pts[pts.length-1]];
+  for(let i=1;i<P.length-2;i++){
+    for(let j=0;j<samples;j++){
+      const t=j/samples, t2=t*t, t3=t2*t;
+      const f=(a,b,c,d)=>0.5*((2*b)+(-a+c)*t+(2*a-5*b+4*c-d)*t2+(-a+3*b-3*c+d)*t3);
+      out.push({ x:f(P[i-1].x,P[i].x,P[i+1].x,P[i+2].x), y:f(P[i-1].y,P[i].y,P[i+1].y,P[i+2].y) });
+    }
+  }
+  out.push({...pts[pts.length-1]});
+  return out;
+}
+
+function genWorld(seed){
+  R = mulberry(seed);
+  trees=[]; lamps=[]; benches=[];
+  // winding gravel path: wagon at the bottom, path wanders up through the clearing
+  const cx = VW*0.47;
+  pathPts = catmull([
+    {x:cx+6, y:VH+26}, {x:cx-8, y:VH*0.86}, {x:cx+26, y:VH*0.70}, {x:cx-30, y:VH*0.54},
+    {x:cx+20, y:VH*0.38}, {x:cx-18, y:VH*0.22}, {x:cx+10, y:VH*0.08}, {x:cx-4, y:-26},
+  ], 14);
+  wagon = { x: pathPts[2].x, y: VH-44 };
+  bankPt = { x: wagon.x, y: wagon.y-34 };
+  // trees: dense treeline ring + a few lone trees at the clearing's shoulders
+  const clearRx=168, clearRy=VH*0.335, ccx=VW/2, ccy=VH*0.47;
+  function inClearing(x,y,pad=0){
+    const dx=(x-ccx)/(clearRx+pad), dy=(y-ccy)/(clearRy+pad);
+    return dx*dx+dy*dy < 1;
+  }
+  let guard=0;
+  while (trees.length < 64 && guard++ < 900){
+    const x=rr(-16,VW+16), y=rr(-16,VH+10);
+    if (inClearing(x,y,-6)) continue;
+    if (dist2(x,y,wagon.x,wagon.y) < 52*52) continue;
+    if (trees.some(t=>dist2(x,y,t.x,t.y) < 34*34)) continue;
+    trees.push({ x, y, r:rr(25,50), fam:pick(TREE_FAMS), seed:R()*1e9, sway:rr(0,6.28) });
+  }
+  // lone shoulder trees (their shadows rake across the grass)
+  for (const [fx,fy] of [[0.13,0.30],[0.88,0.42],[0.10,0.62],[0.90,0.74],[0.84,0.14]]){
+    trees.push({ x:VW*fx+rr(-8,8), y:VH*fy+rr(-8,8), r:rr(30,44), fam:pick(TREE_FAMS), seed:R()*1e9, sway:rr(0,6.28) });
+  }
+  trees.sort((a,b)=>a.y-b.y);
+  // dappled light: sun patches on the ground inside each canopy's shadow field,
+  // biased to the sun side where gaps let the light through
+  dappleSpots=[];
+  for (const t of trees){
+    const n=2+((R()*3)|0);
+    for (let i=0;i<n;i++){
+      const a=rr(0,6.283), d=t.r*rr(0.35,1.25);
+      dappleSpots.push({ x:t.x+Math.cos(a)*d - SUN.x*t.r*0.3, y:t.y+Math.sin(a)*d*0.85 - SUN.y*t.r*0.3,
+        r:rr(7,17), ph:rr(0,6.28), sp:rr(0.5,1.1) });
+    }
+  }
+  // benches + lampposts along the path, like the reference park
+  for (const [idx,side] of [[16,-1],[38,1],[62,-1],[86,1]]){
+    const p=pathPts[Math.min(idx,pathPts.length-1)], q=pathPts[Math.min(idx+2,pathPts.length-1)];
+    const dx=q.x-p.x, dy=q.y-p.y, L=Math.hypot(dx,dy)||1, nx=-dy/L, ny=dx/L;
+    const bx=p.x+nx*side*30, by=p.y+ny*side*30;
+    if (side<0) benches.push({x:bx,y:by,ang:Math.atan2(dy,dx)}); else lamps.push({x:bx,y:by});
+  }
+  R = Math.random;
+}
+
+/* ----- ground + scenery prerender, one canvas per light stage ----- */
+function drawCanopyShadow(g,t,lenMul,alpha){
+  const ox=SUN.x*t.r*1.15*lenMul, oy=SUN.y*t.r*1.15*lenMul;
+  // far soft mass — the big raking shadow body of the reference
+  const gr=g.createRadialGradient(t.x+ox*1.7,t.y+oy*1.7,0,t.x+ox*1.7,t.y+oy*1.7,t.r*1.95);
+  gr.addColorStop(0,`rgba(74,70,102,${alpha*0.55})`); gr.addColorStop(1,'rgba(74,70,102,0)');
+  g.fillStyle=gr; g.fillRect(t.x+ox*1.7-t.r*2, t.y+oy*1.7-t.r*2, t.r*4, t.r*4);
+  // soft halo pass first (feathered edge), then the denser dapple core
+  g.fillStyle=`rgba(74,70,102,${alpha*0.4})`;
+  for (const [fx,fy,fr] of [[0,0,1.22],[0.35,0.2,0.9],[-0.3,0.28,0.84],[0.1,-0.34,0.78]]){
+    g.beginPath(); g.ellipse(t.x+ox+t.r*fx, t.y+oy+t.r*fy, t.r*fr, t.r*fr*0.82, 0.3, 0, 6.29); g.fill();
+  }
+  g.fillStyle=`rgba(74,70,102,${alpha})`;
+  for (const [fx,fy,fr] of [[0,0,1],[0.35,0.2,0.72],[-0.3,0.28,0.66],[0.1,-0.34,0.6],[-0.42,-0.14,0.55]]){
+    g.beginPath(); g.ellipse(t.x+ox+t.r*fx, t.y+oy+t.r*fy, t.r*fr, t.r*fr*0.82, 0.3, 0, 6.29); g.fill();
+  }
+}
+function drawCanopy(g,t,time){
+  const rnd=mulberry(t.seed);
+  // trunk + root flare
+  g.fillStyle='#5d4026';
+  g.fillRect(t.x-2, t.y-3, 4, 9);
+  g.fillRect(t.x-4, t.y+3, 8, 3);
+  // dappled canopy: many small overlapping blobs in family shades
+  const n = 52;
+  for (let i=0;i<n;i++){
+    const a=rnd()*6.283, d=Math.pow(rnd(),0.6)*t.r*0.86;
+    const x=t.x+Math.cos(a)*d, y=t.y+Math.sin(a)*d*0.86 - 3;
+    const rad=3+rnd()*t.r*0.24;
+    g.fillStyle=t.fam.shades[(rnd()*t.fam.shades.length)|0];
+    g.beginPath(); g.arc(x,y,rad,0,6.29); g.fill();
+  }
+  // dark speckles (shadowed leaf clusters)
+  g.fillStyle=t.fam.speck;
+  for (let i=0;i<26;i++){
+    const a=rnd()*6.283, d=Math.pow(rnd(),0.7)*t.r*0.8;
+    g.globalAlpha=0.35+rnd()*0.3;
+    g.fillRect(t.x+Math.cos(a)*d-1.5, t.y+Math.sin(a)*d*0.86-4, 3, 2.4);
+  }
+  g.globalAlpha=1;
+  // sun-kissed highlights on the upper-left rim
+  g.fillStyle=t.fam.hi;
+  for (let i=0;i<15;i++){
+    const a=2.4+rnd()*1.6, d=t.r*(0.55+rnd()*0.35);
+    g.globalAlpha=0.5+rnd()*0.4;
+    g.beginPath(); g.arc(t.x+Math.cos(a)*d, t.y+Math.sin(a)*d*0.86-4, 1.4+rnd()*1.8, 0, 6.29); g.fill();
+  }
+  g.globalAlpha=1;
+}
+function drawBench(g,b){
+  g.save(); g.translate(b.x,b.y); g.rotate(b.ang);
+  g.fillStyle='rgba(74,70,102,0.35)'; g.fillRect(-9+5,-4+4,18,7); // shadow
+  g.fillStyle='#6e4f2c';
+  g.fillRect(-10,-5,20,3); g.fillRect(-10,-1,20,3); g.fillRect(-10,3,20,3);
+  g.fillStyle='#54391d'; g.fillRect(-9,-5,2.4,11); g.fillRect(6.6,-5,2.4,11);
+  g.fillStyle='rgba(255,235,190,0.25)'; g.fillRect(-10,-5,20,1);
+  g.restore();
+}
+function drawLampPost(g,l){
+  g.strokeStyle='rgba(74,70,102,0.4)'; g.lineWidth=1.6; // long thin shadow
+  g.beginPath(); g.moveTo(l.x,l.y); g.lineTo(l.x+SUN.x*46,l.y+SUN.y*46); g.stroke();
+  g.fillStyle='#2e2c33'; g.fillRect(l.x-1,l.y-13,2,13);
+  g.beginPath(); g.arc(l.x,l.y-1,2.6,0,6.29); g.fill();
+  g.fillStyle='#3c3a44'; g.beginPath(); g.arc(l.x,l.y-14,3,0,6.29); g.fill();
+  g.fillStyle='#ffe9a8'; g.beginPath(); g.arc(l.x,l.y-14,1.5,0,6.29); g.fill();
+}
+function drawWagon(g){
+  const {x,y}=wagon;
+  g.fillStyle='rgba(74,70,102,0.38)';
+  g.beginPath(); g.ellipse(x+SUN.x*22, y+SUN.y*22, 30, 15, 0.2, 0, 6.29); g.fill();
+  // wheels
+  g.fillStyle='#3d2812';
+  for (const [wx,wy] of [[-24,-11],[24,-11],[-24,12],[24,12]]){ g.beginPath(); g.arc(x+wx,y+wy,5.4,0,6.29); g.fill(); }
+  g.fillStyle='#8a6238';
+  for (const [wx,wy] of [[-24,-11],[24,-11],[-24,12],[24,12]]){ g.beginPath(); g.arc(x+wx,y+wy,2,0,6.29); g.fill(); }
+  // bed + planks
+  g.fillStyle='#8a6238'; g.fillRect(x-27,y-15,54,31);
+  g.strokeStyle='rgba(60,38,16,0.55)'; g.lineWidth=1;
+  for(let i=1;i<5;i++){ g.beginPath(); g.moveTo(x-27,y-15+i*6.2); g.lineTo(x+27,y-15+i*6.2); g.stroke(); }
+  // canvas bonnet (top-down: cream arch with rib shading)
+  g.fillStyle='#e9dfc6';
+  g.beginPath(); g.ellipse(x,y-1,23,13.5,0,0,6.29); g.fill();
+  g.strokeStyle='rgba(150,128,88,0.8)';
+  for (const off of [-14,-7,0,7,14]){ g.beginPath(); g.ellipse(x+off,y-1,3.4,12.6,0,0,6.29); g.stroke(); }
+  g.strokeStyle='#b39b6d'; g.beginPath(); g.ellipse(x,y-1,23,13.5,0,0,6.29); g.stroke();
+  g.fillStyle='rgba(120,90,50,0.35)'; g.beginPath(); g.ellipse(x,y+3.5,21,8,0,0,6.29); g.fill();
+  // tongue toward the trail
+  g.strokeStyle='#6e4f2c'; g.lineWidth=2.4;
+  g.beginPath(); g.moveTo(x-7,y+15); g.lineTo(x-11,y+27); g.moveTo(x+7,y+15); g.lineTo(x+11,y+27); g.stroke();
+}
+function renderGround(stage){ // stage 0..2 (afternoon → golden → dusk)
+  const c=document.createElement('canvas'); c.width=VW; c.height=VH;
+  const g=c.getContext('2d');
+  const rnd=mulberry(1234+stage);
+  const lenMul=[0.82,1.32,2.05][stage], shAlpha=[0.30,0.37,0.46][stage];
+  // base earth
+  g.fillStyle=['#c9a368','#c69c5c','#bd9054'][stage]; g.fillRect(0,0,VW,VH);
+  // broad soft patches
+  for (let i=0;i<30;i++){
+    const x=rnd()*VW, y=rnd()*VH, rad=36+rnd()*110;
+    const gr=g.createRadialGradient(x,y,0,x,y,rad);
+    const col=pick2(rnd,['189,148,87','212,175,116','195,159,95','183,143,82']);
+    gr.addColorStop(0,`rgba(${col},0.28)`); gr.addColorStop(1,`rgba(${col},0)`);
+    g.fillStyle=gr; g.fillRect(x-rad,y-rad,rad*2,rad*2);
+  }
+  // fine pixel grain
+  const grainCols=['#b78f52','#d8b57c','#a87f47','#e0c28a','#9c743f'];
+  for (let i=0;i<5600;i++){
+    g.fillStyle=grainCols[(rnd()*grainCols.length)|0]; g.globalAlpha=0.25+rnd()*0.4;
+    g.fillRect((rnd()*VW)|0,(rnd()*VH)|0,1.4,1.4);
+  }
+  g.globalAlpha=1;
+  // fallen-leaf litter
+  const litter=['#c96f35','#b85a28','#d9a84e','#a34d24','#caa14a'];
+  for (let i=0;i<620;i++){
+    g.fillStyle=litter[(rnd()*litter.length)|0]; g.globalAlpha=0.3+rnd()*0.45;
+    g.fillRect(rnd()*VW, rnd()*VH, 2, 1.3);
+  }
+  g.globalAlpha=1;
+  // grass tufts, denser away from the path
+  g.strokeStyle='#8b8a55'; g.lineWidth=1;
+  for (let i=0;i<300;i++){
+    const x=rnd()*VW, y=rnd()*VH; g.globalAlpha=0.35+rnd()*0.4;
+    g.beginPath(); g.moveTo(x,y); g.lineTo(x-1.6,y-2.6); g.moveTo(x,y); g.lineTo(x+0.4,y-3.1); g.moveTo(x,y); g.lineTo(x+1.8,y-2.2); g.stroke();
+  }
+  g.globalAlpha=1;
+  // gravel path (narrower, dustier than a road — broken pale gravel)
+  for (const p of pathPts){
+    g.fillStyle='#d5c9ab'; g.beginPath(); g.arc(p.x,p.y,12.5,0,6.29); g.fill();
+  }
+  for (const p of pathPts){
+    g.fillStyle='#e2d8bf'; g.beginPath(); g.arc(p.x,p.y,8.5,0,6.29); g.fill();
+  }
+  for (let i=0;i<1700;i++){ // stones + grit, spilling past the edges
+    const p=pathPts[(rnd()*pathPts.length)|0];
+    const a=rnd()*6.283, d=Math.pow(rnd(),0.55)*15;
+    g.fillStyle=pick2(rnd,['#c2b294','#b3a181','#d8cdb2','#9c8b6c','#c9bb9c','#8f7f5f']);
+    g.globalAlpha=0.45+rnd()*0.55; g.fillRect(p.x+Math.cos(a)*d, p.y+Math.sin(a)*d, 1.7, 1.4);
+  }
+  g.globalAlpha=1;
+  // worn dirt scuffs where feet and hooves cross
+  for (let i=0;i<16;i++){
+    const x=rnd()*VW, y=rnd()*VH, rad=8+rnd()*20;
+    const gr=g.createRadialGradient(x,y,0,x,y,rad);
+    gr.addColorStop(0,'rgba(150,116,70,0.30)'); gr.addColorStop(1,'rgba(150,116,70,0)');
+    g.fillStyle=gr; g.fillRect(x-rad,y-rad,rad*2,rad*2);
+  }
+  // tree shadows first (they rake across everything), then canopies
+  for (const t of trees) drawCanopyShadow(g,t,lenMul,shAlpha);
+  for (const b of benches) drawBench(g,b);
+  for (const l of lamps) drawLampPost(g,l);
+  for (const t of trees) drawCanopy(g,t,0);
+  drawWagon(g); // wagon sits in the clearing, above any canopy edge
+  return c;
+}
+function pick2(rnd,arr){ return arr[(rnd()*arr.length)|0]; }
+function buildGrounds(){ groundStages=[0,1,2].map(s=>renderGround(s)); }
+
+/* ---------------- animals ---------------- */
+const SPECIES = {
+  squirrel:{ lbs:1,  hp:1, r:6,  speed:52, flee:118, spook:30, w:0.30 },
+  rabbit:  { lbs:3,  hp:1, r:8,  speed:44, flee:104, spook:38, w:0.30 },
+  deer:    { lbs:60, hp:2, r:14, speed:40, flee:148, spook:52, w:0.24 },
+  elk:     { lbs:160,hp:3, r:18, speed:34, flee:122, spook:58, w:0.08 },
+  bear:    { lbs:250,hp:5, r:19, speed:30, flee:60,  spook:64, w:0.08 },
+};
+let animalSeq=0;
+function spawnAnimal(forceType){
+  let type=forceType;
+  if (!type){
+    let roll=R(), acc=0; type='squirrel';
+    for (const k in SPECIES){
+      if (k==='elk' && G.time<20) continue;
+      if (k==='bear' && (G.time<45 || animals.some(a=>a.type==='bear'))) continue;
+      acc+=SPECIES[k].w; if (roll<=acc){ type=k; break; }
+    }
+  }
+  const S=SPECIES[type];
+  // enter from a treeline edge, aim across the clearing
+  const edge=(R()*3)|0; // 0 left, 1 right, 2 top
+  let x,y,tx,ty;
+  if (edge===0){ x=-24; y=rr(VH*0.1,VH*0.8); tx=VW+30; ty=y+rr(-90,90); }
+  else if (edge===1){ x=VW+24; y=rr(VH*0.1,VH*0.8); tx=-30; ty=y+rr(-90,90); }
+  else { x=rr(VW*0.15,VW*0.85); y=-24; tx=x+rr(-70,70); ty=VH+30; }
+  animals.push({ id:++animalSeq, type, x, y, tx, ty, hp:S.hp, dir:Math.atan2(ty-y,tx-x),
+    state:'cross', phase:rr(0,6.28), pauseT:0, fleeT:0, grazeT:rr(1,3), zig:rr(0,6.28),
+    chargeCd:0, calmT:0, seed:rr(0,100) });
+}
+function animalSpeed(a){
+  const S=SPECIES[a.type];
+  if (a.state==='flee') return S.flee * (a.hp<S.hp?1.06:1);
+  if (a.state==='charge') return 102;
+  return S.speed;
+}
+function updateAnimal(a,dt){
+  const S=SPECIES[a.type];
+  a.phase += dt * (a.state==='cross'?7:13);
+  const hd = dist2(a.x,a.y,hunter.x,hunter.y);
+  // bear logic: wounded or approached → charge; calm down if hunter escapes
+  if (a.type==='bear'){
+    if (a.state!=='charge' && (a.hp<S.hp || hd < S.spook*S.spook) && a.chargeCd<=0){
+      a.state='charge'; a.calmT=0; SFX.growl(); addPopup(a.x,a.y-22,'!','#ffdf6b');
+    }
+    if (a.state==='charge'){
+      a.dir = Math.atan2(hunter.y-a.y, hunter.x-a.x);
+      if (hd > 150*150){ a.calmT+=dt; if (a.calmT>1.6){ a.state='cross'; a.chargeCd=5; } } else a.calmT=0;
+      if (hd < 15*15 && G.state==='hunt'){ endHunt('bear'); return; }
+    }
+    a.chargeCd-=dt;
+  } else if (a.state==='cross' && hd < S.spook*S.spook && a.type!=='squirrel'){
+    a.state='flee'; a.fleeT=1.4;
+  }
+  let sp = animalSpeed(a);
+  if (a.state==='flee'){
+    a.fleeT-=dt;
+    const away=Math.atan2(a.y-hunter.y, a.x-hunter.x);
+    a.dir = turnToward(a.dir, away, 5*dt);
+    if (a.fleeT<=0 && hd > 130*130) a.state='cross';
+  } else if (a.state==='cross'){
+    // graze pauses for deer/elk/bear
+    if ((a.type==='deer'||a.type==='elk'||a.type==='bear')){
+      a.grazeT-=dt;
+      if (a.pauseT>0){ a.pauseT-=dt; sp=0; if (a.pauseT<=0) a.grazeT=rr(1.4,3.4); }
+      else if (a.grazeT<=0){ a.pauseT=rr(0.7,1.8); }
+    }
+    const want=Math.atan2(a.ty-a.y, a.tx-a.x);
+    let wob = Math.sin(G.time*0.7 + a.seed)*0.35;
+    if (a.type==='rabbit') wob = Math.sin(G.time*2.6 + a.seed)*0.8;      // zigzag
+    if (a.type==='squirrel') wob = Math.sin(G.time*5.2 + a.seed)*1.0;   // darting
+    a.dir = turnToward(a.dir, want + wob, 3.2*dt);
+  }
+  // hop / dart gating
+  let gate=1;
+  if (a.type==='rabbit') gate = (Math.sin(a.phase*1.6)>0.25)?1:0.12;
+  if (a.type==='squirrel') gate = (Math.sin(a.phase*0.9 + a.seed)>0.1)?1.25:0.1;
+  a.x += Math.cos(a.dir)*sp*gate*dt;
+  a.y += Math.sin(a.dir)*sp*gate*dt;
+}
+function turnToward(cur,want,maxStep){
+  let d=want-cur;
+  while(d>Math.PI)d-=2*Math.PI; while(d<-Math.PI)d+=2*Math.PI;
+  return cur + clamp(d,-maxStep,maxStep);
+}
+function drawAnimalShadow(g,a,sunT){
+  const len=6+sunT*13, al=0.22+sunT*0.16;
+  g.fillStyle=`rgba(74,70,102,${al})`;
+  g.beginPath(); g.ellipse(a.x+SUN.x*len, a.y+SUN.y*len, SPECIES[a.type].r*0.95, SPECIES[a.type].r*0.6, 0.3, 0, 6.29); g.fill();
+}
+function legs(g,pts,ph,amp,col){
+  g.fillStyle=col;
+  for (let i=0;i<pts.length;i++){
+    const o=Math.sin(ph + (i%2?Math.PI:0) + (i>1?0.6:0))*amp;
+    g.fillRect(pts[i][0]-1.1, pts[i][1]+o-1.1, 2.2, 2.2);
+  }
+}
+function drawAnimal(g,a){
+  const S=SPECIES[a.type], t=G.time;
+  g.save(); g.translate(a.x,a.y); g.rotate(a.dir + Math.PI/2);
+  const moving = a.state!=='cross' || animalSpeed(a)>0;
+  const ph = a.phase;
+  if (a.type==='squirrel'){
+    g.strokeStyle='#a08b6f'; g.lineWidth=3.4; g.lineCap='round'; // plume tail
+    const tw=Math.sin(ph*0.9+a.seed)*2.4;
+    g.beginPath(); g.moveTo(0,4); g.quadraticCurveTo(tw,10,tw*1.6,14+Math.sin(t*3+a.seed)*1.4); g.stroke();
+    legs(g,[[-3.4,-2],[3.4,-2],[-3.4,3],[3.4,3]],ph,1.6,'#6d5b45');
+    g.fillStyle='#8a7a68'; g.beginPath(); g.ellipse(0,0,4.6,6.4,0,0,6.29); g.fill();
+    g.fillStyle='#776852'; g.beginPath(); g.arc(0,-5.6,3.1,0,6.29); g.fill();
+    g.fillStyle='#5d4c38'; g.fillRect(-2.6,-9.4,1.6,2.4); g.fillRect(1,-9.4,1.6,2.4);
+  } else if (a.type==='rabbit'){
+    const hop = Math.max(0, Math.sin(ph*1.6));
+    legs(g,[[-4,-1],[4,-1],[-4.4,4],[4.4,4]],ph,1.2,'#7d6f5c');
+    g.fillStyle='#9b8d7a'; g.beginPath(); g.ellipse(0,0,5.8,8.6,0,0,6.29); g.fill();
+    g.fillStyle='#efe9dc'; g.beginPath(); g.arc(0,7.6,2.2,0,6.29); g.fill(); // tail puff
+    g.fillStyle='#8d7d68'; g.beginPath(); g.arc(0,-7.4,4.1,0,6.29); g.fill();
+    g.fillStyle='#9b8d7a'; // long ears swept back
+    g.save(); g.rotate(-0.24-hop*0.14); g.beginPath(); g.ellipse(-2.2,-11.5,1.5,4.6,0,0,6.29); g.fill(); g.restore();
+    g.save(); g.rotate(0.24+hop*0.14); g.beginPath(); g.ellipse(2.2,-11.5,1.5,4.6,0,0,6.29); g.fill(); g.restore();
+    g.fillStyle='#c9a4a0'; g.fillRect(-2.7,-12.6,1,3.4); g.fillRect(1.7,-12.6,1,3.4);
+  } else if (a.type==='deer' || a.type==='elk'){
+    const elk = a.type==='elk';
+    const W = elk?13.5:10.5, L = elk?21:16.5;
+    const body = elk?'#7d5c38':'#b08a5a', dark = elk?'#634628':'#8f6c3e';
+    legs(g,[[-W*0.55,-L*0.32],[W*0.55,-L*0.32],[-W*0.55,L*0.34],[W*0.55,L*0.34]],ph,2.6, dark);
+    g.fillStyle=body; g.beginPath(); g.ellipse(0,0,W,L,0,0,6.29); g.fill();
+    g.fillStyle= elk?'#d8c49a':'#efe6d2'; // pale rump
+    g.beginPath(); g.ellipse(0,L*0.62,W*0.62,L*0.3,0,0,6.29); g.fill();
+    g.fillStyle='rgba(70,45,20,0.35)'; // flank shading
+    g.beginPath(); g.ellipse(W*0.3,L*0.1,W*0.5,L*0.6,0,0,6.29); g.fill();
+    const grazing = a.pauseT>0 && a.state==='cross';
+    const hy = grazing? -L*0.52 : -L*0.98, hr = elk?6:5;
+    g.strokeStyle=dark; g.lineWidth=elk?4.4:3.6; // neck
+    g.beginPath(); g.moveTo(0,-L*0.6); g.lineTo(0,hy+3); g.stroke();
+    g.fillStyle=body; g.beginPath(); g.arc(0,hy,hr,0,6.29); g.fill();
+    g.fillStyle=dark; g.beginPath(); g.ellipse(0,hy-hr*0.8,2.1,3.1,0,0,6.29); g.fill(); // snout
+    g.fillStyle=body; // ears
+    g.beginPath(); g.ellipse(-hr-1.4,hy+1,2.6,1.5,-0.6,0,6.29); g.fill();
+    g.beginPath(); g.ellipse(hr+1.4,hy+1,2.6,1.5,0.6,0,6.29); g.fill();
+    // antlers (bucks)
+    if (a.seed%2.7<1.7){
+      g.strokeStyle='#5d4023'; g.lineWidth=1.7; g.lineCap='round';
+      const sp = elk?11:7.5, hh = elk?13:8.5;
+      for (const sgn of [-1,1]){
+        g.beginPath(); g.moveTo(sgn*2.4,hy-2);
+        g.quadraticCurveTo(sgn*sp*0.7, hy-hh*0.6, sgn*sp, hy-hh);
+        g.moveTo(sgn*sp*0.55, hy-hh*0.5); g.lineTo(sgn*sp*0.8, hy-hh*0.95);
+        if (elk){ g.moveTo(sgn*sp*0.3, hy-hh*0.3); g.lineTo(sgn*sp*0.42, hy-hh*0.8); }
+        g.stroke();
+      }
+    }
+    g.fillStyle='#efe6d2'; g.fillRect(-1.3,L*0.86,2.6,3.4); // tail
+  } else if (a.type==='bear'){
+    const sway = Math.sin(ph*0.55)*0.045;
+    g.rotate(sway);
+    legs(g,[[-10,-8],[10,-8],[-10.6,9],[10.6,9]],ph,2.2,'#3a2817');
+    g.fillStyle='#4f3a28'; g.beginPath(); g.ellipse(0,0,14.5,19.5,0,0,6.29); g.fill();
+    g.fillStyle='#5d4530'; g.beginPath(); g.arc(0,-6,10.5,0,6.29); g.fill(); // shoulder hump
+    g.fillStyle='#463322'; g.beginPath(); g.arc(0,-17.5,7.4,0,6.29); g.fill(); // head
+    g.fillStyle='#6b5238'; g.beginPath(); g.ellipse(0,-23,3.6,3,0,0,6.29); g.fill(); // snout
+    g.fillStyle='#463322';
+    g.beginPath(); g.arc(-5.6,-22.6,2.5,0,6.29); g.fill();
+    g.beginPath(); g.arc(5.6,-22.6,2.5,0,6.29); g.fill();
+    if (a.state==='charge'){ g.fillStyle='#ffdf6b'; g.fillRect(-3.4,-20.4,1.7,1.7); g.fillRect(1.7,-20.4,1.7,1.7); }
+  }
+  g.restore();
+  // wound marks
+  if (a.hp < S.hp){
+    g.fillStyle='rgba(140,40,28,0.85)';
+    for (let i=0;i<S.hp-a.hp;i++){ g.beginPath(); g.arc(a.x+((a.seed*(i+3))%9)-4, a.y+((a.seed*(i+7))%9)-4, 1.8, 0, 6.29); g.fill(); }
+  }
+}
+function drawMeat(g,m){
+  g.save(); g.translate(m.x,m.y); g.rotate(m.ang);
+  g.fillStyle='rgba(74,70,102,0.3)'; g.beginPath(); g.ellipse(3,4,m.r,m.r*0.6,0.3,0,6.29); g.fill();
+  const col = { squirrel:'#8a7a68', rabbit:'#9b8d7a', deer:'#a37c4c', elk:'#755631', bear:'#463322' }[m.type];
+  g.fillStyle=col; g.beginPath(); g.ellipse(0,0,m.r,m.r*0.62,0,0,6.29); g.fill();
+  g.fillStyle='rgba(60,35,18,0.5)'; g.fillRect(-m.r*0.7,-1,m.r*0.5,2); g.fillRect(m.r*0.3,-1,m.r*0.5,2); // stiff legs
+  g.restore();
+  g.fillStyle='rgba(255,246,220,0.92)'; g.font='bold 9px ui-monospace,monospace'; g.textAlign='center';
+  g.fillText(m.lbs+' lb', m.x, m.y-m.r-3);
+}
+function drawHunter(g,sunT){
+  const len=7+sunT*15;
+  g.fillStyle=`rgba(74,70,102,${0.26+sunT*0.15})`;
+  g.beginPath(); g.ellipse(hunter.x+SUN.x*len, hunter.y+SUN.y*len, 7.5, 5, 0.3, 0, 6.29); g.fill();
+  g.save(); g.translate(hunter.x,hunter.y); g.rotate(hunter.face + Math.PI/2);
+  const st = hunter.moving ? Math.sin(hunter.stride)*3 : 0;
+  g.fillStyle='#4a3a5e'; // legs (trousers)
+  g.fillRect(-3.6,-1+st*0.4, 3, 6.4); g.fillRect(0.8,-1-st*0.4, 3, 6.4);
+  g.fillStyle='#a33b2e'; // flannel body
+  g.beginPath(); g.ellipse(0,0,5.6,7,0,0,6.29); g.fill();
+  g.strokeStyle='rgba(90,20,14,0.6)'; g.lineWidth=1;
+  g.beginPath(); g.moveTo(-5,-2); g.lineTo(5,-2); g.moveTo(-5,2.4); g.lineTo(5,2.4); g.stroke();
+  g.fillStyle='#8c5a33'; // arm + rifle toward facing
+  g.fillRect(2.6,-6.5,2.4,6);
+  g.strokeStyle='#2e2013'; g.lineWidth=2.1; g.lineCap='round';
+  g.beginPath(); g.moveTo(3.6,-4); g.lineTo(4.4,-17); g.stroke();
+  g.strokeStyle='#6e4f2c'; g.lineWidth=2.6;
+  g.beginPath(); g.moveTo(3.4,-3.4); g.lineTo(3.9,-8.5); g.stroke();
+  g.fillStyle='#6d4c2f'; g.beginPath(); g.arc(0,-1.5,5.4,0,6.29); g.fill(); // hat brim
+  g.fillStyle='#7d5a38'; g.beginPath(); g.arc(0,-1.5,3.1,0,6.29); g.fill(); // crown
+  g.fillStyle='#e8bf98'; g.beginPath(); g.arc(0,-1.5,1.5,0,6.29); g.fill();
+  g.restore();
+}
+/* ---------------- fx ---------------- */
+function addPopup(x,y,text,col){ popups.push({x,y,text,col,t:0}); if (popups.length>8) popups.shift(); }
+function burst(x,y,n,cols,spd=70,life=0.5,size=2.2){
+  for (let i=0;i<n;i++){
+    const a=rr(0,6.283), s=rr(spd*0.3,spd);
+    parts.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,t:0,life:rr(life*0.5,life),col:pick(cols),size:rr(1,size)});
+  }
+}
+function initLeaves(){
+  leaves=[];
+  const cols=['#d9a84e','#c96f35','#b85a28','#caa14a','#e08e52'];
+  for (let i=0;i<34;i++) leaves.push({ x:rr(0,VW), y:rr(0,VH), vy:rr(9,20), ph:rr(0,6.28), sw:rr(6,18), s:rr(1.8,3.2), col:pick(cols), rot:rr(0,6.28) });
+}
+function updateLeaves(dt){
+  for (const l of leaves){
+    l.ph += dt*1.7; l.y += l.vy*dt; l.x += Math.sin(l.ph)*l.sw*dt; l.rot += dt*1.3;
+    if (l.y > VH+6){ l.y=-6; l.x=rr(0,VW); }
+    if (l.x<-6) l.x=VW+4; if (l.x>VW+6) l.x=-4;
+  }
+}
+function drawLeaves(g){
+  for (const l of leaves){
+    g.save(); g.translate(l.x,l.y); g.rotate(l.rot);
+    g.fillStyle=l.col; g.globalAlpha=0.85;
+    g.beginPath(); g.ellipse(0,0,l.s,l.s*0.55,0,0,6.29); g.fill();
+    g.restore();
+  }
+  g.globalAlpha=1;
+}
+
+/* ---------------- input ---------------- */
+const touch = new TouchController({
+  force: new URLSearchParams(location.search).has('touch'),
+  zIndex: 1200,
+  buttons: [ { id:'a', label:'FIRE', size:88 } ],
+});
+const keys = {};
+let fireLatch = false;
+addEventListener('keydown', (e)=>{
+  keys[e.code]=true;
+  if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
+  if (!e.repeat && e.code==='Space') fireLatch = true;
+});
+addEventListener('keyup', (e)=>{ keys[e.code]=false; });
+addEventListener('dblclick', (e)=>e.preventDefault());
+document.addEventListener('gesturestart', (e)=>e.preventDefault());
+document.addEventListener('touchmove', (e)=>e.preventDefault(), { passive:false });
+
+/* ---------------- game flow ---------------- */
+function resetHunt(){
+  G.state='hunt'; G.time=0; G.timeLeft=180; G.bullets=40; G.shots=0; G.hits=0;
+  G.carry=0; G.banked=0; G.kills={}; G.killCount=0; G.spawnT=0.8; G.shake=0; G.flash=0; G.lostCarry=false;
+  animals=[]; bulletsFly=[]; meats=[]; popups=[]; parts=[];
+  genWorld((Math.random()*1e9)|0); buildGrounds(); initLeaves();
+  hunter.x = wagon.x; hunter.y = wagon.y + 30; hunter.face = -Math.PI/2; hunter.cool=0;
+  for (let i=0;i<3;i++) spawnAnimal();
+  document.getElementById('hud').style.display='flex';
+  document.getElementById('carry').style.display='block';
+  document.getElementById('titleveil').style.display='none';
+  document.getElementById('endveil').style.display='none';
+  updateHUD();
+}
+function endHunt(reason){
+  if (G.state!=='hunt') return;
+  G.state='end'; G.endReason=reason;
+  let got = G.banked, note='';
+  if (reason==='bear'){
+    SFX.caught(); G.shake=14;
+    got = G.banked; G.lostCarry = G.carry>0;
+    note = G.lostCarry ? 'You dropped what you were carrying and ran.' : 'You barely got away with your skin.';
+  } else {
+    got = G.banked + G.carry; // he walks back to the wagon at dusk
+    if (G.carry>0) note='You carried the last load back as the light failed.';
+  }
+  const onGround = meats.reduce((s,m)=>s+m.lbs,0);
+  document.getElementById('endtitle').textContent =
+    reason==='bear' ? 'THE BEAR GOT YOU' : reason==='ammo' ? 'OUT OF BULLETS' : 'THE SUN HAS SET';
+  document.getElementById('endgot').textContent = `You got ${got} pound${got===1?'':'s'} of food.`;
+  const tally = Object.keys(G.kills).map(k=>`${G.kills[k]} × ${k} — ${G.kills[k]*SPECIES[k].lbs} lb`).join('<br>');
+  const acc = G.shots? Math.round(100*G.hits/G.shots) : 0;
+  document.getElementById('endtally').innerHTML =
+    (tally? tally+'<br>' : '') +
+    `Shots fired — ${G.shots} · hits ${G.hits} (${acc}%)<br>` +
+    `Banked at the wagon — ${G.banked} lb` +
+    (onGround? `<br>Left on the ground — ${onGround} lb (lost)` : '');
+  document.getElementById('endnote').textContent = note;
+  document.getElementById('hud').style.display='none';
+  document.getElementById('carry').style.display='none';
+  document.getElementById('endveil').style.display='flex';
+}
+function fire(){
+  if (G.bullets<=0 || hunter.cool>0) return;
+  G.bullets--; G.shots++; hunter.cool=0.27; G.flash=1; G.shake=Math.max(G.shake,2.2);
+  SFX.shot();
+  const gx = hunter.x + Math.cos(hunter.face)*15, gy = hunter.y + Math.sin(hunter.face)*15;
+  bulletsFly.push({ x:gx, y:gy, vx:Math.cos(hunter.face)*980, vy:Math.sin(hunter.face)*980, t:0 });
+  burst(gx,gy,4,['#ffd76a','#fff3c0'],60,0.18,1.8);
+  // a shot spooks nearby game
+  for (const a of animals){
+    if (a.type!=='bear' && dist2(a.x,a.y,hunter.x,hunter.y) < 115*115 && a.state==='cross'){ a.state='flee'; a.fleeT=rr(1,1.8); }
+  }
+  updateHUD();
+}
+function updateHUD(){
+  document.getElementById('h-ammo').textContent = G.bullets;
+  document.getElementById('h-bank').textContent = G.banked;
+  document.getElementById('h-carry').textContent = G.carry;
+  document.getElementById('carryfill').style.width = (G.carry/2)+'%';
+  const t=Math.max(0,Math.ceil(G.timeLeft));
+  document.getElementById('h-time').textContent = `${(t/60)|0}:${String(t%60).padStart(2,'0')}`;
+  document.getElementById('sunfill').style.width = (G.timeLeft/180*100)+'%';
+}
+
+/* ---------------- update ---------------- */
+function update(dt){
+  updateLeaves(dt);
+  if (G.state!=='hunt') return;
+  G.time += dt; G.timeLeft -= dt;
+  if (G.timeLeft<=0){ G.timeLeft=0; updateHUD(); endHunt('sun'); return; }
+  const inp = touch.getInput();
+  let mx = inp.x, my = inp.y;
+  if (keys.ArrowLeft||keys.KeyA) mx -= 1;
+  if (keys.ArrowRight||keys.KeyD) mx += 1;
+  if (keys.ArrowUp||keys.KeyW) my -= 1;
+  if (keys.ArrowDown||keys.KeyS) my += 1;
+  const ml = Math.hypot(mx,my);
+  if (ml>1){ mx/=ml; my/=ml; }
+  hunter.moving = ml>0.18;
+  const SPD=122;
+  hunter.vx = mx*SPD; hunter.vy = my*SPD;
+  hunter.x = clamp(hunter.x + hunter.vx*dt, 10, VW-10);
+  hunter.y = clamp(hunter.y + hunter.vy*dt, 10, VH-8);
+  if (hunter.moving){ hunter.face = Math.atan2(my,mx); hunter.stride += dt*11; }
+  // wagon body blocks walking through (bank at its north side)
+  const dw = dist2(hunter.x,hunter.y,wagon.x,wagon.y-2);
+  if (dw < 30*30){
+    const d=Math.sqrt(dw)||1, push=(30-d);
+    hunter.x += (hunter.x-wagon.x)/d*push; hunter.y += (hunter.y-(wagon.y-2))/d*push;
+  }
+  // tree trunks block
+  for (const t of trees){
+    const d2t = dist2(hunter.x,hunter.y,t.x,t.y+3);
+    if (d2t < 8*8){ const d=Math.sqrt(d2t)||1; hunter.x += (hunter.x-t.x)/d*(8-d); hunter.y += (hunter.y-(t.y+3))/d*(8-d); }
+  }
+  hunter.cool -= dt;
+  if (inp.aPressed || fireLatch){ fireLatch=false; fire(); }
+  // bullets
+  for (let i=bulletsFly.length-1;i>=0;i--){
+    const b=bulletsFly[i]; b.t+=dt; b.x+=b.vx*dt; b.y+=b.vy*dt;
+    let dead = b.t>0.55 || b.x<-10 || b.x>VW+10 || b.y<-10 || b.y>VH+10;
+    if (!dead){
+      for (const a of animals){
+        const S=SPECIES[a.type];
+        if (dist2(b.x,b.y,a.x,a.y) < (S.r+2)*(S.r+2)){
+          dead=true; G.hits++; a.hp--; SFX.hit();
+          burst(a.x,a.y,7,['#c9b18a','#8a6f4d','#e6dcc0'],80,0.4,2);
+          if (a.hp<=0){
+            meats.push({ x:a.x, y:a.y, lbs:S.lbs, type:a.type, r:S.r, ang:rr(0,6.28) });
+            G.kills[a.type]=(G.kills[a.type]||0)+1; G.killCount++;
+            addPopup(a.x,a.y-S.r-8, S.lbs+' lb', '#fff3c0');
+            animals.splice(animals.indexOf(a),1);
+          } else if (a.type!=='bear'){ a.state='flee'; a.fleeT=2; }
+          break;
+        }
+      }
+    }
+    if (dead) bulletsFly.splice(i,1);
+  }
+  // spawner
+  G.spawnT -= dt;
+  if (G.spawnT<=0 && animals.length<7){ spawnAnimal(); G.spawnT=rr(1.1,2.3); }
+  // animals
+  for (let i=animals.length-1;i>=0;i--){
+    const a=animals[i]; updateAnimal(a,dt);
+    if (G.state!=='hunt') return; // bear may have ended it
+    if (a.x<-46||a.x>VW+46||a.y<-46||a.y>VH+46) animals.splice(i,1);
+  }
+  // meat pickup (partial if nearly full)
+  for (let i=meats.length-1;i>=0;i--){
+    const m=meats[i];
+    if (dist2(hunter.x,hunter.y,m.x,m.y) < 17*17){
+      const room = 200 - G.carry;
+      if (room<=0){ if (!m.warned || G.time-m.warned>2){ addPopup(hunter.x,hunter.y-18,'FULL — BANK IT','#ffb27a'); m.warned=G.time; SFX.full(); } continue; }
+      const take=Math.min(room, m.lbs);
+      G.carry += take; m.lbs -= take; SFX.pickup();
+      burst(m.x,m.y,5,['#e8b34b','#fff3c0'],50,0.3,1.8);
+      if (m.lbs<=0) meats.splice(i,1);
+      updateHUD();
+    }
+  }
+  // bank at the wagon
+  if (G.carry>0 && dist2(hunter.x,hunter.y,bankPt.x,bankPt.y) < 34*34){
+    addPopup(wagon.x, wagon.y-30, 'BANKED '+G.carry+' lb', '#b7f0a0');
+    G.banked += G.carry; G.carry = 0; SFX.bank(); updateHUD();
+  }
+  // particles & popups
+  for (let i=parts.length-1;i>=0;i--){ const p=parts[i]; p.t+=dt; p.x+=p.vx*dt; p.y+=p.vy*dt; p.vx*=0.92; p.vy*=0.92; if (p.t>p.life) parts.splice(i,1); }
+  for (let i=popups.length-1;i>=0;i--){ const p=popups[i]; p.t+=dt; p.y-=16*dt; if (p.t>1.15) popups.splice(i,1); }
+  G.shake = Math.max(0, G.shake - dt*14);
+  G.flash = Math.max(0, G.flash - dt*7);
+  if (G.bullets<=0 && bulletsFly.length===0) endHunt('ammo');
+  updateHUD();
+}
+
+/* ---------------- draw ---------------- */
+function draw(){
+  const sunT = G.state==='title' ? 0.22 : clamp(1 - G.timeLeft/180, 0, 1);
+  sctx.save();
+  if (G.shake>0) sctx.translate(rr(-G.shake,G.shake)*0.5, rr(-G.shake,G.shake)*0.5);
+  // ground: crossfade light stages as the sun lowers
+  if (groundStages.length){
+    const f = sunT*2, i0 = Math.min(1, Math.floor(f)), fr = f-i0;
+    sctx.globalAlpha=1; sctx.drawImage(groundStages[i0],0,0);
+    if (fr>0 && i0<2){ sctx.globalAlpha=fr; sctx.drawImage(groundStages[i0+1],0,0); sctx.globalAlpha=1; }
+  }
+  // dappled sunlight through the canopy — shimmers like leaves moving;
+  // strongest in the afternoon, dies away as the sun drops
+  if (sunT<0.92 && dappleSpots.length){
+    const base=(1-sunT*0.85)*0.34;
+    for (const s of dappleSpots){
+      const a=base*(0.72+0.28*Math.sin(G.time*s.sp + s.ph));
+      if (a<=0.02) continue;
+      sctx.globalAlpha=a;
+      sctx.drawImage(dappleSprite, s.x-s.r, s.y-s.r*0.8, s.r*2, s.r*1.6);
+    }
+    sctx.globalAlpha=1;
+  }
+  // lamp glow grows as dusk falls
+  if (sunT>0.35){
+    for (const l of lamps){
+      const gr=sctx.createRadialGradient(l.x,l.y-14,0,l.x,l.y-14,26);
+      gr.addColorStop(0,`rgba(255,214,120,${(sunT-0.35)*0.5})`); gr.addColorStop(1,'rgba(255,214,120,0)');
+      sctx.fillStyle=gr; sctx.fillRect(l.x-26,l.y-40,52,52);
+    }
+  }
+  // meat, animals, hunter (sorted by y for overlap)
+  const drawables=[];
+  for (const m of meats) drawables.push({y:m.y, f:()=>drawMeat(sctx,m)});
+  for (const a of animals) drawables.push({y:a.y, f:()=>{ drawAnimalShadow(sctx,a,sunT); drawAnimal(sctx,a); }});
+  drawables.push({y:hunter.y, f:()=>drawHunter(sctx,sunT)});
+  drawables.sort((p,q)=>p.y-q.y);
+  for (const d of drawables) d.f();
+  // bullets + tracers
+  for (const b of bulletsFly){
+    sctx.strokeStyle='rgba(255,240,190,0.85)'; sctx.lineWidth=1.6;
+    sctx.beginPath(); sctx.moveTo(b.x-b.vx*0.016, b.y-b.vy*0.016); sctx.lineTo(b.x,b.y); sctx.stroke();
+  }
+  // particles
+  for (const p of parts){
+    sctx.globalAlpha = 1 - p.t/p.life; sctx.fillStyle=p.col;
+    sctx.fillRect(p.x-p.size/2, p.y-p.size/2, p.size, p.size);
+  }
+  sctx.globalAlpha=1;
+  drawLeaves(sctx);
+  sctx.restore();
+  // dusk grade: golden wash → violet dark
+  if (sunT>0.45){ sctx.fillStyle=`rgba(255,138,54,${(sunT-0.45)*0.16})`; sctx.fillRect(0,0,VW,VH); }
+  if (sunT>0.62){ sctx.fillStyle=`rgba(43,32,86,${(sunT-0.62)*0.55})`; sctx.fillRect(0,0,VW,VH); }
+  if (G.flash>0){ sctx.fillStyle=`rgba(255,244,200,${G.flash*0.20})`; sctx.fillRect(0,0,VW,VH); }
+  // blit to screen (pixel-crisp)
+  ctx.imageSmoothingEnabled=false;
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.drawImage(scene, 0, 0, cv.width, cv.height);
+  // popups in screen space
+  ctx.save(); ctx.scale(SC,SC); ctx.textAlign='center';
+  for (const p of popups){
+    ctx.globalAlpha = clamp(1.3 - p.t, 0, 1);
+    ctx.font='bold 15px ui-monospace,monospace';
+    ctx.fillStyle='rgba(30,16,0,0.8)'; ctx.fillText(p.text, p.x+1, p.y+1);
+    ctx.fillStyle=p.col; ctx.fillText(p.text, p.x, p.y);
+  }
+  ctx.restore(); ctx.globalAlpha=1;
+}
+
+/* ---------------- sizing / boot ---------------- */
+function resize(){
+  DPR = Math.min(2, window.devicePixelRatio||1);
+  cv.width = Math.round(innerWidth*DPR); cv.height = Math.round(innerHeight*DPR);
+  const newVH = clamp(Math.round(VW * innerHeight/Math.max(1,innerWidth)), 620, 980);
+  SC = cv.width / VW;
+  if (newVH !== VH){ VH = newVH; if (G.state==='title'){ genWorld(777); } buildGrounds(); initLeaves(); }
+  scene.width=VW; scene.height=VH;
+}
+addEventListener('resize', resize);
+document.getElementById('startbtn').addEventListener('click', ()=>{ SFX.click(); audInit(); resetHunt(); });
+document.getElementById('againbtn').addEventListener('click', ()=>{ SFX.click(); audInit(); resetHunt(); });
+
+genWorld(777); buildGrounds(); initLeaves();
+hunter.x = VW/2; hunter.y = VH-70;
+resize();
+
+let lastT = performance.now();
+function frame(now){
+  const dt = clamp((now-lastT)/1000, 0, 0.05); lastT = now;
+  update(dt); draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* test hooks (used by the headless play-evidence harness) */
+window.__dbg = { G, hunter, SPECIES,
+  get animals(){ return animals; }, get meats(){ return meats; },
+  spawn:(t)=>spawnAnimal(t), fire:()=>fire(),
+  wagonPos:()=>({x:wagon.x,y:wagon.y}), bankPos:()=>({x:bankPt.x,y:bankPt.y}),
+  setTimeLeft:(s)=>{ G.timeLeft=s; }, sunT:()=>clamp(1-G.timeLeft/180,0,1) };
+</script>
+</body>
+</html>
