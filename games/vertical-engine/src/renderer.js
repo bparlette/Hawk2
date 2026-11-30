@@ -2227,6 +2227,14 @@ export class Renderer {
 
     // OPUS DETAIL: cathedral dressing layer
     this.detailLayer = buildDetail(this, this.m);
+    if (G.lights) {
+      const L = G.lights;
+      if (L.hemi) { this.hemiLight.color.set(L.hemi[0]); this.hemiLight.groundColor.set(L.hemi[1]); this.hemiLight.intensity = L.hemi[2]; }
+      if (L.sun) { this.sunLight.color.set(L.sun[0]); this._sunBase = L.sun[1]; }
+      if (L.rim) { this.rimLight.color.set(L.rim[0]); this.rimLight.intensity = L.rim[1]; }
+      if (L.clear) this.renderer.setClearColor(L.clear, 1);
+      if (L.fog) this.scene.fog.color.set(L.fog);
+    }
     if (G.decorate) G.decorate(this, THREE, this.m, { to3X, tierTopY, TIER_H, TOTAL_H, WORLD_W, BALL_ELEV_SCALE, braidedRailMeshes });
     if (G.ballMaterial) for (const slot of this.ballPool) { const m = G.ballMaterial(THREE, slot.mat); if (m) { slot.mesh.material = m; slot.mat = m; } }
     this.detailStats.drawCalls += this.detailLayer.stats.drawCalls;
@@ -2496,6 +2504,8 @@ export class Renderer {
       if (DL) {
         const v = lit ? DL.lit : DL.unlit;
         m.color.setHex(v[0]); m.emissive.setHex(v[1]); m.emissiveIntensity = v[2];
+        // painted genre decks: matte, low environment reflection (the warm cathedral env otherwise hazes dark decks)
+        m.envMapIntensity = G.deckEnv ?? 0.25; m.roughness = G.deckRough ?? 0.75; m.metalness = 0;
         continue;
       }
       m.color.setHex(lit ? 0xffffff : 0x8d7f73);
@@ -2969,9 +2979,11 @@ export class Renderer {
     // Sunbeam surge + gentle breathing on big events
     const beamOp = 0.062 + this.beamBoost * 0.085;
     for (const sb of this.dyn.sunbeams) {
+      if (G.sunbeams === false) { sb.mesh.visible = false; continue; }
+      if (G.sunbeamColor && !sb._tinted) { sb.mat.color.set(G.sunbeamColor); sb._tinted = true; }
       sb.mat.opacity = beamOp + 0.010 * Math.sin(t * 0.8 + sb.phase);
     }
-    this.sunLight.intensity = 2.3 + this.beamBoost * 0.55;
+    this.sunLight.intensity = (this._sunBase ?? 2.3) + this.beamBoost * 0.55;
     this.tierGlowLight.intensity = 1.9 + this.beamBoost * 2.4;
 
     // Game-start sunbeam sweep travelling up the tower

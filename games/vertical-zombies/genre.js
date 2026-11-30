@@ -74,7 +74,8 @@ function overrun(game) {
 }
 
 const genre = {
-  homage: false, cathedralDressing: false, noEngineSummit: true, quietGates: true,
+  homage: false, cathedralDressing: false, noEngineSummit: true, quietGates: true, sunbeams: false,
+  lights: { hemi: ['#d9f99d', '#0a0f05', 0.55], sun: ['#ecfccb', 1.5], rim: ['#84cc16', 0.5], clear: '#050805', fog: '#050805' },
   barrierLabel: () => (S.floor === 10 ? (S.state === 'heli' ? 'HELICOPTER WAITING' : `ROOF · ${Math.max(0, QUOTA[10] - S.floorKills)} TO CLEAR`) : `STAIRWELL · ${Math.max(0, QUOTA[S.floor] - S.floorKills)} TO CLEAR`),
   copy: {
     title: '1 vs 1000 — Vertical Zombie Escape', heading: '1 vs 1000', tag: 'NINE FLOORS · ONE ROOF · A THOUSAND DEAD', eyebrow: '10-FLOOR VERTICAL ESCAPE', brandHtml: '1 vs<br/>1000',

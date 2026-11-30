@@ -40,7 +40,8 @@ function lockdown(game) {
 }
 
 const genre = {
-  homage: false, cathedralDressing: false, noEngineSummit: true, quietGates: true,
+  homage: false, cathedralDressing: false, noEngineSummit: true, quietGates: true, sunbeams: false,
+  lights: { hemi: ['#bfdbfe', '#020617', 0.55], sun: ['#e0e7ff', 1.6], rim: ['#38bdf8', 0.7], clear: '#020617', fog: '#020617' },
   aisleStyle: { tread: [0x1f2937, 0x111827], runner: [0x0ea5e9, 0x0284c7], arch: '#38bdf8' },
   barrierLabel: () => (S.floor === 10 ? (S.loot ? 'LOOT RUN!' : 'VAULT DOOR · HIT IT') : S.cards >= 3 ? 'DOOR UNLOCKED' : `SECURITY DOOR · CARDS ${S.cards}/3`),
   copy: {
