@@ -2452,12 +2452,13 @@ export class Renderer {
           dummy.scale.set(1, tr.h, 1);
           dummy.updateMatrix();
           treads.setMatrixAt(i, dummy.matrix);
-          treads.setColorAt(i, tr.alt ? c.set(0xf5ecd9) : c.set(0xe7d3a8));
+          const AS = G.aisleStyle || {};
+          treads.setColorAt(i, tr.alt ? c.set(AS.tread ? AS.tread[0] : 0xf5ecd9) : c.set(AS.tread ? AS.tread[1] : 0xe7d3a8));
           dummy.position.set(tr.x, tr.h + 0.4, tr.z);
           dummy.scale.set(1, 1, 1);
           dummy.updateMatrix();
           runner.setMatrixAt(i, dummy.matrix);
-          runner.setColorAt(i, c.set(i % 2 ? 0xa3122a : 0xb91c1c));
+          runner.setColorAt(i, c.set(AS.runner ? AS.runner[i % 2] : (i % 2 ? 0xa3122a : 0xb91c1c)));
         });
         treads.receiveShadow = true;
         return [treads, runner];
@@ -2475,7 +2476,7 @@ export class Renderer {
           dummy.updateMatrix();
           arch.setMatrixAt(i, dummy.matrix);
           archGlass.setMatrixAt(i, dummy.matrix);
-          archGlass.setColorAt(i, c.set(a.col));
+          archGlass.setColorAt(i, c.set((G.aisleStyle && G.aisleStyle.arch) || a.col));
         });
         return [arch, archGlass];
       });
