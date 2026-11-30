@@ -1,0 +1,735 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"/>
+<title>PROC-VANIA — a metroidvania with no sprites, only shaders</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;background:#04100e;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  #app{position:fixed;inset:0}
+  canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:1300;font-family:ui-monospace,Menlo,Consolas,monospace;color:#dff}
+  #lamps{position:absolute;top:calc(10px + env(safe-area-inset-top));left:12px;font-size:15px;letter-spacing:1px;
+    background:rgba(0,0,0,.38);border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:5px 10px}
+  #palBtn{position:absolute;top:calc(10px + env(safe-area-inset-top));right:12px;pointer-events:auto;cursor:pointer;
+    font:inherit;font-size:12px;letter-spacing:1px;color:#dff;background:rgba(0,0,0,.38);
+    border:1px solid rgba(255,255,255,.25);border-radius:8px;padding:7px 10px}
+  #toast{position:absolute;left:50%;top:16%;transform:translateX(-50%);font-size:20px;letter-spacing:3px;
+    opacity:0;transition:opacity .35s;text-shadow:0 0 12px currentColor;white-space:nowrap}
+  #hint{position:absolute;left:50%;bottom:calc(12px + env(safe-area-inset-bottom));transform:translateX(-50%);
+    font-size:11px;letter-spacing:1px;opacity:.55;white-space:nowrap}
+  .lampLit{position:absolute;font-size:13px;letter-spacing:2px;transform:translate(-50%,-100%);
+    text-shadow:0 0 10px currentColor;animation:rise 1.25s ease-out forwards;pointer-events:none;white-space:nowrap}
+  @keyframes rise{0%{opacity:0;margin-top:0}15%{opacity:1}100%{opacity:0;margin-top:-34px}}
+  #restTag{position:absolute;font-size:12px;letter-spacing:3px;transform:translate(-50%,-100%);opacity:0;transition:opacity .3s;text-shadow:0 0 10px currentColor}
+  #fallback{position:fixed;inset:0;display:none;place-items:center;z-index:2000;background:#04100e;color:#cfe;font-family:ui-monospace,monospace;text-align:center;padding:20px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<div id="hud">
+  <div id="lamps">🪔 0/7</div>
+  <button id="palBtn">PALETTE · TEAL ROOT</button>
+  <div id="toast"></div>
+  <div id="restTag">✦ REST ✦</div>
+  <div id="hint">←→ / A D move · SPACE jump · C palette</div>
+</div>
+<div id="fallback"><div>😢 WebGL2 could not start on this device.<br/>Try a modern browser with hardware acceleration on.</div></div>
+
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+const $ = (s)=>document.querySelector(s);
+const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
+const lerp=(a,b,t)=>a+(b-a)*t;
+
+/* ================================================================
+   PROC-VANIA — zero sprites, zero textures, zero libraries.
+   Every pixel is computed: layers are full-screen GLSL functions,
+   terrain/mushrooms/character are SDFs in fragment shaders,
+   particles are GPU points. Style = a palette uniform array.
+   ================================================================ */
+
+const canvas = document.createElement('canvas');
+$('#app').appendChild(canvas);
+const gl = canvas.getContext('webgl2', { antialias:false, alpha:false, powerPreference:'high-performance' });
+if (!gl) { $('#fallback').style.display='grid'; throw new Error('no webgl2'); }
+
+/* ---------------- palettes (the whole art direction, as data) ---------------- */
+const hex=(h)=>{ const n=parseInt(h.slice(1),16); return [((n>>16)&255)/255, ((n>>8)&255)/255, (n&255)/255]; };
+const PALETTES = [
+  { name:'TEAL ROOT',   c:['#03110d','#0d2f27','#9fd8c8','#0b332a','#06231b','#020a08','#2fae8f','#3dffd2','#ffb35c','#7dffce'] },
+  { name:'EMBER',       c:['#120503','#2e130a','#e8a06a','#2b1206','#1a0a04','#0b0402','#c06a28','#ff9a3c','#ffd23c','#ffc46b'] },
+  { name:'VIOLET DEEP', c:['#060313','#1c0f3d','#b9a0e8','#160b31','#0d0620','#050310','#7a5fd0','#b78cff','#6ff2ff','#cfa9ff'] },
+].map(p=>({ name:p.name, c:p.c.map(hex) }));
+let palIdx = 0;
+let palCur = PALETTES[0].c.map(v=>v.slice());
+let palFrom = palCur.map(v=>v.slice()), palTo = PALETTES[0].c, palT = 1;
+
+/* ---------------- world data (geometry is data; pixels are code) ---------------- */
+const WORLD_W = 56;
+const GROUND = [ // [x0, x1, topHeight]
+  [0,14,2],[14,23,0],[23,35,2.5],[35,45,1],[45,56,4],
+];
+const PLATFORMS = [ // [cx, topY, w]
+  [7,4.6,3.6],[11.5,7.2,3.4],[8,9.8,3.2],
+  [17,2.4,3.4],[27,5.2,3.6],[31.5,7.8,3.4],[28,10.4,4.2],
+  [38,3.6,3.4],[42,6.2,3.4],[47,6.6,3.4],[50.5,9.2,3.6],[47.5,11.8,4.6],
+];
+const LAMPS = [ // [x, baseY]
+  [4,2],[11.5,7.2],[18.5,0],[30,2.5],[28,10.4],[42,6.2],[52.5,4],
+].map(([x,y])=>({ x, y, lit:false, glow:0 }));
+const SHRINE = { x:6.2, y:2 };
+const groundH = (x)=>{ for (const [a,b,h] of GROUND) if (x>=a && x<b) return h; return GROUND[GROUND.length-1][2]; };
+
+/* ---------------- shaders ---------------- */
+const NOISE = /* glsl */`
+  float hash21(vec2 p){ p = fract(p*vec2(234.34,435.345)); p += dot(p, p+34.23); return fract(p.x*p.y); }
+  float vnoise(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.0-2.0*f);
+    float a=hash21(i), b=hash21(i+vec2(1,0)), c=hash21(i+vec2(0,1)), d=hash21(i+vec2(1,1));
+    return mix(mix(a,b,f.x), mix(c,d,f.x), f.y); }
+  float fbm(vec2 p){ float v=0.0, a=0.5; for(int i=0;i<4;i++){ v+=a*vnoise(p); p*=2.03; a*=0.5; } return v; }
+  float capsule(vec2 p, vec2 a, vec2 b, float r){ vec2 pa=p-a, ba=b-a; float h=clamp(dot(pa,ba)/dot(ba,ba),0.0,1.0); return length(pa-ba*h)-r; }
+`;
+const PAL_UNIFORMS = /* glsl */`
+  uniform vec3 uPal[10]; // 0 bgTop 1 bgBot 2 fog 3 far 4 mid 5 solid 6 moss 7 glow 8 accent 9 rim
+  uniform vec4 uLamps[8]; // xy pos, z intensity, w lit
+  uniform vec3 uPlayer;   // xy pos, z facing
+  vec3 lampLight(vec2 p, vec3 base, float k){
+    vec3 col = base;
+    for (int i=0;i<8;i++){
+      vec2 d = p - uLamps[i].xy; float dist = dot(d,d);
+      col += uPal[7] * (uLamps[i].z * k / (1.0 + dist*0.55));
+    }
+    vec2 dp = p - uPlayer.xy; float dpd = dot(dp,dp);
+    col += uPal[8] * (0.16 / (1.0 + dpd*1.4));
+    return col;
+  }
+`;
+
+/* --- full-screen procedural layers --- */
+const LAYER_VS = /* glsl */`#version 300 es
+  layout(location=0) in vec2 aPos;
+  out vec2 vClip;
+  void main(){ vClip = aPos; gl_Position = vec4(aPos, 0.0, 1.0); }`;
+const LAYER_FS = /* glsl */`#version 300 es
+  precision highp float;
+  in vec2 vClip; out vec4 oColor;
+  uniform vec2 uCam; uniform vec2 uView; uniform float uTime; uniform int uMode;
+  ${NOISE}
+  ${PAL_UNIFORMS}
+  vec2 worldAt(float par){
+    vec2 uv = vClip*0.5+0.5;
+    return uCam*par + uv*uView + vec2(0.0, uCam.y*(par-1.0)*0.0);
+  }
+  void main(){
+    vec3 col;
+    if (uMode == 0) {           /* ===== deep background: gradient, god-ray fog, giant root arches ===== */
+      vec2 uv = vClip*0.5+0.5;
+      vec2 p = worldAt(0.12);
+      col = mix(uPal[1], uPal[0], uv.y);
+      float fog = vnoise(p*vec2(0.05,0.11) + vec2(-uTime*0.008, 0.0)) * 0.6 + vnoise(p*vec2(0.13,0.27)) * 0.4;
+      col += uPal[2] * fog * 0.13 * smoothstep(0.1, 0.9, uv.y);
+      // giant arching roots (SDF capsules bent via sin)
+      float d = 1e5;
+      for (int i=0;i<4;i++){
+        float fi = float(i);
+        vec2 a = vec2(fi*17.0 - 6.0, -2.0 + fi*1.3);
+        vec2 b = vec2(a.x + 9.0 + fi*2.0, 15.0 + fi*2.2);
+        vec2 mid = mix(a,b,0.5) + vec2(3.5*sin(fi*2.1), 2.0);
+        float dd = min(capsule(p, a, mid, 1.5+fi*0.3), capsule(p, mid, b, 1.3+fi*0.3));
+        d = min(d, dd);
+      }
+      float arch = smoothstep(0.25, -0.25, d);
+      col = mix(col, uPal[3]*0.75, arch*0.85);
+      col += uPal[2] * fbm(p*0.3) * 0.05;
+      col = lampLight(p, col, 0.05);
+    } else if (uMode == 1) {    /* ===== far silhouettes: trunks + hanging vines ===== */
+      vec2 p = worldAt(0.35);
+      col = vec3(0.0);
+      float alpha = 0.0;
+      float trunk = 0.0;
+      for (int i=0;i<7;i++){
+        float fi = float(i);
+        float tx = fi*9.7 + 2.0 + sin(fi*7.3)*2.0;
+        float wob = sin(p.y*0.22 + fi*3.1)*0.55;
+        float d = abs(p.x - tx - wob) - (0.55 + 0.3*sin(fi*5.0));
+        trunk = max(trunk, smoothstep(0.3,-0.3,d));
+      }
+      float vine = 0.0;
+      for (int i=0;i<9;i++){
+        float fi = float(i);
+        float vx = fi*6.9 + 1.3;
+        float sway = sin(uTime*0.5 + fi*1.7 + p.y*0.35)*0.3;
+        float top = 15.0 + fi*1.1;
+        float d = abs(p.x - vx - sway) - 0.07;
+        float seg = smoothstep(top, top-3.0, p.y) * step(-2.0, p.y);
+        vine = max(vine, smoothstep(0.12,-0.05,d) * seg);
+      }
+      alpha = max(trunk, vine);
+      col = uPal[3];
+      float fog = fbm(vec2(p.x*0.06 + uTime*0.01, p.y*0.15));
+      col += uPal[2]*fog*0.06;
+      col = lampLight(p, col, 0.04);
+      oColor = vec4(col, alpha*0.96);
+      return;
+    } else if (uMode == 2) {    /* ===== mid silhouettes: nearer roots + drifting fog banks ===== */
+      vec2 p = worldAt(0.62);
+      float d = 1e5;
+      for (int i=0;i<5;i++){
+        float fi = float(i);
+        vec2 a = vec2(fi*13.0 - 3.0, -3.0);
+        vec2 b = vec2(a.x + 5.0 + fi, 13.0 + fi*1.7);
+        d = min(d, capsule(p, a, b, 0.55 + fi*0.12));
+      }
+      float sil = smoothstep(0.2,-0.2,d);
+      float fog = fbm(vec2(p.x*0.045 + uTime*0.014, p.y*0.09 - uTime*0.004));
+      vec3 colr = uPal[4];
+      colr = lampLight(p, colr, 0.05);
+      col = colr;
+      float a = sil*0.97;
+      // fog banks drift through, in front of the silhouettes
+      float bank = smoothstep(0.55, 0.85, fog) * 0.16;
+      col = mix(col, uPal[2], bank);
+      a = max(a, bank);
+      oColor = vec4(col, a);
+      return;
+    } else {                    /* ===== foreground: hanging vines from the top + vignette (view space) ===== */
+      vec2 uv = vClip*0.5+0.5;
+      vec2 p = vec2(uv.x*uView.x + uCam.x*1.12, uv.y*uView.y);
+      float d = 1e5;
+      for (int i=0;i<7;i++){
+        float fi = float(i);
+        float vx = (0.04 + 0.145*fi + 0.03*sin(fi*5.3)) * uView.x + uCam.x*1.12;
+        float len = uView.y * (0.16 + 0.13*fract(fi*0.37));
+        float sway = sin(uTime*0.6 + fi*1.9 + p.y*0.4)*0.14;
+        float dd = capsule(p, vec2(vx, uView.y+0.5), vec2(vx+sway, uView.y-len), 0.085 + 0.03*sin(fi*7.0));
+        d = min(d, dd);
+      }
+      float sil = smoothstep(0.1,-0.1,d);
+      vec3 colr = lampLight(vec2(p.x, p.y+uCam.y), uPal[5]*0.9, 0.03);
+      float vig = smoothstep(1.3, 0.5, length((uv-0.5)*vec2(1.15,1.0)));
+      if (sil < 0.01) { oColor = vec4(vec3(0.0), (1.0-vig)*0.38); return; }
+      oColor = vec4(colr, sil);
+      return;
+    }
+    oColor = vec4(col, 1.0);
+  }`;
+
+/* --- solid terrain / platforms (instanced quads) --- */
+const SOLID_VS = /* glsl */`#version 300 es
+  layout(location=0) in vec2 aPos;          // unit quad 0..1
+  layout(location=1) in vec4 aRect;         // x, y(bottom), w, h
+  layout(location=2) in float aKind;        // 0 ground, 1 platform
+  uniform vec2 uCam; uniform vec2 uView;
+  out vec2 vW; out vec4 vRect; out float vKind;
+  void main(){
+    vec2 w = aRect.xy + aPos*aRect.zw;
+    vW = w; vRect = aRect; vKind = aKind;
+    vec2 c = (w - uCam)/uView*2.0 - 1.0;
+    gl_Position = vec4(c, 0.0, 1.0);
+  }`;
+const SOLID_FS = /* glsl */`#version 300 es
+  precision highp float;
+  in vec2 vW; in vec4 vRect; in float vKind;
+  out vec4 oColor;
+  uniform float uTime;
+  ${NOISE}
+  ${PAL_UNIFORMS}
+  void main(){
+    vec2 p = floor(vW*7.0)/7.0;             // pixel-grid quantise = native pixels
+    float top = vRect.y + vRect.w;
+    float depthBelow = top - vW.y;
+    vec3 col = uPal[5];
+    // earthy body: vertical streaks + speckle
+    float streak = vnoise(vec2(p.x*7.0, p.y*0.7));
+    float speck  = hash21(floor(vW*7.0));
+    col *= 0.75 + streak*0.45;
+    if (speck > 0.93) col += uPal[6]*0.25;                    // moss flecks in the body
+    if (speck < 0.04) col *= 0.55;                            // dark pits
+    // root veins running through
+    float vein = smoothstep(0.46, 0.5, abs(fract(p.x*0.8 + vnoise(p*0.4)*1.4) - 0.5));
+    col = mix(col, uPal[5]*0.5, vein*0.35*smoothstep(2.5, 0.4, depthBelow));
+    // mossy lit top crust
+    float crust = smoothstep(0.55, 0.0, depthBelow);
+    float mossN = vnoise(p*vec2(9.0, 26.0));
+    col = mix(col, uPal[6]*(0.55+0.5*mossN), crust*0.85);
+    if (depthBelow < 0.14) col += uPal[6]*0.35*(0.5+0.5*sin(p.x*22.0)); // bright rim line
+    // platform underside: hanging root drips
+    if (vKind > 0.5 && depthBelow > vRect.w - 0.02) { /* below slab handled by extended quad */ }
+    col = lampLight(vW, col, 0.5);
+    // darken with depth underground
+    col *= clamp(1.0 - depthBelow*0.045, 0.35, 1.0);
+    oColor = vec4(col, 1.0);
+  }`;
+
+/* --- mushroom lamps + shrine (instanced SDF quads) --- */
+const SHROOM_VS = /* glsl */`#version 300 es
+  layout(location=0) in vec2 aPos;
+  layout(location=1) in vec3 aInst;   // x, baseY, type (0 shroom, 1 shrine)
+  layout(location=2) in float aLit;
+  uniform vec2 uCam; uniform vec2 uView;
+  out vec2 vLocal; out float vType; out float vLit; out vec2 vW;
+  void main(){
+    vec2 size = aInst.z > 0.5 ? vec2(2.2, 2.6) : vec2(2.4, 3.1);
+    vec2 base = vec2(aInst.x, aInst.y);
+    vec2 w = base + vec2((aPos.x-0.5)*size.x, aPos.y*size.y);
+    vLocal = vec2((aPos.x-0.5)*size.x, aPos.y*size.y);
+    vType = aInst.z; vLit = aLit; vW = w;
+    vec2 c = (w - uCam)/uView*2.0 - 1.0;
+    gl_Position = vec4(c, 0.0, 1.0);
+  }`;
+const SHROOM_FS = /* glsl */`#version 300 es
+  precision highp float;
+  in vec2 vLocal; in float vType; in float vLit; in vec2 vW;
+  out vec4 oColor;
+  uniform float uTime;
+  ${NOISE}
+  ${PAL_UNIFORMS}
+  float sdg(vec2 p, vec2 c, float r){ return length(p-c)-r; }
+  void main(){
+    vec2 p = floor(vLocal*7.0)/7.0;
+    vec3 col; float alpha = 0.0;
+    if (vType < 0.5) {
+      /* mushroom: tapered stem + cap */
+      float stem = capsule(p, vec2(0.0,0.0), vec2(0.06,1.35), 0.16 - p.y*0.045);
+      float capC = sdg(p, vec2(0.05,1.5), 0.78);
+      float capCut = p.y - 1.32;
+      float cap = max(capC, -capCut + 0.12*sin(p.x*4.0));
+      float d = min(stem, cap);
+      float body = smoothstep(0.06,-0.06,d);
+      vec3 stemCol = uPal[4]*1.7 + vec3(0.05);
+      vec3 capCol = mix(uPal[5]*2.2, uPal[7], vLit*0.85);
+      float spots = step(0.82, hash21(floor(p*6.0)+3.0)) * step(0.0, cap) ;
+      capCol += spots * uPal[2] * 0.25 * (0.3+vLit);
+      col = mix(stemCol, capCol, step(0.0, cap)*step(d, stem) + (1.0-step(d,stem))*step(0.0,cap));
+      col = stem < cap ? stemCol : capCol;
+      // gills glow when lit
+      float gill = smoothstep(0.16,0.0,abs(p.y-1.3)) * smoothstep(0.7,0.1,abs(p.x-0.05));
+      col += uPal[7] * gill * vLit * (0.75 + 0.25*sin(uTime*2.4 + vW.x));
+      col += uPal[7] * vLit * 0.35 * smoothstep(0.9,0.0,capC); // cap halo bleed
+      col = lampLight(vW, col, 0.3);
+      alpha = body;
+      if (alpha < 0.02) discard;
+    } else {
+      /* REST shrine: stacked stones + flame */
+      float s1 = sdg(p*vec2(1.0,1.5), vec2(0.0,0.32), 0.55);
+      float s2 = sdg(p*vec2(1.0,1.6), vec2(0.05,0.85), 0.4);
+      float stones = min(s1,s2);
+      float body = smoothstep(0.05,-0.05,stones);
+      col = uPal[4]*1.9*(0.8+0.3*hash21(floor(p*7.0)));
+      float fl = capsule(p, vec2(0.05,1.15), vec2(0.05 + 0.06*sin(uTime*7.0), 1.5 + 0.08*sin(uTime*11.0)), 0.13);
+      float flame = smoothstep(0.05,-0.05,fl);
+      col = mix(col, uPal[8]*1.6, flame);
+      col += uPal[8] * smoothstep(0.6,0.0,fl) * 0.5;
+      col = lampLight(vW, col, 0.3);
+      alpha = max(body, flame);
+      if (alpha < 0.02) discard;
+    }
+    oColor = vec4(col, alpha);
+  }`;
+
+/* --- additive halo (lamp glow / player lantern) --- */
+const HALO_VS = /* glsl */`#version 300 es
+  layout(location=0) in vec2 aPos;
+  uniform vec2 uCenter; uniform float uRadius;
+  uniform vec2 uCam; uniform vec2 uView;
+  out vec2 vLocal;
+  void main(){
+    vec2 w = uCenter + aPos*uRadius;
+    vLocal = aPos;
+    vec2 c = (w - uCam)/uView*2.0 - 1.0;
+    gl_Position = vec4(c, 0.0, 1.0);
+  }`;
+const HALO_FS = /* glsl */`#version 300 es
+  precision highp float;
+  in vec2 vLocal; out vec4 oColor;
+  uniform vec3 uColor; uniform float uIntensity;
+  void main(){
+    float d = length(vLocal);
+    float g = pow(clamp(1.0-d, 0.0, 1.0), 2.4);
+    oColor = vec4(uColor * g * uIntensity, 1.0);
+  }`;
+
+/* --- GPU spores / fireflies --- */
+const PTS_VS = /* glsl */`#version 300 es
+  layout(location=0) in vec4 aSeed; // x,y in 0..1, z speed, w size/phase
+  uniform vec2 uCam; uniform vec2 uView; uniform float uTime; uniform float uPx;
+  out float vTw;
+  void main(){
+    vec2 span = uView * 1.15;
+    float drift = uTime * (0.14 + aSeed.z*0.3);
+    vec2 base = vec2(mod(aSeed.x + drift*0.23, 1.0), mod(aSeed.y + drift*0.06, 1.0));
+    vec2 w = uCam - uView*0.07 + base*span;
+    w.x += sin(uTime*0.7 + aSeed.w*17.0)*0.35;
+    w.y += cos(uTime*0.5 + aSeed.w*23.0)*0.3;
+    vTw = 0.45 + 0.55*sin(uTime*(1.0+aSeed.z) + aSeed.w*40.0);
+    vec2 c = (w - uCam)/uView*2.0 - 1.0;
+    gl_Position = vec4(c, 0.0, 1.0);
+    gl_PointSize = (1.6 + aSeed.w*2.6) * uPx;
+  }`;
+const PTS_FS = /* glsl */`#version 300 es
+  precision highp float;
+  in float vTw; out vec4 oColor;
+  uniform vec3 uColor;
+  void main(){
+    float d = length(gl_PointCoord - 0.5);
+    float a = smoothstep(0.5, 0.05, d) * vTw;
+    oColor = vec4(uColor * a * 0.8, 1.0);
+  }`;
+
+/* --- the character: a tiny hooded figure, pure SDF --- */
+const CHAR_VS = /* glsl */`#version 300 es
+  layout(location=0) in vec2 aPos;
+  uniform vec2 uPos; uniform vec2 uCam; uniform vec2 uView;
+  out vec2 vLocal;
+  void main(){
+    vec2 size = vec2(1.5, 1.9);
+    vec2 w = uPos + vec2((aPos.x-0.5)*size.x, aPos.y*size.y);
+    vLocal = vec2((aPos.x-0.5)*size.x, aPos.y*size.y);
+    vec2 c = (w - uCam)/uView*2.0 - 1.0;
+    gl_Position = vec4(c, 0.0, 1.0);
+  }`;
+const CHAR_FS = /* glsl */`#version 300 es
+  precision highp float;
+  in vec2 vLocal; out vec4 oColor;
+  uniform float uTime; uniform float uRun; uniform float uFacing; uniform float uAir; uniform float uSquash;
+  ${NOISE}
+  ${PAL_UNIFORMS}
+  void main(){
+    vec2 p = vLocal;
+    p.x *= uFacing;
+    p = floor(p*9.0)/9.0;
+    float bob = uRun > 0.1 ? abs(sin(uTime*11.0))*0.07*uRun : sin(uTime*2.0)*0.015;
+    p.y -= bob;
+    p.y /= uSquash;
+    vec3 col; float alpha = 0.0;
+    // legs (two small capsules, run cycle)
+    float legSwing = sin(uTime*11.0)*0.16*uRun;
+    float legL = capsule(p, vec2(-0.11,0.34), vec2(-0.11-legSwing, 0.02), 0.075);
+    float legR = capsule(p, vec2( 0.11,0.34), vec2( 0.11+legSwing, 0.02), 0.075);
+    if (uAir > 0.5) { legL = capsule(p, vec2(-0.11,0.36), vec2(-0.2,0.14), 0.075); legR = capsule(p, vec2(0.11,0.36), vec2(0.22,0.2), 0.075); }
+    // cloak: tapered capsule, wider at hem
+    float cloak = capsule(p, vec2(0.0,0.98), vec2(0.0,0.3), 0.30 - (p.y-0.3)*0.10);
+    cloak = min(cloak, sdg_(p));
+    float body = min(min(legL,legR), cloak);
+    vec3 cloakCol = uPal[5]*2.6 + uPal[4]*0.6;
+    cloakCol += uPal[9]*0.20*smoothstep(0.35,0.0,abs(p.x-0.18))*step(0.3,p.y); // rim light right edge
+    col = cloakCol;
+    alpha = smoothstep(0.05,-0.05,body);
+    // hood
+    float hood = length(p - vec2(0.02,1.12)) - 0.30;
+    float hoodA = smoothstep(0.05,-0.05,hood);
+    col = mix(col, uPal[5]*3.0 + uPal[6]*0.12, hoodA);
+    alpha = max(alpha, hoodA);
+    // face shadow + glowing eyes
+    float face = length((p - vec2(0.10,1.10))*vec2(1.0,1.15)) - 0.185;
+    float faceA = smoothstep(0.04,-0.04,face);
+    col = mix(col, vec3(0.008,0.006,0.01), faceA);
+    float e1 = length(p - vec2(0.13,1.13)) - 0.028;
+    float e2 = length(p - vec2(0.235,1.13)) - 0.028;
+    float eyes = smoothstep(0.02,-0.02,min(e1,e2));
+    col = mix(col, uPal[8]*1.8, eyes);
+    // scarf band
+    float scarf = smoothstep(0.03,-0.03, abs(p.y-0.90) - 0.055) * smoothstep(0.30,0.1,abs(p.x-0.02));
+    col = mix(col, uPal[8]*0.8, scarf*0.85);
+    // lantern in hand (front)
+    vec2 lp = vec2(0.34, 0.62 + sin(uTime*2.2)*0.02);
+    float lant = length(p-lp) - 0.075;
+    float lantA = smoothstep(0.03,-0.03,lant);
+    col = mix(col, uPal[8]*1.7, lantA);
+    alpha = max(alpha, lantA);
+    if (alpha < 0.02) discard;
+    oColor = vec4(col, alpha);
+  }`.replace('sdg_(p)', '1e5'); // (placeholder guard — cloak is the capsule alone)
+
+/* ---------------- GL plumbing ---------------- */
+function makeProg(vs, fs){
+  const sh=(t,s)=>{ const o=gl.createShader(t); gl.shaderSource(o,s); gl.compileShader(o);
+    if(!gl.getShaderParameter(o,gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)+'\n'+s.slice(0,400)); return o; };
+  const pr=gl.createProgram();
+  gl.attachShader(pr, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(pr);
+  if(!gl.getProgramParameter(pr,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(pr));
+  return pr;
+}
+const progLayer = makeProg(LAYER_VS, LAYER_FS);
+const progSolid = makeProg(SOLID_VS, SOLID_FS);
+const progShroom = makeProg(SHROOM_VS, SHROOM_FS);
+const progHalo = makeProg(HALO_VS, HALO_FS);
+const progPts = makeProg(PTS_VS, PTS_FS);
+const progChar = makeProg(CHAR_VS, CHAR_FS);
+
+const quadBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+const unitBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, unitBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0,0, 1,0, 0,1, 1,1]), gl.STATIC_DRAW);
+
+function instanced(prog, items, stride, fill){
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, unitBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+  const data = new Float32Array(items.length*stride); items.forEach((it,i)=>fill(data, i*stride, it));
+  gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+  return { vao, buf, count: items.length, stride };
+}
+function setInstAttribs(prog, spec){ // spec: [loc, size, offsetFloats]
+  const strideBytes = spec.stride*4;
+  for (const [name, size, off] of spec.attrs){
+    const loc = gl.getAttribLocation(prog, name);
+    gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, strideBytes, off*4);
+    gl.vertexAttribDivisor(loc, 1);
+  }
+}
+
+/* terrain instances: grounds + platforms (platforms get a hanging-root skirt) */
+const solidItems = [];
+for (const [a,b,h] of GROUND) solidItems.push({ rect:[a,-6,b-a,h+6], kind:0 });
+for (const [cx,ty,w] of PLATFORMS) solidItems.push({ rect:[cx-w/2, ty-0.55, w, 0.55], kind:1 });
+const solidGeo = instanced(progSolid, solidItems, 5, (d,o,it)=>{ d.set(it.rect,o); d[o+4]=it.kind; });
+setInstAttribs(progSolid, { stride:5, attrs:[['aRect',4,0],['aKind',1,4]] });
+
+/* shroom instances: lamps + shrine */
+const shroomItems = LAMPS.map(l=>({ x:l.x, y:l.y, type:0, lamp:l }));
+shroomItems.push({ x:SHRINE.x, y:SHRINE.y, type:1, lamp:null });
+const shroomGeo = instanced(progShroom, shroomItems, 4, (d,o,it)=>{ d[o]=it.x; d[o+1]=it.y; d[o+2]=it.type; d[o+3]=0; });
+setInstAttribs(progShroom, { stride:4, attrs:[['aInst',3,0],['aLit',1,3]] });
+
+/* particles */
+const NPTS = 240;
+const ptData = new Float32Array(NPTS*4);
+for (let i=0;i<NPTS;i++){ ptData[i*4]=Math.random(); ptData[i*4+1]=Math.random(); ptData[i*4+2]=Math.random(); ptData[i*4+3]=Math.random(); }
+const ptBuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ptBuf); gl.bufferData(gl.ARRAY_BUFFER, ptData, gl.STATIC_DRAW);
+
+/* ---------------- input ---------------- */
+const touch = new TouchController({
+  force: new URLSearchParams(location.search).has('touch'),
+  zIndex: 1200,
+  buttons: [ { id:'a', label:'JUMP', size:88 }, { id:'b', label:'PAL', size:64 } ],
+});
+const keys = {};
+let jumpLatch = false, palLatch = false;
+addEventListener('keydown', (e)=>{
+  keys[e.code]=true;
+  if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
+  if (!e.repeat && (e.code==='Space'||e.code==='ArrowUp'||e.code==='KeyW')) jumpLatch = true;
+  if (!e.repeat && (e.code==='KeyC'||e.code==='KeyP')) palLatch = true;
+});
+addEventListener('keyup', (e)=>{ keys[e.code]=false; });
+addEventListener('dblclick', (e)=>e.preventDefault());
+document.addEventListener('gesturestart', (e)=>e.preventDefault());
+
+function cyclePalette(){
+  palIdx = (palIdx+1) % PALETTES.length;
+  palFrom = palCur.map(v=>v.slice()); palTo = PALETTES[palIdx].c; palT = 0;
+  const t = $('#toast'); t.textContent = PALETTES[palIdx].name; t.style.color = '#fff'; t.style.opacity = 1;
+  setTimeout(()=>{ t.style.opacity = 0; }, 1100);
+  $('#palBtn').textContent = 'PALETTE · ' + PALETTES[palIdx].name;
+}
+$('#palBtn').addEventListener('click', cyclePalette);
+
+/* ---------------- player physics (fixed timestep) ---------------- */
+const P = { x:2.2, y:2, vx:0, vy:0, face:1, ground:true, coyote:0, jumpBuf:0, runAmt:0, squash:1, prevBottom:2 };
+const PW = 0.62, PH = 1.5;
+function step(dt){
+  const inp = touch.getInput();
+  let move = inp.x;
+  if (keys.ArrowLeft||keys.KeyA) move -= 1;
+  if (keys.ArrowRight||keys.KeyD) move += 1;
+  move = clamp(move, -1, 1);
+  if (inp.aPressed) jumpLatch = true;
+  if (inp.bPressed) palLatch = true;
+  if (jumpLatch){ P.jumpBuf = 0.12; jumpLatch = false; }
+  if (palLatch){ cyclePalette(); palLatch = false; }
+
+  const ACCEL = P.ground ? 46 : 30, MAXV = 6.6;
+  if (move !== 0){ P.vx = clamp(P.vx + move*ACCEL*dt, -MAXV, MAXV); P.face = move > 0 ? 1 : -1; }
+  else { const f = P.ground ? 40 : 4; P.vx -= clamp(P.vx, -f*dt, f*dt); }
+  P.runAmt = lerp(P.runAmt, P.ground ? Math.abs(P.vx)/MAXV : 0, 1-Math.exp(-10*dt));
+
+  P.jumpBuf -= dt; P.coyote -= dt;
+  const jumpHeld = keys.Space||keys.ArrowUp||keys.KeyW||inp.a;
+  if (P.jumpBuf > 0 && (P.ground || P.coyote > 0)){
+    P.vy = 15.2; P.ground = false; P.coyote = 0; P.jumpBuf = 0; P.squash = 1.22;
+  }
+  P.vy -= 36*dt;
+  if (!jumpHeld && P.vy > 6) P.vy = 6 + (P.vy-6)*Math.exp(-14*dt); // variable jump height
+  P.vy = Math.max(P.vy, -22);
+
+  P.prevBottom = P.y;
+  P.x += P.vx*dt; P.y += P.vy*dt;
+  P.x = clamp(P.x, PW/2, WORLD_W - PW/2);
+
+  const wasGround = P.ground;
+  P.ground = false;
+  // one-way platforms
+  for (const [cx,ty,w] of PLATFORMS){
+    if (Math.abs(P.x-cx) < w/2 + PW/2*0.6 && P.vy <= 0 && P.prevBottom >= ty-0.02 && P.y <= ty){
+      P.y = ty; P.vy = 0; P.ground = true;
+    }
+  }
+  // ground (with step blocking)
+  const gh = groundH(P.x);
+  if (P.y <= gh){
+    if (P.prevBottom >= gh - 0.02 || wasGround && gh - P.y < 0.6){ P.y = gh; P.vy = 0; P.ground = true; }
+    else { P.x -= P.vx*dt; P.vx = 0; if (P.y <= groundH(P.x)) { P.y = groundH(P.x); P.vy = 0; P.ground = true; } }
+  }
+  if (P.ground){ P.coyote = 0.1; if (!wasGround) P.squash = 0.78; }
+  P.squash = lerp(P.squash, 1, 1-Math.exp(-12*dt));
+
+  // lamps light when the player walks past
+  for (const l of LAMPS){
+    if (!l.lit && Math.abs(P.x-l.x) < 1.25 && Math.abs((P.y)-(l.y)) < 2.2){
+      l.lit = true;
+      const el = document.createElement('div');
+      el.className = 'lampLit'; el.textContent = '✦ LAMP LIT ✦';
+      el.style.color = '#fff';
+      el.dataset.lx = l.x; el.dataset.ly = l.y + 3.4;
+      $('#hud').appendChild(el); setTimeout(()=>el.remove(), 1300);
+      updateLampHud();
+    }
+    l.glow = lerp(l.glow, l.lit ? 1 : 0, 1-Math.exp(-5*dt));
+  }
+}
+function updateLampHud(){ $('#lamps').textContent = '🪔 ' + LAMPS.filter(l=>l.lit).length + '/' + LAMPS.length; }
+
+/* ---------------- camera + render ---------------- */
+let camX = 0, camY = 0, viewW = 13, viewH = 16;
+function resize(){
+  const w = innerWidth, h = innerHeight;
+  const scale = Math.max(w/26, h/18);            // px per unit: frame stays filled in portrait + landscape
+  viewW = w/scale; viewH = h/scale;
+  const pxScale = 0.45;                          // render chunky, upscale pixelated
+  canvas.width = Math.max(2, Math.round(w*pxScale));
+  canvas.height = Math.max(2, Math.round(h*pxScale));
+  gl.viewport(0,0,canvas.width, canvas.height);
+}
+addEventListener('resize', resize); resize();
+
+const U = (prog, name)=>gl.getUniformLocation(prog, name);
+function setShared(prog, time){
+  gl.uniform2f(U(prog,'uCam'), camX, camY);
+  gl.uniform2f(U(prog,'uView'), viewW, viewH);
+  const palLoc = U(prog,'uPal');
+  if (palLoc) gl.uniform3fv(palLoc, palCur.flat());
+  const lampLoc = U(prog,'uLamps');
+  if (lampLoc){
+    const arr = new Float32Array(8*4);
+    LAMPS.forEach((l,i)=>{ arr[i*4]=l.x; arr[i*4+1]=l.y+1.6; arr[i*4+2]=l.glow*(0.85+0.15*Math.sin(time*2.3+i*1.7)); arr[i*4+3]=l.lit?1:0; });
+    gl.uniform4fv(lampLoc, arr);
+  }
+  const plLoc = U(prog,'uPlayer');
+  if (plLoc) gl.uniform3f(plLoc, P.x, P.y+0.8, P.face);
+  const tLoc = U(prog,'uTime'); if (tLoc) gl.uniform1f(tLoc, time);
+}
+
+let last = performance.now(), acc = 0, simTime = 0, fpsEMA = 60;
+const lampLitEls = [];
+function frame(now){
+  requestAnimationFrame(frame);
+  let dt = Math.min((now-last)/1000, 0.1); last = now;
+  if (dt > 0) fpsEMA = lerp(fpsEMA, 1/Math.max(dt,1e-4), 0.05);
+  acc += dt;
+  const STEP = 1/60; let n = 0;
+  while (acc >= STEP && n < 8){ step(STEP); simTime += STEP; acc -= STEP; n++; }
+  if (n === 8) acc = 0;
+
+  // palette crossfade
+  if (palT < 1){ palT = Math.min(1, palT + dt/0.6); const e = palT*palT*(3-2*palT);
+    palCur = palTo.map((c,i)=>[ lerp(palFrom[i][0],c[0],e), lerp(palFrom[i][1],c[1],e), lerp(palFrom[i][2],c[2],e) ]); }
+
+  // camera: follow with lookahead, clamped
+  const tx = clamp(P.x + P.face*1.6 - viewW/2, 0, Math.max(0, WORLD_W - viewW));
+  const ty = clamp(P.y - viewH*0.42, 0, Math.max(0, 30 - viewH));
+  camX = lerp(camX, tx, 1-Math.exp(-5*dt)); camY = lerp(camY, ty, 1-Math.exp(-4*dt));
+
+  gl.disable(gl.BLEND);
+  // layer 0: background (opaque)
+  gl.useProgram(progLayer); setShared(progLayer, simTime);
+  gl.uniform1i(U(progLayer,'uMode'), 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  // layers 1-2: silhouettes
+  gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.uniform1i(U(progLayer,'uMode'), 1); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  gl.uniform1i(U(progLayer,'uMode'), 2); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  // terrain
+  gl.useProgram(progSolid); setShared(progSolid, simTime);
+  gl.bindVertexArray(solidGeo.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, solidGeo.count);
+  // halos (additive)
+  gl.blendFunc(gl.ONE, gl.ONE);
+  gl.useProgram(progHalo); setShared(progHalo, simTime);
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  const glowCol = palCur[7];
+  for (const l of LAMPS){
+    if (l.glow < 0.02) continue;
+    gl.uniform2f(U(progHalo,'uCenter'), l.x, l.y+1.55);
+    gl.uniform1f(U(progHalo,'uRadius'), 3.4);
+    gl.uniform3f(U(progHalo,'uColor'), glowCol[0], glowCol[1], glowCol[2]);
+    gl.uniform1f(U(progHalo,'uIntensity'), 0.34*l.glow*(0.9+0.1*Math.sin(simTime*2.3+l.x)));
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  }
+  // player lantern halo
+  gl.uniform2f(U(progHalo,'uCenter'), P.x, P.y+0.85);
+  gl.uniform1f(U(progHalo,'uRadius'), 1.7);
+  const accCol = palCur[8];
+  gl.uniform3f(U(progHalo,'uColor'), accCol[0], accCol[1], accCol[2]);
+  gl.uniform1f(U(progHalo,'uIntensity'), 0.20);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  // mushrooms + shrine
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  { // refresh lit attributes
+    gl.bindBuffer(gl.ARRAY_BUFFER, shroomGeo.buf);
+    const data = new Float32Array(shroomItems.length*4);
+    shroomItems.forEach((it,i)=>{ data[i*4]=it.x; data[i*4+1]=it.y; data[i*4+2]=it.type; data[i*4+3]=it.lamp?it.lamp.glow:1; });
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, data);
+  }
+  gl.useProgram(progShroom); setShared(progShroom, simTime);
+  gl.bindVertexArray(shroomGeo.vao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, shroomGeo.count);
+  // particles (additive)
+  gl.blendFunc(gl.ONE, gl.ONE);
+  gl.useProgram(progPts); setShared(progPts, simTime);
+  gl.uniform1f(U(progPts,'uPx'), canvas.height/844*1.7);
+  gl.uniform3f(U(progPts,'uColor'), glowCol[0], glowCol[1], glowCol[2]);
+  gl.bindBuffer(gl.ARRAY_BUFFER, ptBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,4,gl.FLOAT,false,0,0);
+  gl.drawArrays(gl.POINTS, 0, NPTS);
+  // character
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  gl.useProgram(progChar); setShared(progChar, simTime);
+  gl.uniform2f(U(progChar,'uPos'), P.x - 0.0, P.y);
+  gl.uniform1f(U(progChar,'uRun'), P.runAmt);
+  gl.uniform1f(U(progChar,'uFacing'), P.face);
+  gl.uniform1f(U(progChar,'uAir'), P.ground ? 0 : 1);
+  gl.uniform1f(U(progChar,'uSquash'), P.squash);
+  gl.bindBuffer(gl.ARRAY_BUFFER, unitBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  // foreground vines + vignette
+  gl.useProgram(progLayer); setShared(progLayer, simTime);
+  gl.uniform1i(U(progLayer,'uMode'), 3);
+  gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  // floating "LAMP LIT" labels track their lamps
+  for (const el of document.querySelectorAll('.lampLit')){
+    const lx = parseFloat(el.dataset.lx), ly = parseFloat(el.dataset.ly);
+    el.style.left = ((lx-camX)/viewW*100) + '%';
+    el.style.top = ((1-(ly-camY)/viewH)*100) + '%';
+    el.style.color = '#fff';
+  }
+  // REST tag near shrine
+  const rt = $('#restTag');
+  const nearShrine = Math.abs(P.x-SHRINE.x) < 1.6 && Math.abs(P.y-SHRINE.y) < 1.6;
+  rt.style.opacity = nearShrine ? 1 : 0;
+  rt.style.left = ((SHRINE.x-camX)/viewW*100) + '%';
+  rt.style.top = ((1-(SHRINE.y+3.1-camY)/viewH)*100) + '%';
+  rt.style.color = '#fff';
+
+  window.__dbg = { fps: Math.round(fpsEMA), lampsLit: LAMPS.filter(l=>l.lit).length, player: { x:+P.x.toFixed(2), y:+P.y.toFixed(2) }, ground: P.ground, vy:+P.vy.toFixed(2), palette: PALETTES[palIdx].name, camX:+camX.toFixed(2) };
+}
+updateLampHud();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
