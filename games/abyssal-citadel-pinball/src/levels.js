@@ -64,8 +64,8 @@ export const TIER_THEMES = [
   },
   {
     tier: 2,
-    name: 'Sapphire Sanctuary Nave',
-    homage: 'Clocktower Nave & Three-Light Altar',
+    name: 'Hyrule Sanctuary Nave',
+    homage: 'Temple of Time & Triforce Altar',
     palette: {
       bgTop: '#331b13', bgBot: '#130805', primary: '#38bdf8', brass: '#fbbf24',
       rim: '#fef08a', glow: 'rgba(56, 189, 248, 0.34)', shaft: 'rgba(254, 240, 138, 0.13)',
@@ -109,7 +109,7 @@ export const TIER_THEMES = [
   {
     tier: 6,
     name: 'Sunlit Royal Rotunda',
-    homage: 'Rose Castle Dome & Glass Cube Vault',
+    homage: 'Peach Castle Dome & Lock Vault',
     palette: {
       bgTop: '#432514', bgBot: '#1a0d06', primary: '#fbbf24', brass: '#3b82f6',
       rim: '#fef3c7', glow: 'rgba(251, 191, 36, 0.40)', shaft: 'rgba(254, 249, 195, 0.18)',
@@ -492,7 +492,7 @@ export function buildMachine() {
         });
 
         ramps.push({
-          id: 'ramp_1_warp', tier: 1, toTier: 2, requiresBarrier: 1, isGlassTube: true, warpTube: true,
+          id: 'ramp_1_warp', tier: 1, toTier: 2, requiresBarrier: 1, isGlassTube: true,
           entry: { x: 136, y: top + 530, r: 22 }, dirX: -0.35, dirY: -0.94, minSpeed: 215, halfWidth: 16,
           wireformId: 'wf_1_left', crackOnSealed: 1,
           spline: sampleSpline([
@@ -555,16 +555,16 @@ export function buildMachine() {
       }
 
       case 2: {
-        // TIER 2: SAPPHIRE SANCTUARY NAVE — Three-Light Pedestal Bash Toy, Right Brass Ramp + Wireform, Sonar Spinner, VUK!
+        // TIER 2: HYRULE SANCTUARY NAVE — Triforce Sanctuary Pedestal Bash Toy, Right Brass Ramp + Wireform, Sonar Spinner, VUK!
         bumpers.push(
-          { x: 190, y: top + 385, r: 24, tier, color: '#dc2626', ring: '#fef08a', brass: '#fbbf24', score: 400, hit: 0, kick: 610, spring: true },
-          { x: 382, y: top + 385, r: 24, tier, color: '#dc2626', ring: '#fef08a', brass: '#fbbf24', score: 400, hit: 0, kick: 610, spring: true },
+          { x: 190, y: top + 385, r: 24, tier, color: '#38bdf8', ring: '#fef08a', brass: '#fbbf24', score: 400, hit: 0, kick: 610 },
+          { x: 382, y: top + 385, r: 24, tier, color: '#38bdf8', ring: '#fef08a', brass: '#fbbf24', score: 400, hit: 0, kick: 610 },
           { x: 286, y: top + 540, r: 24, tier, color: '#0284c7', ring: '#fde68a', brass: '#f59e0b', score: 450, hit: 0, kick: 620 },
         );
 
-        // 3D Sanctuary Three-Light Pedestal Bash Toy in center
+        // 3D Sanctuary Triforce Pedestal Bash Toy in center
         bashToys.push({
-          id: 'bash_2_relic', tier: 2, kind: 'pedestal',
+          id: 'bash_2_triforce', tier: 2, kind: 'pedestal',
           x: 286, y: top + 425, r: 26, hits: 0, hitsNeeded: 3, damageBarrier: 2,
           recoil: 0, score: 1100, color: '#fde047', ring: '#38bdf8', label: 'SANCTUARY RELIC',
         });
@@ -651,7 +651,7 @@ export function buildMachine() {
           exitVx: -85, exitVy: 195, color: '#fbbf24',
         });
         ramps.push({
-          id: 'ramp_3_cloister', tier: 3, toTier: 4, requiresBarrier: 3, isGlassTube: true, warpTube: true,
+          id: 'ramp_3_cloister', tier: 3, toTier: 4, requiresBarrier: 3, isGlassTube: true,
           entry: { x: 86, y: top + 520, r: 21 }, dirX: -0.25, dirY: -0.97, minSpeed: 235, halfWidth: 16,
           wireformId: 'wf_3_left', crackOnSealed: 1,
           spline: sampleSpline([
@@ -810,8 +810,6 @@ export function buildMachine() {
         ramps.push(
           {
             id: 'ramp_5_L', tier: 5, toTier: 6, requiresBarrier: 5, isGlassTube: false,
-            // Golden ring run: ride fractions along whichever spline the ball takes
-            ringRun: [0.16, 0.32, 0.48, 0.64, 0.8], ringScore: 300, ringBonus: 5000,
             entry: { x: 86, y: top + 515, r: 21 }, dirX: -0.25, dirY: -0.97, minSpeed: 240, halfWidth: 16,
             wireformId: 'wf_5_crossL', crackOnSealed: 1,
             spline: sampleSpline([
@@ -866,7 +864,7 @@ export function buildMachine() {
         );
         bashToys.push({
           id: 'bash_6_vault', tier: 6, kind: 'vault',
-          x: 286, y: top + 490, r: 28, hits: 0, hitsNeeded: 3, triggersHiveMultiball: true, damageBarrier: 1, cube: true, cubeBonus: 750,
+          x: 286, y: top + 490, r: 28, hits: 0, hitsNeeded: 3, triggersHiveMultiball: true, damageBarrier: 1,
           recoil: 0, score: 2000, color: '#fbbf24', ring: '#60a5fa', label: 'LOCK VAULT',
         });
 
@@ -874,8 +872,6 @@ export function buildMachine() {
 
         wireforms.push({
           id: 'wf_6_L', tier: 6,
-          // Vertical loop-the-loop at 40% of the rail (guided, timeout-protected)
-          loop: { at: 0.4, R: 40, dur: 0.9, bank: 0.85 },
           spline: sampleSpline([
             { x: 162, y: top + 96 },
             { x: 92, y: top + 320 },

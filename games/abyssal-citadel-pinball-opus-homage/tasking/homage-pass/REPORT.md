@@ -52,7 +52,7 @@ The two runs differ only within run-to-run noise.
 `ramp_1_warp`, `ramp_3_cloister`, `ramp_5_L` and `ramp_6_rotunda` each took 0.50 s before and 0.50 s after, at both viewports. No regression.
 
 ## Screenshots
-Saved in `tasking/homage-pass/` in the repo and in `~/workspace/abyssal-citadel/homage-pass/`:
+Saved in `games/abyssal-citadel-pinball-opus-homage/tasking/homage-pass/` in the repo and in `~/workspace/abyssal-citadel/homage-pass/`:
 - `mobile_emerald_tube.png`
 - `mobile_ring_run.png`
 - `mobile_loop.png` / `desktop_loop.png`
@@ -60,3 +60,9 @@ Saved in `tasking/homage-pass/` in the repo and in `~/workspace/abyssal-citadel/
 - `mobile_cube.png` / `desktop_cube.png`
 - `mobile_star_shimmer.png`
 - `mobile_secret_warp.png`
+
+## Bake-off note
+Another agent is doing the same task in the shared folder, so this build lives side by side for comparison:
+- `games/abyssal-citadel-pinball-opus-homage/`: this entry.
+- `games/abyssal-citadel-pinball/`: restored to the pre-homage baseline (8316783), so the other entry lands cleanly.
+- `games/abyssal-citadel-bakeoff/`: a compare page with both tables in iframes.

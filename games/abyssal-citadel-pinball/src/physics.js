@@ -189,8 +189,6 @@ export class PhysicsWorld {
         ball.anchorY = ball.y;
         ball.anchorTime = 0;
         launched = true;
-        this.lastPlungeCharge = charge;
-        this.lastPlungeTime = this.time;
         this.cb.onLaunch && this.cb.onLaunch(charge, ball);
       }
     }
@@ -229,7 +227,6 @@ export class PhysicsWorld {
     // Update fixture animations & timers
     for (const bmp of this.m.bumpers) {
       if (bmp.hit > 0) bmp.hit = Math.max(0, bmp.hit - dt * 5.2);
-      if (bmp.boing > 0) bmp.boing = Math.max(0, bmp.boing - dt * 2.4);
     }
     for (const s of this.m.slingshots) {
       if (s.flash > 0) s.flash = Math.max(0, s.flash - dt * 6);
@@ -496,15 +493,6 @@ export class PhysicsWorld {
       ball.x = pos.x;
       ball.y = pos.y;
       ball.z = clamp(st.s / 85, 0.05, 1.0);
-      // Golden ring run: each ring is a ride fraction; ball passes through it on either spline
-      const rr = st.ramp.ringRun;
-      if (rr) {
-        const fr = st.s / Math.max(1, st.spline.length);
-        while (st.ringIdx < rr.length && fr >= rr[st.ringIdx]) {
-          this.cb.onRingPass && this.cb.onRingPass(st.ramp, ball, st.ringIdx, st.open);
-          st.ringIdx++;
-        }
-      }
       ball.anchorX = ball.x;
       ball.anchorY = ball.y;
       ball.anchorTime = 0;
@@ -512,9 +500,6 @@ export class PhysicsWorld {
       if (st.s >= st.spline.length) {
         const ramp = st.ramp;
         ball.rampState = null;
-        if (ramp.ringRun && st.ringIdx >= ramp.ringRun.length) {
-          this.cb.onRingRun && this.cb.onRingRun(ramp, ball);
-        }
         if (st.diverter) {
           st.diverter.state = 1 - st.diverter.state;
           this.cb.onDiverterToggle && this.cb.onDiverterToggle(st.diverter);
@@ -552,39 +537,6 @@ export class PhysicsWorld {
     // 2. Gliding on Elevated Dual-Rail Brass Wireform Habitrail
     if (ball.wireformState) {
       const ws = ball.wireformState;
-      const lp = ws.wf.loop;
-      if (lp && !ws.loopDone) {
-        const len = Math.max(1, ws.wf.spline.length);
-        if (!ws.loopT && ws.s / len >= lp.at) {
-          const p0 = evalSplineAtS(ws.wf.spline, ws.s);
-          ws.loopT = 1e-6; ws.lpx = p0.x; ws.lpy = p0.y; ws.ltx = p0.dx; ws.lty = p0.dy;
-          this.cb.onLoopEnter && this.cb.onLoopEnter(ws.wf, ball);
-        }
-        if (ws.loopT) {
-          // Guided vertical loop: base progress frozen, ball circles in the vertical plane of travel.
-          ws.loopT += subDt;
-          const u = Math.min(1, ws.loopT / lp.dur);
-          const th = u * Math.PI * 2;
-          // banked loop: the loop plane leans sideways by lp.bank so it reads as a circle from the overhead camera
-          const rise = lp.R * (1 - Math.cos(th));
-          const side = u * 9 + rise * Math.sin(lp.bank || 0); // + lateral offset so exit rail clears entry rail
-          const nx = ball.x, ny = ball.y;
-          ball.x = ws.lpx + ws.ltx * lp.R * Math.sin(th) - ws.lty * side;
-          ball.y = ws.lpy + ws.lty * lp.R * Math.sin(th) + ws.ltx * side;
-          ball.vx = (ball.x - nx) / subDt;
-          ball.vy = (ball.y - ny) / subDt;
-          ball.loopLift = rise * Math.cos(lp.bank || 0);
-          ball.z = 1.0;
-          ball.anchorX = ball.x; ball.anchorY = ball.y; ball.anchorTime = 0;
-          // completion, or timeout safety (watchdog extension: a loop can never hold a ball > 2x dur)
-          if (u >= 1 || ws.loopT > lp.dur * 2 || !Number.isFinite(ball.x)) {
-            ws.loopDone = true; ws.loopT = 0; ball.loopLift = 0;
-            if (!Number.isFinite(ball.x)) { ball.x = ws.lpx; ball.y = ws.lpy; }
-            this.cb.onLoopComplete && this.cb.onLoopComplete(ws.wf, ball);
-          }
-          return;
-        }
-      }
       ws.s += ws.speed * subDt;
       const pos = evalSplineAtS(ws.wf.spline, ws.s);
       ball.vx = (pos.x - ball.x) / subDt;
@@ -826,12 +778,6 @@ export class PhysicsWorld {
         ball.y = bmp.y + ny * minD;
         ball.vx = nx * bmp.kick + (Math.random() - 0.5) * 40;
         ball.vy = ny * bmp.kick - 30;
-        if (bmp.spring) {
-          // Spring post: stronger vertical pop — vertical component boosted, always directed away from the post
-          const sy = ny < 0 ? -1 : 1;
-          ball.vy = sy * Math.max(Math.abs(ny) * bmp.kick * 1.35, bmp.kick * 0.7);
-          bmp.boing = 1.0;
-        }
         bmp.hit = 1.0;
         this.cb.onBumperHit && this.cb.onBumperHit(bmp, ball);
       }
@@ -1071,7 +1017,6 @@ export class PhysicsWorld {
           open: isOpen,
           diverter: div,
           rejecting: false,
-          ringIdx: 0,
         };
         ball.vx = 0;
         ball.vy = 0;
