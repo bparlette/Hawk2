@@ -2491,6 +2491,13 @@ export class Renderer {
       const m = this.deckMats[t];
       if (!m) continue;
       const lit = t <= peak;
+      // genres that paint their own decks get neutral light (G.deckLight overrides): no cathedral-brown cast
+      const DL = G.deckLight || (G.paintDeck ? { lit: [0xffffff, 0x5a5a5a, 0.6], unlit: [0xa3a3a3, 0x1f1f1f, 0.25] } : null);
+      if (DL) {
+        const v = lit ? DL.lit : DL.unlit;
+        m.color.setHex(v[0]); m.emissive.setHex(v[1]); m.emissiveIntensity = v[2];
+        continue;
+      }
       m.color.setHex(lit ? 0xffffff : 0x8d7f73);
       m.emissiveIntensity = lit ? 0.66 : 0.14;
       m.emissive.setHex(lit ? 0x6a3c18 : 0x2a1a10);
