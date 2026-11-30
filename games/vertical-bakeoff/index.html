@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>VERTICAL BAKE-OFF — every scroller from the last 24 hours</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    background: #0b0e14; color: #e8ecf4;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    touch-action: manipulation; -webkit-tap-highlight-color: transparent;
+    padding-bottom: 48px;
+  }
+  header.top {
+    padding: 22px 16px 14px; text-align: center;
+    background: linear-gradient(180deg, #141a28, #0b0e14);
+    border-bottom: 1px solid #232c42;
+  }
+  header.top h1 { font-size: 26px; letter-spacing: 1px; line-height: 1.15; }
+  header.top h1 .accent { color: #ffd75e; }
+  header.top p.sub { margin-top: 8px; color: #9fb0cc; font-size: 14px; line-height: 1.45; }
+  .counts { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; margin-top: 12px; }
+  .chip {
+    font-size: 13px; font-weight: 700; letter-spacing: .5px;
+    padding: 6px 12px; border-radius: 999px; border: 1px solid #2c3852;
+    background: #131a2a; color: #cfe0ff; text-decoration: none;
+  }
+  .chip small { font-weight: 400; color: #8fa2c4; }
+  section.author { margin-top: 10px; }
+  .author-head {
+    position: sticky; top: 0; z-index: 50;
+    padding: 12px 16px 10px; backdrop-filter: blur(8px);
+    background: rgba(11,14,20,.92); border-top: 1px solid #232c42; border-bottom: 1px solid #232c42;
+  }
+  .author-head h2 { font-size: 24px; letter-spacing: 2px; }
+  .author-head p { color: #9fb0cc; font-size: 13px; margin-top: 2px; }
+  .neon  .author-head h2 { color: #39e6c3; }
+  .opus  .author-head h2 { color: #b79cff; }
+  .moth  .author-head h2 { color: #ffb84d; }
+  .orig  .author-head h2 { color: #ffd75e; }
+  .cards { padding: 14px 12px 6px; display: grid; gap: 16px; max-width: 560px; margin: 0 auto; }
+  .card {
+    background: #121826; border: 1px solid #26314c; border-radius: 14px;
+    padding: 14px 14px 12px; box-shadow: 0 4px 18px rgba(0,0,0,.35);
+  }
+  .card h3 { font-size: 19px; line-height: 1.25; }
+  .card p.note { color: #a9bad6; font-size: 14px; line-height: 1.45; margin-top: 5px; }
+  .row { display: flex; gap: 10px; margin-top: 12px; align-items: center; }
+  button.play, button.stop, button.fs {
+    border: 0; border-radius: 10px; cursor: pointer; font-weight: 800; letter-spacing: .5px;
+    padding: 12px 18px; font-size: 15px; color: #0b0e14;
+  }
+  button.play { background: #ffd75e; }
+  .neon button.play { background: #39e6c3; }
+  .opus button.play { background: #b79cff; }
+  .moth button.play { background: #ffb84d; }
+  button.stop { background: #2a3550; color: #dbe6ff; display: none; }
+  button.fs { background: #2a3550; color: #dbe6ff; display: none; padding: 12px 14px; }
+  a.full {
+    margin-left: auto; color: #8fc3ff; font-size: 14px; font-weight: 600;
+    text-decoration: none; padding: 10px 4px; white-space: nowrap;
+  }
+  a.full:active { color: #cfe6ff; }
+  .stage {
+    display: none; margin-top: 12px; border-radius: 10px; overflow: hidden;
+    background: #000; border: 1px solid #2c3852;
+    aspect-ratio: 390 / 844; max-height: 844px; width: 100%;
+  }
+  .stage.on { display: block; }
+  .stage iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .hint { text-align: center; color: #7186ab; font-size: 12.5px; margin-top: 10px; line-height: 1.5; padding: 0 16px; }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <h1>VERTICAL <span class="accent">BAKE-OFF</span></h1>
+  <p class="sub">Every vertical scroller built in the last 24 hours — <b>29 games</b>, one page.<br>
+  Tap PLAY on any card to load it right here. Starting a new game unloads the last one.</p>
+  <div class="counts">
+    <a class="chip" href="#orig">★ THE ORIGINAL <small>· 1</small></a>
+    <a class="chip" href="#neon">NEON <small>· 11</small></a>
+    <a class="chip" href="#opus">OPUS <small>· 11</small></a>
+    <a class="chip" href="#moth">MOTH <small>· 6</small></a>
+  </div>
+</header>
+
+<div id="sections"></div>
+
+<p class="hint">Games load from their own live pages. If one feels slow inside the card, use “Open full screen ↗” on it instead.<br>Keyboard: most games use ←/→ or Z/M for flippers, Space/↓ to plunge.</p>
+
+<script>
+"use strict";
+// Block double-tap zoom / gesture zoom on the page chrome.
+document.addEventListener("gesturestart", function (e) { e.preventDefault(); });
+var lastTouch = 0;
+document.addEventListener("touchend", function (e) {
+  var now = Date.now();
+  if (now - lastTouch < 320 && e.target.closest && !e.target.closest(".stage")) e.preventDefault();
+  lastTouch = now;
+}, { passive: false });
+
+var BASE = "https://bparlette.github.io/Hawk2/games/";
+var SECTIONS = [
+  { id: "orig", cls: "orig", name: "★ THE ORIGINAL", blurb: "braidpairlette's base game — everyone below built from this one.", games: [
+    ["abyssal-citadel-pinball", "Abyssal Citadel Pinball — Solaris Cathedral", "The original 10-tier climbing pinball: break each tier's gate, ride the vortex tubes up, Crown Multiball at the summit. (Includes Moth's FX / easier-climb pass.)"]
+  ]},
+  { id: "neon", cls: "neon", name: "NEON", blurb: "Neon's slate — the detail build, nine verticals and a downhill.", games: [
+    ["abyssal-citadel-pinball-neon", "Abyssal Citadel — Neon Detail Build", "10× cathedral detail, cinematic ride cam, and 7 classic homages on the original table."],
+    ["vertical-pinball-golf", "Solaris Links — Pinball Golf", "9 holes up the tower: cup scoops, hazards, scorecard, clubhouse summit."],
+    ["vertical-hockey", "Solaris Rink — Hockey", "Low-friction ice puck, moving goalies, hat-trick raining-hat multiball."],
+    ["vertical-football", "Solaris Gridiron — Football", "10-yard tiers, 4-down reset gates, 2-point conversion warp."],
+    ["vertical-racing", "Apex Vertical GP — Racing", "Stunt-loop slow-mo cam, live ghost rivals, podium summit."],
+    ["vertical-rocket-ascent", "Starline Ascent — Rocket", "Sky-to-orbit altitude HUD, slow-mo stage separation, satellite deploy."],
+    ["vertical-volcano-escape", "Caldera Rise — Volcano Escape", "Basalt shaft, a rising 3D magma floor, thermal updrafts, sunrise rim."],
+    ["vertical-abyss-ascent", "Pearl Ascent — Abyss", "Rise from 4,000 m deep to the sunlit surface past a patrolling anglerfish lure."],
+    ["vertical-candy-summit", "Sugar Peak — Candy Summit", "Peppermint rails, chocolate doors, gummy springs, crown multiball."],
+    ["vertical-storm-chaser-balloon", "Skyward Gale — Storm Chaser Balloon", "Cloud decks, horizontal wind gusts, a jetstream ride, calm sunrise at the top."],
+    ["down-slalom", "Dusk Slalom — Downhill", "Neon's downhill: brake flippers, slalom gates, alpine village finish."]
+  ]},
+  { id: "opus", cls: "opus", name: "OPUS", blurb: "Opus's slate — homage + detail builds on the original, and nine verticals on the shared engine.", games: [
+    ["abyssal-citadel-pinball-opus-homage", "Abyssal Citadel — Opus Homage Build", "Green warp pipes, gold ring run, a guided loop-the-loop, secret warp, 8-bit / 16-bit sound modes."],
+    ["abyssal-citadel-pinball-opus-detail", "Abyssal Citadel — Opus Detail Build", "Clear climb line, the Nave Aisle, 10× dressing, ornate rails, cinematic camera."],
+    ["vertical-baseball", "Pitch & Bat — Baseball", "A pitching machine throws 4 pitch types at your flippers; ramps are singles/doubles/triples, the centre aisle a home run. Walk-off summit."],
+    ["vertical-soccer", "Cup Climb — Soccer", "A keeper tracks the ball and dives; the centre aisle is a counter-attack. Cup Final under floodlights."],
+    ["vertical-basketball", "Fast Break — Basketball", "Dunk over a defender who jumps on a rhythm, against a 24-second shot clock. Buzzer-beater summit."],
+    ["vertical-zombies", "1 vs 1000 — Zombies", "A horde tide rises from below while you strike the barricade with your flippers. Rooftop helicopter summit."],
+    ["vertical-salmon", "Salmon Run", "Charge-and-release leaps up each waterfall; bears swipe your stamina. Spawning-pool summit."],
+    ["vertical-beanstalk", "Beanstalk", "Catch the golden goose's falling eggs to open the leaf canopy. Giant's harp multiball at the top."],
+    ["vertical-heist", "Skyscraper Heist", "Timed laser grids, an alarm meter, keycards to open each floor. Vault, then a parachute getaway."],
+    ["vertical-space-elevator", "Space Elevator", "Ride spinning docking rings through when they align; debris lanes dent the hull. Station dock with Earthrise."],
+    ["vertical-dragon", "Dragon's Hoard Escape", "Fire rises from below — faster the more gold you grab — plus telegraphed fire jets. Escape to daylight."]
+  ]},
+  { id: "moth", cls: "moth", name: "MOTH", blurb: "Moth's head-to-head entries against Neon and Opus — three verticals, three downhills.", games: [
+    ["vertical-golf-moth", "Pinball Golf", "THE CUP: arrive hot and the ball lips out — only a soft drop sinks. 9 holes, scorecard, Back 9 loop."],
+    ["vertical-salmon-moth", "Salmon Run", "THE LEAP: a ballistic arc is the only way past each ledge; bear paws knock you back a pool."],
+    ["vertical-zombies-moth", "1 vs 1000 Zombies", "THE PLOW: chain 5+ zombies in one pass for slow-mo RAMPAGE; stall and the horde drags your ball down a floor."],
+    ["down-slalom-moth", "Down Slalom", "Carve the gates down six sections; hockey-stop brake; arrive too hot and you crash. Village finish."],
+    ["down-avalanche-moth", "Avalanche", "Outrun the avalanche front down a village slope — thread the gates or grind the slow detour."],
+    ["down-barrel-moth", "Barrel Falls", "THE DROP: slow-mo over-the-shoulder plunges, 6 m up to a 50 m final falls into Dawn Lake."]
+  ]}
+];
+
+var wrap = document.getElementById("sections");
+var active = null; // {stage, iframe, stopBtn, fsBtn, playBtn}
+
+function unloadActive() {
+  if (!active) return;
+  active.stage.classList.remove("on");
+  if (active.iframe) { active.iframe.remove(); }
+  active.stopBtn.style.display = "none";
+  active.fsBtn.style.display = "none";
+  active.playBtn.style.display = "";
+  active.playBtn.textContent = "▶ PLAY";
+  active = null;
+}
+
+SECTIONS.forEach(function (sec) {
+  var s = document.createElement("section");
+  s.className = "author " + sec.cls; s.id = sec.id;
+  var head = document.createElement("div"); head.className = "author-head";
+  head.innerHTML = "<h2></h2><p></p>";
+  head.querySelector("h2").textContent = sec.name + "  ·  " + sec.games.length;
+  head.querySelector("p").textContent = sec.blurb;
+  s.appendChild(head);
+  var cards = document.createElement("div"); cards.className = "cards";
+  sec.games.forEach(function (g) {
+    var folder = g[0], title = g[1], note = g[2];
+    var card = document.createElement("div"); card.className = "card";
+    var h = document.createElement("h3"); h.textContent = title; card.appendChild(h);
+    var p = document.createElement("p"); p.className = "note"; p.textContent = note; card.appendChild(p);
+    var row = document.createElement("div"); row.className = "row";
+    var play = document.createElement("button"); play.className = "play"; play.textContent = "▶ PLAY";
+    var stop = document.createElement("button"); stop.className = "stop"; stop.textContent = "■ STOP";
+    var fs = document.createElement("button"); fs.className = "fs"; fs.textContent = "⛶";
+    var full = document.createElement("a"); full.className = "full";
+    full.href = BASE + folder + "/"; full.target = "_blank"; full.rel = "noopener";
+    full.textContent = "Open full screen ↗";
+    row.appendChild(play); row.appendChild(stop); row.appendChild(fs); row.appendChild(full);
+    card.appendChild(row);
+    var stage = document.createElement("div"); stage.className = "stage";
+    card.appendChild(stage);
+    play.addEventListener("click", function () {
+      if (active && active.stage === stage) return;
+      unloadActive();
+      var ifr = document.createElement("iframe");
+      ifr.src = BASE + folder + "/";
+      ifr.setAttribute("allow", "fullscreen; autoplay");
+      ifr.setAttribute("allowfullscreen", "");
+      ifr.setAttribute("title", title);
+      stage.appendChild(ifr);
+      stage.classList.add("on");
+      play.style.display = "none";
+      stop.style.display = ""; fs.style.display = "";
+      active = { stage: stage, iframe: ifr, stopBtn: stop, fsBtn: fs, playBtn: play };
+      setTimeout(function () { card.scrollIntoView({ behavior: "smooth", block: "start" }); }, 60);
+    });
+    stop.addEventListener("click", function () { if (active && active.stage === stage) unloadActive(); });
+    fs.addEventListener("click", function () {
+      var el = stage;
+      if (el.requestFullscreen) el.requestFullscreen().catch(function () {});
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    });
+    cards.appendChild(card);
+  });
+  s.appendChild(cards);
+  wrap.appendChild(s);
+});
+</script>
+</body>
+</html>
