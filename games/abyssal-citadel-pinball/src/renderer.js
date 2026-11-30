@@ -13,6 +13,54 @@
 import * as THREE from '../vendor/three.module.min.js';
 import { WORLD_W, TIER_H, TOTAL_H, TIER_THEMES, PLAYFIELD_CX, tierTopY, yToTier } from './levels.js';
 
+// Homage pass helpers
+const RAINBOW = ['#f87171', '#fb923c', '#fde047', '#4ade80', '#38bdf8', '#818cf8', '#e879f9'];
+function splineAtFrac(spline, f) {
+  const pts = spline.points;
+  const target = clamp(f, 0, 1) * spline.length;
+  for (let i = 1; i < pts.length; i++) {
+    if (pts[i].s >= target) {
+      const a = pts[i - 1], b = pts[i];
+      const k = (target - a.s) / Math.max(1e-6, b.s - a.s);
+      const len = Math.max(1e-6, Math.hypot(b.x - a.x, b.y - a.y));
+      return { x: lerp(a.x, b.x, k), y: lerp(a.y, b.y, k), dx: (b.x - a.x) / len, dy: (b.y - a.y) / len };
+    }
+  }
+  const l = pts[pts.length - 1];
+  return { x: l.x, y: l.y, dx: 0, dy: -1 };
+}
+function makeCheckerBorderTexture() {
+  // Gold/amber checkerboard stained-glass border with leaded cames; transparent centre.
+  const W = 512, H = 784, c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  const sq = 28, band = 2;
+  const cols = ['rgba(251,191,36,0.78)', 'rgba(180,83,9,0.72)'];
+  for (let y = 0; y < H; y += sq) {
+    for (let x = 0; x < W; x += sq) {
+      const ix = x / sq, iy = y / sq;
+      const nx = Math.floor(W / sq), ny = Math.floor(H / sq);
+      const inBand = ix < band || iy < band || ix >= nx - band || iy >= ny - band;
+      if (!inBand) continue;
+      g.fillStyle = cols[(ix + iy) & 1];
+      g.fillRect(x, y, sq, sq);
+      g.strokeStyle = 'rgba(40,22,8,0.9)';
+      g.lineWidth = 2.2;
+      g.strokeRect(x + 1, y + 1, sq - 2, sq - 2);
+      // glass highlight
+      g.fillStyle = 'rgba(255,248,220,0.18)';
+      g.fillRect(x + 4, y + 4, sq * 0.35, sq * 0.2);
+    }
+  }
+  // inner brass came line
+  g.strokeStyle = 'rgba(253,224,71,0.85)';
+  g.lineWidth = 3;
+  g.strokeRect(sq * band + 2, sq * band + 2, W - sq * band * 2 - 4 - (W % sq), H - sq * band * 2 - 4 - (H % sq));
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 const FOV_DEG = 42;
 const TILT_RAD = THREE.MathUtils.degToRad(22);
 const BALL_ELEV_SCALE = 44; // Y lift when ball.z === 1 (ramps & wireforms sit ~56u high)
@@ -264,6 +312,8 @@ export class Renderer {
 
     // Effect state (preserved API)
     this.particles = [];
+    this._pFree = [];
+    this._rainbowIdx = 0;
     this.rings = [];
     this.popups = [];
     this.dustMotes = [];
@@ -389,6 +439,9 @@ export class Renderer {
       this.tierGroups[t] = g;
     }
 
+    this.starShimmer = false;
+    this.ringRuns = {};
+    this.loopRigs = [];
     this.dyn = {
       flippers: [],
       bumpers: [],
@@ -649,6 +702,21 @@ export class Renderer {
       deck.position.set(0, 0, top + TIER_H * 0.5);
       deck.receiveShadow = true;
       this.tierGroups[t].add(deck);
+      if (t === 3) {
+        // Checkered glass tier: amber/gold checker border overlay above the deck art
+        const chk = new THREE.Mesh(
+          deckGeom,
+          new THREE.MeshStandardMaterial({
+            map: makeCheckerBorderTexture(), transparent: true, depthWrite: false,
+            emissive: new THREE.Color(0x92400e), emissiveIntensity: 0.55, roughness: 0.18, metalness: 0.25,
+          })
+        );
+        chk.rotation.x = -Math.PI * 0.5;
+        chk.position.set(0, 0.45, top + TIER_H * 0.5);
+        chk.receiveShadow = true;
+        this.tierGroups[t].add(chk);
+        this.checkerDeck = chk;
+      }
 
       // Gothic side pilaster columns & glowing bronze tier-threshold strip
       const theme = TIER_THEMES[t - 1];
@@ -894,10 +962,26 @@ export class Renderer {
       skirt.castShadow = true;
       grp.add(skirt);
 
-      const stem = new THREE.Mesh(new THREE.CylinderGeometry(b.r * 0.42, b.r * 0.56, 22, 16), this.mats.brass);
-      stem.position.y = 22;
-      stem.castShadow = true;
-      grp.add(stem);
+      let springMesh = null;
+      const top = new THREE.Group();
+      grp.add(top);
+      if (b.spring) {
+        // Brass coil spring post (compress-and-boing)
+        const hel = [];
+        for (let k = 0; k <= 96; k++) {
+          const a = k / 96 * Math.PI * 2 * 6;
+          hel.push(new THREE.Vector3(Math.cos(a) * b.r * 0.5, (k / 96) * 22, Math.sin(a) * b.r * 0.5));
+        }
+        springMesh = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(hel), 192, 1.7, 6, false), this.mats.brass);
+        springMesh.position.y = 11;
+        springMesh.castShadow = true;
+        grp.add(springMesh);
+      } else {
+        const stem = new THREE.Mesh(new THREE.CylinderGeometry(b.r * 0.42, b.r * 0.56, 22, 16), this.mats.brass);
+        stem.position.y = 22;
+        stem.castShadow = true;
+        grp.add(stem);
+      }
 
       const capMat = new THREE.MeshStandardMaterial({
         color: col,
@@ -909,17 +993,17 @@ export class Renderer {
       const cap = new THREE.Mesh(new THREE.CylinderGeometry(b.r * 0.85, b.r * 1.02, 10, 24), capMat);
       cap.position.y = 36;
       cap.castShadow = true;
-      grp.add(cap);
+      top.add(cap);
 
       const dome = new THREE.Mesh(
         new THREE.SphereGeometry(b.r * 0.62, 18, 10, 0, Math.PI * 2, 0, Math.PI * 0.48),
         this.mats.brass
       );
       dome.position.y = 39;
-      grp.add(dome);
+      top.add(dome);
 
       this.tierGroups[t].add(grp);
-      this.dyn.bumpers.push({ b, grp, capMat, skirtMat });
+      this.dyn.bumpers.push({ b, grp, capMat, skirtMat, springMesh, top });
     }
 
     // 5. Slingshots
@@ -1054,7 +1138,7 @@ export class Renderer {
     // 8. Elevated Ramps & Pneumatic Glass Tubes on Chrome Stanchions
     for (const r of m.ramps) {
       const t = clamp(r.tier, 1, 10);
-      const col = new THREE.Color(r.color);
+      const col = new THREE.Color(r.warpTube ? '#059669' : r.color);
       const pts2 = buildSplineSamples(r.spline.points, 20);
       const pts3 = pts2.map((p, i) => {
         const u = i / Math.max(1, pts2.length - 1);
@@ -1108,6 +1192,24 @@ export class Renderer {
           collar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), tan);
           this.tierGroups[t].add(collar);
         }
+        if (r.warpTube) {
+          // Emerald warp pipe mouth: heavy brass ring collar + inner emerald glow lip
+          const p0 = pts3[0], p1 = pts3[Math.min(2, pts3.length - 1)];
+          const tan = new THREE.Vector3().subVectors(p1, p0).normalize();
+          const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), tan);
+          const mouth = new THREE.Mesh(new THREE.TorusGeometry(r.halfWidth * 1.28, 5.2, 12, 28), this.mats.brass);
+          mouth.position.copy(p0).addScaledVector(tan, 4);
+          mouth.quaternion.copy(q);
+          mouth.castShadow = true;
+          this.tierGroups[t].add(mouth);
+          const lipMat = new THREE.MeshStandardMaterial({ color: 0x34d399, emissive: 0x10b981, emissiveIntensity: 1.6, roughness: 0.2 });
+          const lip = new THREE.Mesh(new THREE.TorusGeometry(r.halfWidth * 1.02, 2.2, 8, 28), lipMat);
+          lip.position.copy(p0).addScaledVector(tan, 9);
+          lip.quaternion.copy(q);
+          this.tierGroups[t].add(lip);
+          this.dyn.warpLips = this.dyn.warpLips || [];
+          this.dyn.warpLips.push(lipMat);
+        }
       } else {
         bodyMat = new THREE.MeshPhysicalMaterial({
           color: col,
@@ -1157,7 +1259,7 @@ export class Renderer {
       }
 
       // Glowing Entrance Arch Portal
-      const entCol = new THREE.Color(r.glow || r.color);
+      const entCol = new THREE.Color(r.warpTube ? '#34d399' : (r.glow || r.color));
       const entMat = new THREE.MeshStandardMaterial({
         color: entCol,
         emissive: entCol,
@@ -1434,6 +1536,73 @@ export class Renderer {
       this.dyn.captiveBalls.push({ cb, ballMesh, stopMat });
     }
 
+    // 14b. Golden ring run (rings hung along the ride path of ramps flagged ringRun)
+    const ringGeom = new THREE.TorusGeometry(19, 3.4, 10, 32);
+    for (const r of m.ramps) {
+      if (!r.ringRun) continue;
+      const t = clamp(r.tier, 1, 10);
+      const list = [];
+      for (let i = 0; i < r.ringRun.length; i++) {
+        const f = r.ringRun[i];
+        const p = splineAtFrac(r.exitSplineOpen, f);
+        const mat = new THREE.MeshStandardMaterial({ color: 0xfde047, emissive: 0xf59e0b, emissiveIntensity: 1.1, metalness: 0.85, roughness: 0.18 });
+        const mesh = new THREE.Mesh(ringGeom, mat);
+        const zz = clamp((f * r.exitSplineOpen.length) / 85, 0.05, 1);
+        mesh.position.set(to3X(p.x), 12 + zz * BALL_ELEV_SCALE, p.y);
+        // face the direction of travel, tipped back so the ring reads as a hoop from the overhead camera
+        mesh.rotation.order = 'YXZ';
+        mesh.rotation.y = Math.atan2(p.dx, p.dy);
+        mesh.rotation.x = -0.95;
+        mesh.castShadow = true;
+        this.tierGroups[t].add(mesh);
+        list.push({ mesh, mat, collected: 0, baseY: mesh.position.y, phase: i * 0.7 });
+      }
+      this.ringRuns[r.id] = list;
+    }
+
+    // 14c. Loop-the-loop on wireforms flagged loop (twin brass rails, guided path in physics)
+    for (const wf of m.wireforms) {
+      if (!wf.loop) continue;
+      const t = clamp(wf.tier, 1, 10);
+      const lp = wf.loop;
+      const p = splineAtFrac(wf.spline, lp.at);
+      const rig = new THREE.Group();
+      rig.position.set(to3X(p.x), 12 + BALL_ELEV_SCALE, p.y);
+      // local X = travel direction, Y = up, Z = side
+      rig.rotation.y = Math.atan2(-p.dy, p.dx);
+      const R = lp.R;
+      const bank = lp.bank || 0;
+      const railMat = this.mats.brass;
+      for (const side of [-1, 1]) {
+        const pts = [];
+        for (let k = 0; k <= 64; k++) {
+          const th = k / 64 * Math.PI * 2;
+          const u = k / 64;
+          const rise = R * (1 - Math.cos(th));
+          pts.push(new THREE.Vector3(Math.sin(th) * R, rise * Math.cos(bank) - 4, side * 9 + u * 9 + rise * Math.sin(bank)));
+        }
+        const rail = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 96, 2.2, 8, false), railMat);
+        rail.castShadow = true;
+        rig.add(rail);
+      }
+      // stained-glass loop disc (amber) + brass ties
+      const disc = new THREE.Mesh(
+        new THREE.CircleGeometry(R * 0.82, 28),
+        new THREE.MeshStandardMaterial({ color: 0xfbbf24, emissive: 0xb45309, emissiveIntensity: 0.6, transparent: true, opacity: 0.32, side: THREE.DoubleSide, depthWrite: false })
+      );
+      disc.position.set(0, R * Math.cos(bank) - 4, 4.5 + R * Math.sin(bank));
+      disc.rotation.x = bank;
+      rig.add(disc);
+      const legGeom = new THREE.CylinderGeometry(2, 2, 12 + BALL_ELEV_SCALE, 8);
+      for (const lx of [-R * 0.5, R * 0.5]) {
+        const leg = new THREE.Mesh(legGeom, this.mats.chrome);
+        leg.position.set(lx, -(12 + BALL_ELEV_SCALE) * 0.5, 4.5);
+        rig.add(leg);
+      }
+      this.tierGroups[t].add(rig);
+      this.loopRigs.push(rig);
+    }
+
     // 15. Sculpted 3D Bash Toys
     for (const bt of m.bashToys) {
       const t = clamp(bt.tier, 1, 10);
@@ -1466,6 +1635,36 @@ export class Renderer {
         bell.position.y = 22;
         bell.castShadow = true;
         mover.add(bell);
+      } else if (bt.cube) {
+        // Floating stained-glass cube: six jewel panes in a brass frame, a lit gem at its heart
+        const s3 = bt.r * 1.6;
+        const paneCols = [0xf43f5e, 0x3b82f6, 0xfbbf24, 0x10b981, 0xa855f7, 0xf97316];
+        const panes = paneCols.map((c) => new THREE.MeshPhysicalMaterial({
+          color: c, emissive: c, emissiveIntensity: 0.55, transparent: true, opacity: 0.72,
+          roughness: 0.08, metalness: 0.05, side: THREE.DoubleSide,
+        }));
+        const cube = new THREE.Mesh(new THREE.BoxGeometry(s3, s3, s3), panes);
+        cube.castShadow = true;
+        mover.add(cube);
+        const frame = new THREE.LineSegments(
+          new THREE.EdgesGeometry(new THREE.BoxGeometry(s3 * 1.02, s3 * 1.02, s3 * 1.02)),
+          new THREE.LineBasicMaterial({ color: 0xfde047 })
+        );
+        mover.add(frame);
+        for (const e of [[1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+          const bar = new THREE.Mesh(new THREE.BoxGeometry(2.6, s3 * 1.04, 2.6), this.mats.brass);
+          bar.position.set(e[0] * s3 * 0.51, 0, e[1] * s3 * 0.51);
+          mover.add(bar);
+        }
+        const gem = new THREE.Mesh(new THREE.OctahedronGeometry(s3 * 0.22, 0), coreMat);
+        mover.add(gem);
+        mover.position.y = 10 + s3 * 0.5 + 16;
+        mover.userData.cubeBaseY = mover.position.y;
+        // shadow-catching brass plinth glow ring
+        const pr = new THREE.Mesh(new THREE.TorusGeometry(bt.r * 0.8, 1.6, 6, 24), coreMat);
+        pr.rotation.x = Math.PI * 0.5;
+        pr.position.y = 11;
+        grp.add(pr);
       } else if (bt.kind === 'vault') {
         const chest = new THREE.Mesh(new THREE.BoxGeometry(bt.r * 1.45, 32, bt.r * 1.15), this.mats.brass);
         chest.position.y = 18;
@@ -1870,7 +2069,10 @@ export class Renderer {
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.zElev = Math.max(2, p.zElev + p.vz * dt);
-      if (p.life <= 0) this.particles.splice(i, 1);
+      if (p.life <= 0) {
+        this.particles.splice(i, 1);
+        if (this._pFree.length < 256) this._pFree.push(p);
+      }
     }
     for (let i = this.popups.length - 1; i >= 0; i--) {
       const pp = this.popups[i];
@@ -1878,6 +2080,31 @@ export class Renderer {
       pp.life -= dt * 1.05;
       if (pp.life <= 0) this.popups.splice(i, 1);
     }
+  }
+
+  _takeParticle() {
+    return this._pFree.length ? this._pFree.pop() : { kind: 'spark', x: 0, y: 0, zElev: 0, vx: 0, vy: 0, vz: 0, size: 3, color: '#fff', life: 1, decay: 1, rot: 0, vrot: 0 };
+  }
+
+  resetRings(rampId) {
+    const list = this.ringRuns[rampId];
+    if (!list) return;
+    for (const rg of list) rg.collected = 0;
+  }
+
+  collectRing(rampId, idx) {
+    const list = this.ringRuns[rampId];
+    if (list && list[idx]) {
+      list[idx].collected = 1;
+      this.spawnSparks(list[idx].mesh.position.x + WORLD_W * 0.5, list[idx].mesh.position.z, '#fde047', 6, 140);
+    }
+  }
+
+  warpShimmer(x, y) {
+    this.spawnRing(x, y, 140, '#34d399', 5);
+    this.spawnRing(x, y, 90, '#a7f3d0', 3.5);
+    this.spawnConfetti(x, y, ['#34d399', '#a7f3d0', '#fde047', '#38bdf8'], 22);
+    this.pulseEdge && this.pulseEdge('#34d399');
   }
 
   _syncDynamicObjects(t) {
@@ -1889,6 +2116,18 @@ export class Renderer {
     // Bumpers
     for (const item of this.dyn.bumpers) {
       const h = item.b.hit || 0;
+      if (item.springMesh) {
+        // damped compress -> overshoot boing
+        const bo = item.b.boing || 0;
+        const k = bo * Math.cos((1 - bo) * 24);
+        const sy = clamp(1 - k * 0.55, 0.4, 1.6);
+        item.springMesh.scale.y = sy;
+        item.top.position.y = (sy - 1) * 22;
+        item.grp.scale.set(1 + h * 0.08, 1, 1 + h * 0.08);
+        item.capMat.emissiveIntensity = 0.55 + h * 2.2;
+        item.skirtMat.emissiveIntensity = 0.45 + h * 2.5;
+        continue;
+      }
       const sc = 1 + h * 0.14;
       item.grp.scale.set(sc, 1 - h * 0.08, sc);
       item.capMat.emissiveIntensity = 0.55 + h * 2.2;
@@ -1938,7 +2177,12 @@ export class Renderer {
       const sc = 1 + rec * 0.18;
       item.mover.scale.set(sc, sc, sc);
       item.coreMat.emissiveIntensity = 0.85 + rec * 2.2;
-      if (bt.kind === 'bell') {
+      if (bt.cube) {
+        item.mover.rotation.y = t * 0.55;
+        item.mover.rotation.x = 0.42 + Math.sin(t * 0.7) * 0.12;
+        item.mover.rotation.z = 0.3;
+        item.mover.position.y = item.mover.userData.cubeBaseY + Math.sin(t * 1.6) * 4 + rec * 10;
+      } else if (bt.kind === 'bell') {
         item.mover.rotation.z = bt.swingAngle || Math.sin(t * 2.2) * 0.08;
       } else if (bt.kind === 'crown') {
         item.mover.rotation.y = t * 0.9;
@@ -1953,6 +2197,28 @@ export class Renderer {
         item.mesh.rotation.y = t * 2.4;
       }
       item.mat.emissiveIntensity = item.tg.lit ? 1.8 : 0.48;
+    }
+
+    // Ring run rings: spin, bob; collected rings shrink up and away, then re-arm
+    for (const id in this.ringRuns) {
+      const list = this.ringRuns[id];
+      for (let i = 0; i < list.length; i++) {
+        const rg = list[i];
+        if (rg.collected > 0) {
+          rg.collected = Math.max(0, rg.collected - 0.016);
+          const k = rg.collected;
+          rg.mesh.scale.setScalar(Math.max(0.01, 0.2 + k * 1.2));
+          rg.mesh.position.y = rg.baseY + (1 - k) * 30;
+          rg.mat.emissiveIntensity = 3.0 * k + 0.2;
+        } else {
+          rg.mesh.scale.setScalar(1);
+          rg.mesh.position.y = rg.baseY + Math.sin(t * 2.4 + rg.phase) * 1.6;
+          rg.mat.emissiveIntensity = 1.0 + Math.sin(t * 5 + rg.phase) * 0.25;
+        }
+      }
+    }
+    if (this.dyn.warpLips) {
+      for (const lm of this.dyn.warpLips) lm.emissiveIntensity = 1.4 + Math.sin(t * 3.2) * 0.5;
     }
 
     // Gears
@@ -2062,14 +2328,28 @@ export class Renderer {
           slot.mat.emissive.setHex(0x34d399);
           slot.mat.emissiveIntensity = 0.45;
         } else {
-          elevY = 12 + Math.max(0, b.z) * BALL_ELEV_SCALE;
-          slot.mat.emissive.setHex(b.isBonus ? 0xf59e0b : 0x000000);
-          slot.mat.emissiveIntensity = b.isBonus ? 0.25 : 0;
+          elevY = 12 + Math.max(0, b.z) * BALL_ELEV_SCALE + (b.loopLift || 0);
+          if (this.starShimmer) {
+            slot.mat.emissive.setHSL((t * 1.4 + i * 0.33) % 1, 1, 0.55);
+            slot.mat.emissiveIntensity = 0.7;
+          } else {
+            slot.mat.emissive.setHex(b.isBonus ? 0xf59e0b : 0x000000);
+            slot.mat.emissiveIntensity = b.isBonus ? 0.25 : 0;
+          }
         }
         slot.mesh.position.set(to3X(b.x), elevY, b.y);
         slot.mesh.rotation.x += b.vy * 0.002;
         slot.mesh.rotation.z -= b.vx * 0.002;
 
+        // Star shimmer: rainbow trail on every ball during Crown Multiball (recycled particle objects)
+        if (this.starShimmer && !b.tunnelState && this.particles.length < 205) {
+          const p = this._takeParticle();
+          p.kind = 'spark'; p.x = b.x; p.y = b.y; p.zElev = elevY;
+          p.vx = -b.vx * 0.03 + (Math.random() - 0.5) * 30; p.vy = -b.vy * 0.03 + (Math.random() - 0.5) * 30; p.vz = 6;
+          p.size = 3.8; p.color = RAINBOW[(this._rainbowIdx = (this._rainbowIdx + 1) % RAINBOW.length)];
+          p.life = 0.9; p.decay = 2.6;
+          this.particles.push(p);
+        }
         // Golden comet trail while the ball is moving fast on the deck
         const spd = Math.hypot(b.vx, b.vy);
         if (spd > 640 && !b.tunnelState && !b.saucerState && this.particles.length < 205 && Math.random() < 0.6) {

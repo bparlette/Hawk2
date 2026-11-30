@@ -646,4 +646,214 @@ export class SoundEngine {
       o.start(st); o.stop(st + 0.68);
     });
   }
+
+  // ---------- Homage-pass cathedral voices (procedural, no samples) ----------
+  _tone(type, hz, st, dur, vol, glideTo = 0) {
+    const ctx = this.ctx;
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(hz, st);
+    if (glideTo) o.frequency.exponentialRampToValueAtTime(glideTo, st + dur * 0.9);
+    g.gain.setValueAtTime(0.0001, st);
+    g.gain.exponentialRampToValueAtTime(vol, st + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0008, st + dur);
+    o.connect(g); g.connect(this.master);
+    o.start(st); o.stop(st + dur + 0.02);
+  }
+
+  playWarp() {
+    // descending-then-rising glide through a glass pipe
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass'; f.Q.value = 6; f.frequency.setValueAtTime(900, t);
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(880, t);
+    o.frequency.exponentialRampToValueAtTime(140, t + 0.34);
+    o.frequency.exponentialRampToValueAtTime(1320, t + 0.72);
+    f.frequency.exponentialRampToValueAtTime(320, t + 0.34);
+    f.frequency.exponentialRampToValueAtTime(2400, t + 0.72);
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.exponentialRampToValueAtTime(0.3, t + 0.03);
+    g.gain.setValueAtTime(0.3, t + 0.6);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.8);
+    o.connect(f); f.connect(g); g.connect(this.master);
+    o.start(t); o.stop(t + 0.82);
+  }
+
+  playBoing() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const lfo = this.ctx.createOscillator();
+    const lg = this.ctx.createGain();
+    const g = this.ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(170, t);
+    o.frequency.exponentialRampToValueAtTime(420, t + 0.08);
+    o.frequency.exponentialRampToValueAtTime(240, t + 0.42);
+    lfo.frequency.value = 22; lg.gain.value = 38;
+    lfo.connect(lg); lg.connect(o.frequency);
+    g.gain.setValueAtTime(0.32, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.46);
+    o.connect(g); g.connect(this.master);
+    o.start(t); lfo.start(t); o.stop(t + 0.48); lfo.stop(t + 0.48);
+  }
+
+  playRingChime(idx = 0) {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const hz = midiToHz(84 + [0, 4, 7, 12, 16][idx % 5]);
+    this._tone('sine', hz, t, 0.32, 0.2);
+    this._tone('sine', hz * 2.01, t, 0.18, 0.07);
+  }
+
+  playRingRun() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    [72, 76, 79, 84, 88, 91, 96].forEach((m, i) => this._tone('triangle', midiToHz(m), t + i * 0.05, 0.4, 0.2));
+  }
+
+  playLoop() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this._tone('triangle', 330, t, 0.9, 0.18, 990);
+  }
+
+  playCubePop(n = 0) {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    const base = 72 + (n % 4) * 2;
+    this._tone('square', midiToHz(base), t, 0.08, 0.1);
+    this._tone('triangle', midiToHz(base + 7), t + 0.06, 0.12, 0.16);
+    this._tone('triangle', midiToHz(base + 12), t + 0.12, 0.22, 0.18);
+  }
+
+  playSecretWarp() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this._tone('sine', 220, t, 1.1, 0.22, 1760);
+    [76, 79, 83, 88].forEach((m, i) => this._tone('triangle', midiToHz(m), t + 0.5 + i * 0.07, 0.5, 0.14));
+  }
+}
+
+// ---------- Sound-mode layer: CATHEDRAL / 8-BIT / 16-BIT FM over one event map ----------
+// Every play* event is wrapped once. CATHEDRAL runs the original voice; 8-BIT and FM16 run a
+// procedural re-voicing (square pulse or 2-operator FM) from the per-event note table below.
+// During Star Shimmer multiball every event becomes a bright major-key arpeggio instead.
+const MODES = ['cathedral', 'chip8', 'fm16'];
+const MODE_LABEL = { cathedral: 'CATHEDRAL', chip8: '8-BIT', fm16: '16-BIT FM' };
+// [root midi, semitone steps, step seconds]
+const EVENT_MAP = {
+  playFlipper: [55, [0], 0.04], playBumper: [72, [0, 7], 0.05], playSpinnerTick: [88, [0], 0.025],
+  playDropTarget: [67, [0, 5], 0.05], playKickback: [48, [0, -5], 0.07], playWireformRoll: [76, [0, 2, 4], 0.05],
+  playTunnelSubway: [43, [0, -3, -7], 0.08], playCaptiveHit: [69, [0, 3], 0.05], playBashToy: [60, [0, 7, 12], 0.06],
+  playSkillShot: [72, [0, 4, 7, 12], 0.06], playSling: [64, [0, 2], 0.04], playLaunch: [48, [0, 5, 10, 15], 0.04],
+  playTubeRide: [60, [0, 5, 10, 15, 20], 0.05], playSaucerCapture: [57, [0, -5], 0.07], playBarrierCrack: [52, [0, 1], 0.06],
+  playBarrierShatter: [64, [12, 7, 4, 0], 0.05], playClimb: [60, [0, 4, 7, 12, 16], 0.06], playTierShift: [67, [0, 5, 12], 0.06],
+  playTarget: [79, [0], 0.07], playJackpotFanfare: [60, [0, 4, 7, 12, 16, 19, 24], 0.07],
+  playWarp: [72, [0, -5, -10, -15, -10, -5, 0, 5], 0.06], playBoing: [55, [0, 12, 5], 0.06], playRingChime: [84, [0, 7], 0.05],
+  playRingRun: [72, [0, 4, 7, 12, 16, 19, 24], 0.05], playLoop: [60, [0, 4, 7, 12, 7, 4, 0], 0.09],
+  playCubePop: [72, [0, 7, 12], 0.05], playSecretWarp: [60, [0, 7, 12, 19, 24, 31, 36], 0.06],
+};
+const STAR_ARP = [0, 4, 7, 12, 16];
+
+function readMode() {
+  try { const m = localStorage.getItem('abyssal.soundMode'); if (MODES.includes(m)) return m; } catch (_) {}
+  return 'cathedral';
+}
+
+Object.assign(SoundEngine.prototype, {
+  initModes() {
+    if (this.modeStats) return;
+    this.soundMode = readMode();
+    this.starShimmer = false;
+    this.modeStats = { cathedral: 0, chip8: 0, fm16: 0, star: 0 };
+    this.eventStats = {};
+  },
+  setSoundMode(m) {
+    this.initModes();
+    if (!MODES.includes(m)) return this.soundMode;
+    this.soundMode = m;
+    try { localStorage.setItem('abyssal.soundMode', m); } catch (_) {}
+    return m;
+  },
+  cycleSoundMode() {
+    this.initModes();
+    return this.setSoundMode(MODES[(MODES.indexOf(this.soundMode) + 1) % MODES.length]);
+  },
+  soundModeLabel() { this.initModes(); return MODE_LABEL[this.soundMode]; },
+  setStarShimmer(on) { this.initModes(); this.starShimmer = !!on; },
+  _chip(name, fm) {
+    const ev = EVENT_MAP[name];
+    if (!ev) return;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const [root, steps, dt] = ev;
+    const r = root + (this.currentTier - 1);
+    for (let i = 0; i < steps.length; i++) {
+      const st = t + i * dt;
+      const hz = midiToHz(r + steps[i]);
+      const g = ctx.createGain();
+      const o = ctx.createOscillator();
+      g.gain.setValueAtTime(fm ? 0.16 : 0.07, st);
+      g.gain.exponentialRampToValueAtTime(0.0008, st + dt * (fm ? 2.4 : 0.95));
+      o.frequency.setValueAtTime(hz, st);
+      if (fm) {
+        // 2-operator FM: modulator at 2x carrier, index decays for a bright metallic attack
+        o.type = 'sine';
+        const mod = ctx.createOscillator();
+        const mg = ctx.createGain();
+        mod.frequency.setValueAtTime(hz * 2, st);
+        mg.gain.setValueAtTime(hz * 3.2, st);
+        mg.gain.exponentialRampToValueAtTime(hz * 0.2, st + dt * 2.2);
+        mod.connect(mg); mg.connect(o.frequency);
+        mod.start(st); mod.stop(st + dt * 2.5);
+      } else {
+        o.type = 'square';
+      }
+      o.connect(g); g.connect(this.master);
+      o.start(st); o.stop(st + dt * (fm ? 2.5 : 1));
+    }
+  },
+  _starArp() {
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    const r = 72 + ((this.modeStats.star % 3) * 2);
+    for (let i = 0; i < STAR_ARP.length; i++) {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      const st = t + i * 0.035;
+      o.type = this.soundMode === 'chip8' ? 'square' : 'triangle';
+      o.frequency.setValueAtTime(midiToHz(r + STAR_ARP[i]), st);
+      g.gain.setValueAtTime(0.09, st);
+      g.gain.exponentialRampToValueAtTime(0.0008, st + 0.12);
+      o.connect(g); g.connect(this.master);
+      o.start(st); o.stop(st + 0.13);
+    }
+  },
+});
+
+for (const name of Object.keys(EVENT_MAP)) {
+  const orig = SoundEngine.prototype[name];
+  if (typeof orig !== 'function') continue;
+  SoundEngine.prototype[name] = function (...args) {
+    this.initModes();
+    if (!this.ctx || this.muted) return orig.apply(this, args);
+    this.eventStats[name] = (this.eventStats[name] || 0) + 1;
+    // flipper clacks and the rolling bed stay mechanical even in star mode
+    if (this.starShimmer && name !== 'playFlipper') {
+      this.modeStats.star++;
+      this.stats.star = (this.stats.star || 0) + 1;
+      this._starArp();
+      return undefined;
+    }
+    this.modeStats[this.soundMode]++;
+    if (this.soundMode === 'cathedral') return orig.apply(this, args);
+    this._chip(name, this.soundMode === 'fm16');
+    return undefined;
+  };
 }

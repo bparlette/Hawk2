@@ -5,11 +5,18 @@ import { PhysicsWorld } from './physics.js';
 import { Renderer } from './renderer.js';
 import { SoundEngine } from './audio.js';
 
+// Secret warp: plunge at >= 98% charge, then sink the Tier 1 crypt scoop (saucer_1) within this many seconds.
+const SECRET_WARP_WINDOW = 15.0;
+
 class Game {
   constructor() {
     this.canvas = document.getElementById('pinball-canvas');
     this.machine = buildMachine();
     this.audio = new SoundEngine();
+    this.audio.initModes();
+    this.crownStar = false;
+    // Homage-pass instrumentation (read via __pinball.getState().homage)
+    this.homage = { warpRides: 0, ringsPassed: 0, ringRuns: 0, loops: 0, cubeHits: 0, springPops: 0, secretWarps: 0, starShimmers: 0 };
 
     this.mode = 'attract';
     this.score = 0;
@@ -95,7 +102,12 @@ class Game {
       onBumperHit: (b, ball) => {
         const pts = Math.round(b.score * this.multiplier);
         this.addScore(pts);
-        this.audio.playBumper(b.tier, 1.0);
+        if (b.spring) {
+          this.homage.springPops++;
+          this.audio.playBoing();
+        } else {
+          this.audio.playBumper(b.tier, 1.0);
+        }
         this.buzzTiny();
         this.renderer.spawnRing(b.x, b.y, b.r + 44, b.ring, 3.2);
         this.renderer.spawnSparks(ball.x, ball.y, b.ring, 10, 220);
@@ -160,7 +172,17 @@ class Game {
       onBashToy: (toy, ball) => {
         const pts = Math.round(toy.score * this.multiplier);
         this.addScore(pts);
-        this.audio.playBashToy(toy.kind === 'bell');
+        if (toy.cube) {
+          // Floating glass cube: every hit pops a bonus mote
+          this.homage.cubeHits++;
+          const bonus = Math.round(toy.cubeBonus * this.multiplier);
+          this.addScore(bonus);
+          this.audio.playCubePop(this.homage.cubeHits);
+          this.renderer.spawnConfetti(toy.x, toy.y - 10, ['#fde047', '#f472b6', '#60a5fa', '#34d399'], 10);
+          this.renderer.spawnPopup(toy.x + 30, toy.y - 46, `MOTE +${bonus}`, '#fde047', true);
+        } else {
+          this.audio.playBashToy(toy.kind === 'bell');
+        }
         this.renderer.addShake(4.5);
         this.renderer.spawnRing(toy.x, toy.y, toy.r + 48, toy.color, 3.5);
         this.renderer.spawnSparks(ball.x, ball.y, toy.ring, 16, 260);
@@ -229,7 +251,13 @@ class Game {
           this.refreshHUD();
         }
       },
-      onSaucerCapture: (s) => {
+      onSaucerCapture: (s, ball) => {
+        const ph = this.physics;
+        if (s.id === 'saucer_1' && ph.lastPlungeCharge >= 0.98 && ph.time - ph.lastPlungeTime < SECRET_WARP_WINDOW) {
+          ph.lastPlungeCharge = 0;
+          this.secretWarp(ball);
+          return;
+        }
         this.audio.playSaucerCapture();
         this.renderer.spawnRing(s.x, s.y, 52, s.color, 2.8);
         this.renderer.spawnPopup(s.x, s.y - 24, s.label, s.color);
@@ -244,7 +272,14 @@ class Game {
         this.renderer.spawnPopup(s.x, s.y - 24, `+${pts}`, '#fde047', true);
       },
       onRampEnter: (ramp, ball, isOpen) => {
-        this.audio.playTubeRide(0.65);
+        if (ramp.warpTube) {
+          this.homage.warpRides++;
+          this.audio.playWarp();
+          this.renderer.spawnRing(ramp.entry.x, ramp.entry.y, 72, '#34d399', 3.4);
+        } else {
+          this.audio.playTubeRide(0.65);
+        }
+        if (ramp.ringRun) this.renderer.resetRings(ramp.id);
         this.advanceCombo(ramp.entry.x, ramp.entry.y);
         this.renderer.spawnRing(ramp.entry.x, ramp.entry.y, 58, ramp.glow, 3);
         this.renderer.spawnPopup(
@@ -264,6 +299,34 @@ class Game {
           this.renderer.spawnRisingStream(ball.x, ball.y + 30, ramp.glow, 14);
           this.renderer.fovPunch(3.5);
         }
+      },
+      onRingPass: (ramp, ball, idx) => {
+        this.homage.ringsPassed++;
+        const pts = Math.round(ramp.ringScore * this.multiplier);
+        this.addScore(pts);
+        this.audio.playRingChime(idx);
+        this.renderer.collectRing(ramp.id, idx);
+        this.renderer.spawnSparks(ball.x, ball.y, '#fde047', 8, 160);
+        this.renderer.spawnPopup(ball.x, ball.y - 18, `+${pts}`, '#fde047');
+      },
+      onRingRun: (ramp, ball) => {
+        this.homage.ringRuns++;
+        const pts = Math.round(ramp.ringBonus * this.multiplier);
+        this.addScore(pts);
+        this.audio.playRingRun();
+        this.renderer.spawnRing(ball.x, ball.y, 120, '#fde047', 4);
+        this.renderer.spawnPopup(ball.x, ball.y - 30, `RING RUN +${pts}`, '#fde047', true);
+        this.showCallout('RING RUN!');
+      },
+      onLoopEnter: (wf, ball) => {
+        this.audio.playLoop();
+      },
+      onLoopComplete: (wf, ball) => {
+        this.homage.loops++;
+        const pts = Math.round(1500 * this.multiplier);
+        this.addScore(pts);
+        this.renderer.spawnRing(ball.x, ball.y, 70, '#fbbf24', 3);
+        this.renderer.spawnPopup(ball.x, ball.y - 24, `LOOP +${pts}`, '#fbbf24', true);
       },
       onRampReject: (ramp, ball) => {
         this.renderer.spawnPopup(ball.x, ball.y - 14, 'WEAK SHOT', '#fda4af');
@@ -394,8 +457,44 @@ class Game {
     this.refreshHUD();
   }
 
+  secretWarp(ball) {
+    // Hidden shot: full-strength plunge caught by the Tier 1 crypt scoop skips Tier 2 entirely.
+    this.homage.secretWarps++;
+    const ph = this.physics;
+    ball.saucerState = null;
+    this.renderer.spawnRing(ball.x, ball.y, 110, '#34d399', 4);
+    this.renderer.spawnRisingStream(ball.x, ball.y, '#a7f3d0', 18);
+    for (const t of [1, 2]) {
+      const bar = ph.barrierByTier.get(t);
+      if (bar && !bar.broken) ph.damageBarrier(bar, bar.hp, ball);
+    }
+    const top3 = tierTopY(3);
+    ball.x = PLAYFIELD_CX; ball.y = top3 + 330; ball.vx = 0; ball.vy = 140; ball.z = 0;
+    ball.anchorX = ball.x; ball.anchorY = ball.y; ball.anchorTime = 0;
+    ball.trail = [];
+    ball.saucerCooldown = 0.8;
+    this.addScore(Math.round(10000 * this.multiplier));
+    this.audio.playSecretWarp();
+    this.renderer.warpShimmer(ball.x, ball.y);
+    this.renderer.beamSurge(0.9);
+    this.renderer.fovPunch(5);
+    this.showCallout('SECRET WARP!');
+    this.refreshHUD();
+  }
+
+  updateStarShimmer() {
+    const on = this.crownStar && this.physics.balls.length >= 2;
+    if (!on && this.crownStar && this.physics.balls.length < 2) this.crownStar = false;
+    if (on !== this.renderer.starShimmer) {
+      this.renderer.starShimmer = on;
+      this.audio.setStarShimmer(on);
+      if (on) this.homage.starShimmers++;
+    }
+  }
+
   triggerCrownMultiball() {
     this.multiballTriggered = true;
+    this.crownStar = true;
     const top10 = tierTopY(10);
     const needed = 3 - this.physics.balls.length;
     for (let i = 0; i < needed; i++) {
@@ -514,6 +613,21 @@ class Game {
       document.getElementById('btn-mute').textContent = label;
       document.getElementById('btn-mute-mobile').textContent = this.audio.muted ? '🔇' : '🔊';
     };
+    const syncSoundMode = () => {
+      const lbl = this.audio.soundModeLabel();
+      document.getElementById('btn-sound-mode').textContent = `♪ ${lbl}`;
+      document.getElementById('btn-sound-mode-mobile').textContent = lbl === 'CATHEDRAL' ? '⛪' : lbl === '8-BIT' ? '8b' : 'FM';
+    };
+    const cycleSoundMode = () => {
+      this.audio.init();
+      this.audio.cycleSoundMode();
+      syncSoundMode();
+      this.showCallout(`SOUND: ${this.audio.soundModeLabel()}`);
+      this.audio.playTarget(0);
+    };
+    document.getElementById('btn-sound-mode').addEventListener('click', cycleSoundMode);
+    document.getElementById('btn-sound-mode-mobile').addEventListener('click', cycleSoundMode);
+    syncSoundMode();
     document.getElementById('btn-mute').addEventListener('click', toggleMute);
     document.getElementById('btn-mute-mobile').addEventListener('click', toggleMute);
   }
@@ -677,6 +791,7 @@ class Game {
       });
       if (this.slowmoT > 0) this.slowmoT = Math.max(0, this.slowmoT - dt);
       this.physics.step(dt * (this.slowmoT > 0 ? 0.3 : 1));
+      this.updateStarShimmer();
       let rollSpeed = 0;
       for (const b of this.physics.balls) {
         if (!b.rampState && !b.wireformState && !b.tunnelState && !b.saucerState && !b.inPlunger) {
@@ -728,6 +843,10 @@ class Game {
       } : null,
       barriers,
       audioStats: this.audio.stats ? { ...this.audio.stats } : null,
+      soundMode: this.audio.soundMode,
+      modeStats: this.audio.modeStats ? { ...this.audio.modeStats } : null,
+      eventStats: this.audio.eventStats ? { ...this.audio.eventStats } : null,
+      homage: { ...this.homage, starShimmer: this.renderer.starShimmer, ballLoopLift: b0 ? +(b0.loopLift || 0).toFixed(1) : 0 },
     };
   }
 }
@@ -780,6 +899,7 @@ const debugHandle = {
       game.refreshHUD();
     }
   },
+  setSoundMode: (m) => { game.audio.init(); return game.audio.setSoundMode(m); },
   triggerMultiball: () => {
     game.triggerCrownMultiball();
   },
@@ -787,11 +907,22 @@ const debugHandle = {
     for (let i = 0; i < n; i++) {
       game.physics.setInputs({ left: game.keys.left, right: game.keys.right });
       game.physics.step(dt);
+      game.updateStarShimmer();
       game.renderer.updateCamera(dt, game.mode, game.attractTime, game.focusTierOverride);
       game.renderer.updateEffects(dt);
     }
     game.renderer.render();
     game.refreshHUD();
+    return game.getQA();
+  },
+  // Sim-only stepping (no render) for fast headless proofs; returns the same QA snapshot.
+  simFrames: (n = 1, dt = 1 / 60) => {
+    for (let i = 0; i < n; i++) {
+      game.physics.setInputs({ left: game.keys.left, right: game.keys.right });
+      game.physics.step(dt);
+      game.updateStarShimmer();
+      game.renderer.updateEffects(dt);
+    }
     return game.getQA();
   },
   getState: () => game.getQA(),
