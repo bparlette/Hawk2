@@ -798,6 +798,57 @@ function cyclePalette(){
 }
 $('#palBtn').addEventListener('click', cyclePalette);
 
+/* ---------------- audio — harvested from Emberwick ----------------
+   The demo's embedded-MP3 manifest, extracted to files: Mosswake
+   ambience + music loops, lamp ignite + lamp stinger, the ability
+   stinger for REST, jump and soft-land. (Emberwick ships 202 sounds;
+   this is the fitting subset — its own engine pattern of loops +
+   event one-shots over WebAudio.) House iOS rules: context only
+   after a gesture, audioSession 'playback', silent-buffer unlock,
+   resume on gesture / visibility return. Audio failure = silence,
+   never a broken game. */
+const AUD = { ctx:null, ready:false, started:false, buf:{}, master:null, _wasNearShrine:false };
+const AUD_FILES = { amb:'audio/amb_mosswake.mp3', mus:'audio/mus_mosswake.mp3', lamp:'audio/lamp_ignite.mp3', lampSting:'audio/stinger_lamp.mp3', rest:'audio/stinger_ability.mp3', jump:'audio/jump.mp3', land:'audio/land_soft.mp3' };
+function audInit(){
+  if (AUD.ctx){ if (AUD.ctx.state === 'suspended') AUD.ctx.resume(); return; }
+  try {
+    if (window.navigator && navigator.audioSession) navigator.audioSession.type = 'playback';
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    AUD.ctx = ctx;
+    AUD.master = ctx.createGain(); AUD.master.gain.value = 0.9; AUD.master.connect(ctx.destination);
+    const silent = ctx.createBuffer(1, 1, ctx.sampleRate);
+    const s0 = ctx.createBufferSource(); s0.buffer = silent; s0.connect(ctx.destination); s0.start();
+    if (ctx.state === 'suspended') ctx.resume();
+    (async ()=>{
+      for (const [k, url] of Object.entries(AUD_FILES)){
+        try { const r = await fetch(url); AUD.buf[k] = await ctx.decodeAudioData(await r.arrayBuffer()); } catch(e) { /* missing/undecodable: stay silent */ }
+      }
+      AUD.ready = true;
+      audStartLoops();
+    })();
+  } catch(e) { /* no audio on this device */ }
+}
+function audPlay(name, vol=1){
+  if (!AUD.ctx || !AUD.buf[name] || AUD.ctx.state !== 'running') return;
+  const src = AUD.ctx.createBufferSource(); src.buffer = AUD.buf[name];
+  const g = AUD.ctx.createGain(); g.gain.value = vol;
+  src.connect(g); g.connect(AUD.master); src.start();
+}
+function audStartLoops(){
+  if (AUD.started || !AUD.ctx) return; AUD.started = true;
+  const loop = (name, vol)=>{
+    if (!AUD.buf[name]) return;
+    const src = AUD.ctx.createBufferSource(); src.buffer = AUD.buf[name]; src.loop = true;
+    const g = AUD.ctx.createGain(); g.gain.value = vol;
+    src.connect(g); g.connect(AUD.master); src.start();
+  };
+  loop('amb', 0.5); loop('mus', 0.32);
+}
+addEventListener('pointerdown', audInit);
+addEventListener('touchend', audInit);
+addEventListener('keydown', audInit);
+document.addEventListener('visibilitychange', ()=>{ if (!document.hidden && AUD.ctx && AUD.ctx.state === 'suspended') AUD.ctx.resume(); });
+
 /* ---------------- player physics (fixed timestep) ---------------- */
 const P = { x:2.2, y:2, vx:0, vy:0, face:1, ground:true, coyote:0, jumpBuf:0, runAmt:0, squash:1, prevBottom:2 };
 const PW = 0.62, PH = 1.5;
@@ -821,6 +872,7 @@ function step(dt){
   const jumpHeld = keys.Space||keys.ArrowUp||keys.KeyW||inp.a;
   if (P.jumpBuf > 0 && (P.ground || P.coyote > 0)){
     P.vy = 15.2; P.ground = false; P.coyote = 0; P.jumpBuf = 0; P.squash = 1.22;
+    audPlay('jump', 0.5);
   }
   P.vy -= 36*dt;
   if (!jumpHeld && P.vy > 6) P.vy = 6 + (P.vy-6)*Math.exp(-14*dt); // variable jump height
@@ -844,13 +896,14 @@ function step(dt){
     if (P.prevBottom >= gh - 0.02 || wasGround && gh - P.y < 0.6){ P.y = gh; P.vy = 0; P.ground = true; }
     else { P.x -= P.vx*dt; P.vx = 0; if (P.y <= groundH(P.x)) { P.y = groundH(P.x); P.vy = 0; P.ground = true; } }
   }
-  if (P.ground){ P.coyote = 0.1; if (!wasGround) P.squash = 0.78; }
+  if (P.ground){ P.coyote = 0.1; if (!wasGround){ P.squash = 0.78; audPlay('land', 0.45); } }
   P.squash = lerp(P.squash, 1, 1-Math.exp(-12*dt));
 
   // lamps light when the player walks past
   for (const l of LAMPS){
     if (!l.lit && Math.abs(P.x-l.x) < 1.25 && Math.abs((P.y)-(l.y)) < 2.2){
       l.lit = true;
+      audPlay('lamp', 0.8); audPlay('lampSting', 0.5);
       const el = document.createElement('div');
       el.className = 'lampLit'; el.textContent = '✦ LAMP LIT ✦';
       el.style.color = '#fff';
@@ -1013,12 +1066,14 @@ function frame(now){
   // REST tag near shrine
   const rt = $('#restTag');
   const nearShrine = Math.abs(P.x-SHRINE.x) < 1.6 && Math.abs(P.y-SHRINE.y) < 1.6;
+  if (nearShrine && !AUD._wasNearShrine) audPlay('rest', 0.6);
+  AUD._wasNearShrine = nearShrine;
   rt.style.opacity = nearShrine ? 1 : 0;
   rt.style.left = ((SHRINE.x-camX)/viewW*100) + '%';
   rt.style.top = ((1-(SHRINE.y+3.1-camY)/viewH)*100) + '%';
   rt.style.color = '#fff';
 
-  window.__dbg = { fps: Math.round(fpsEMA), lampsLit: LAMPS.filter(l=>l.lit).length, player: { x:+P.x.toFixed(2), y:+P.y.toFixed(2) }, ground: P.ground, vy:+P.vy.toFixed(2), palette: PALETTES[palIdx].name, camX:+camX.toFixed(2) };
+  window.__dbg = { fps: Math.round(fpsEMA), lampsLit: LAMPS.filter(l=>l.lit).length, player: { x:+P.x.toFixed(2), y:+P.y.toFixed(2) }, ground: P.ground, vy:+P.vy.toFixed(2), palette: PALETTES[palIdx].name, camX:+camX.toFixed(2), audio: AUD.ctx ? AUD.ctx.state + (AUD.ready ? '/ready' : '/loading') : 'none' };
 }
 updateLampHud();
 requestAnimationFrame(frame);
