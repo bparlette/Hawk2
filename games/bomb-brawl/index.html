@@ -253,11 +253,52 @@ function buildWorld(){
   [[120,120],[1080,120],[120,1480],[1080,1480],[600,92],[600,1508],[72,800],[1128,800]]
     .forEach(p=> torches.push({x:p[0], y:p[1], phase:Math.random()*TAU}));
 }
+/* ---------------- pixel sprite pack (v2 sheets in assets/) ----------------
+   Hand-authored sheets — see assets/ASSETS.md in the source pack for the
+   frame grids. Every draw site falls back to the original canvas art until
+   its sheet has loaded, so a missing/slow asset never blanks the game. */
+const SHEET = {};
+function makeWhiteSilhouette(im){
+  const c = document.createElement('canvas');
+  c.width = im.naturalWidth; c.height = im.naturalHeight;
+  const g = c.getContext('2d');
+  g.drawImage(im, 0, 0);
+  g.globalCompositeOperation = 'source-in';
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, c.width, c.height);
+  return c;
+}
+function loadSheet(key, file, rebuild){
+  const S = { img: new Image(), ready: false, white: null };
+  S.img.onload = ()=>{ S.ready = true; S.white = makeWhiteSilhouette(S.img); if (rebuild) buildStatic(); };
+  S.img.src = 'assets/' + file;
+  SHEET[key] = S;
+}
+['dash','bram','bolt','patch','miso','bones','rurik','merlin']
+  .forEach(n=> loadSheet('f-' + n, 'fighter-' + n + '.png', false));
+['horse-brown','horse-black','horse-cream','donkey','pig']
+  .forEach(n=> loadSheet('m-' + n, 'mount-' + n + '.png', false));
+loadSheet('tiles', 'tiles.png', true);
+loadSheet('torch', 'torch.png', false);
+loadSheet('cube', 'power-cube.png', false);
+loadSheet('bomb', 'bomb.png', false);
+// draw one frame; returns false (draw nothing) when the sheet isn't ready
+function blit(key, sx, sy, sw, sh, dx, dy, dw, dh, flip, white){
+  const S = SHEET[key];
+  if (!S || !S.ready) return false;
+  const src = (white && S.white) ? S.white : S.img;
+  ctx.save();
+  if (flip){ ctx.translate(dx + dw, dy); ctx.scale(-1, 1); dx = 0; dy = 0; }
+  ctx.drawImage(src, sx, sy, sw, sh, dx, dy, dw, dh);
+  ctx.restore();
+  return true;
+}
+
 /* ---------------- static layer pre-render ---------------- */
 let staticLayer = null;
 function makeGrassSprite(w,h){
   const c = document.createElement('canvas'); c.width=w; c.height=h;
   const g = c.getContext('2d');
+  g.imageSmoothingEnabled = false;
   g.fillStyle = 'rgba(38,110,44,0.55)';
   g.fillRect(0,0,w,h);
   for (let i=0;i<w*h/16;i++){
@@ -268,15 +309,35 @@ function makeGrassSprite(w,h){
     g.moveTo(x,by); g.quadraticCurveTo(x+lean*0.4, by-bh*0.6, x+lean, by-bh);
     g.stroke();
   }
+  // v2 tuft stamps scattered over the zone (the single grass cell holds
+  // both tuft variants; random flips mix them)
+  if (SHEET.tiles && SHEET.tiles.ready){
+    const ti = SHEET.tiles.img;
+    const n = Math.round(w * h / 2400);
+    for (let i=0;i<n;i++){
+      const tw = rand(38, 52), tx = rand(-6, w - tw + 6), ty = rand(-4, h - tw + 10);
+      g.save();
+      if (Math.random() < 0.5){ g.translate(tx + tw, ty); g.scale(-1, 1); g.drawImage(ti, 96, 48, 48, 48, 0, 0, tw, tw); }
+      else g.drawImage(ti, 96, 48, 48, 48, tx, ty, tw, tw);
+      g.restore();
+    }
+  }
   return c;
 }
 function buildStatic(){
   staticLayer = document.createElement('canvas');
   staticLayer.width = WORLD.w; staticLayer.height = WORLD.h;
   const g = staticLayer.getContext('2d');
-  // checkered stone floor (tan / grey)
+  g.imageSmoothingEnabled = false;
+  const tilesReady = !!(SHEET.tiles && SHEET.tiles.ready);
+  const tilesImg = tilesReady ? SHEET.tiles.img : null;
+  // checkered stone floor — v2 tile cells A/B in the same checker parity
   const T = 60;
   for (let y=0; y<WORLD.h/T; y++) for (let x=0; x<WORLD.w/T; x++){
+    if (tilesReady){
+      g.drawImage(tilesImg, ((x+y)%2===0 ? 0 : 48), 0, 48, 48, x*T, y*T, T, T);
+      continue;
+    }
     g.fillStyle = ((x+y)%2===0) ? '#b3a284' : '#9d9078';
     g.fillRect(x*T, y*T, T, T);
     g.fillStyle = 'rgba(60,40,20,0.10)';
@@ -302,6 +363,10 @@ function buildStatic(){
     const blue = w.type==='blue';
     g.fillStyle = 'rgba(20,10,40,0.35)';
     g.fillRect(w.x+4, w.y+6, w.w, w.h);
+    if (tilesReady){
+      g.drawImage(tilesImg, blue ? 96 : 144, 0, 48, 48, w.x, w.y, w.w, w.h);
+      continue;
+    }
     g.fillStyle = blue ? '#3f66c9' : '#b9b3e8';
     g.fillRect(w.x, w.y, w.w, w.h);
     g.fillStyle = blue ? '#5d86e8' : '#d5d0f7';
@@ -322,11 +387,21 @@ function buildStatic(){
   g.fillRect(0,0,WORLD.w,WORLD.margin); g.fillRect(0,WORLD.h-WORLD.margin,WORLD.w,WORLD.margin);
   g.fillRect(0,0,WORLD.margin,WORLD.h); g.fillRect(WORLD.w-WORLD.margin,0,WORLD.margin,WORLD.h);
   g.fillStyle = '#6d43c4';
-  for (let x=0;x<WORLD.w;x+=34){
+  if (tilesReady){
+    // crystal cluster cell stamped along the rim
+    for (let x=0;x<WORLD.w;x+=40){
+      g.drawImage(tilesImg, 144, 48, 48, 48, x, -4, 40, 40);
+      g.drawImage(tilesImg, 144, 48, 48, 48, x, WORLD.h-36, 40, 40);
+    }
+    for (let y=36;y<WORLD.h-36;y+=40){
+      g.drawImage(tilesImg, 144, 48, 48, 48, -4, y, 40, 40);
+      g.drawImage(tilesImg, 144, 48, 48, 48, WORLD.w-36, y, 40, 40);
+    }
+  } else for (let x=0;x<WORLD.w;x+=34){
     g.beginPath(); g.moveTo(x,WORLD.margin); g.lineTo(x+17,WORLD.margin-16-rand(0,10)); g.lineTo(x+34,WORLD.margin); g.fill();
     g.beginPath(); g.moveTo(x,WORLD.h-WORLD.margin); g.lineTo(x+17,WORLD.h-WORLD.margin+16+rand(0,10)); g.lineTo(x+34,WORLD.h-WORLD.margin); g.fill();
   }
-  for (let y=0;y<WORLD.h;y+=34){
+  if (!tilesReady) for (let y=0;y<WORLD.h;y+=34){
     g.beginPath(); g.moveTo(WORLD.margin,y); g.lineTo(WORLD.margin-16-rand(0,10),y+17); g.lineTo(WORLD.margin,y+34); g.fill();
     g.beginPath(); g.moveTo(WORLD.w-WORLD.margin,y); g.lineTo(WORLD.w-WORLD.margin+16+rand(0,10),y+17); g.lineTo(WORLD.w-WORLD.margin,y+34); g.fill();
   }
@@ -350,16 +425,19 @@ function makeFighter(x, y, name, color, isPlayer){
     flop:0, deadT:0, inGrass:false,
     cd:0, thinkT:Math.random()*0.25, mode:'roam', tx:x, ty:y, modeT:0,
     lastHitBy:null, flash:0, step:Math.random()*TAU,
-    mount:null, invulnT:0,
+    mount:null, invulnT:0, rollT:0, sheet:'dash',
   };
 }
+const AI_SHEETS = ['bram','patch','miso','bones','rurik','merlin','dash','bolt','bram','patch'];
 function spawnFighters(){
   fighters = [];
   const pc = cellCenter(SPAWN_CELLS[0][0], SPAWN_CELLS[0][1]);
   fighters.push(makeFighter(pc.x, pc.y, 'YOU', '#2ecc71', true));
+  fighters[0].sheet = 'dash';
   for (let i=0;i<10;i++){
     const s = cellCenter(SPAWN_CELLS[i+1][0], SPAWN_CELLS[i+1][1]);
     fighters.push(makeFighter(s.x, s.y, AI_NAMES[i], AI_COLORS[i], false));
+    fighters[i+1].sheet = AI_NAMES[i] === 'Bolt' ? 'bolt' : AI_SHEETS[i];
   }
 }
 const player = ()=> fighters[0];
@@ -387,8 +465,9 @@ function makeMount(x, y, kind){
   const coat = kind === 'horse' ? HORSE_COATS[irand(0, HORSE_COATS.length-1)]
              : kind === 'donkey' ? { col:'#8d8d96', mane:'#55555e' }
              : { col:'#f2a7bb', mane:'#d97f9c' };
+  const sheet = kind === 'horse' ? 'horse-' + ['brown','black','cream'][irand(0, 2)] : kind;
   return {
-    x, y, vx:0, vy:0, r:K.r, kind, label:K.label, emoji:K.emoji,
+    x, y, vx:0, vy:0, r:K.r, kind, label:K.label, emoji:K.emoji, sheet,
     speedMult:K.speedMult, hp:K.hp, maxhp:K.hp,
     col:coat.col, mane:coat.mane, len:K.len, wid:K.wid,
     face: rand(0, TAU), alive:true, deadT:0, rider:null,
@@ -615,7 +694,13 @@ function damageFighter(f, amt, attacker, kx, ky){
 }
 function explode(x, y, radius, maxDmg, owner, isBarrel){
   AudioSys.explosion(isBarrel);
-  shake = Math.min(17, shake + (isBarrel? 11:9));
+  // screen shake — kept small, and scaled by the blast's distance to the
+  // player: a blast on top of you still kicks, distant AI fights barely
+  // move the camera. (Was: flat +9/+11 up to a 17 cap for every blast.)
+  const pl = player();
+  const pd = pl ? Math.hypot(pl.x - x, pl.y - y) : 9999;
+  const pScale = clamp(1 - Math.max(0, pd - 150) / 500, 0.12, 1);
+  shake = Math.min(4.5, shake + (isBarrel? 3 : 2.5) * pScale);
   particles.push({ ring:true, x, y, r:10, vr: radius*4.4, life:0.30, maxLife:0.30, col:'#ffd94a' });
   spawnParticles(x, y, isBarrel? 30:24, ['#ffdd55','#ff9d2e','#ff5e3a','#fff3b0'], 320, 0.5, 6, 0);
   spawnParticles(x, y, 12, ['#555560','#777780','#33333c'], 130, 0.9, 9, -40);
@@ -697,6 +782,7 @@ function rollBomb(f){
     vx: Math.cos(a)*350, vy: Math.sin(a)*350,
     r: 11, fuse: 2.2, owner: f, dead:false, sizzleT: 0, bncT: 0,
   });
+  f.rollT = 0.28;   // sprite roll-bomb pose timer (visual only)
   AudioSys.roll();
   return true;
 }
@@ -865,6 +951,7 @@ function aiThink(f){
 function updateFighter(f, dt){
   if (f.cd > 0) f.cd -= dt;
   if (f.flash > 0) f.flash -= dt;
+  if (f.rollT > 0) f.rollT -= dt;
   if (f.invulnT > 0) f.invulnT -= dt;
   if (!f.alive){ f.deadT += dt; return; }
   if (f.flop > 0 && f.flop < 900) f.flop -= dt;
@@ -1020,7 +1107,7 @@ function update(dt){
     cam.x = lerp(cam.x, p.x, 1 - Math.pow(0.002, dt));
     cam.y = lerp(cam.y, p.y, 1 - Math.pow(0.002, dt));
   }
-  if (shake > 0) shake = Math.max(0, shake - dt*30);
+  if (shake > 0) shake = Math.max(0, shake - dt*22);
 }
 /* ---------------- input (gptouch pattern, mirrored) ----------------
    LEFT HALF: floating joystick anchored under the thumb (per-pointerId).
@@ -1182,7 +1269,34 @@ document.getElementById('muteBtn').addEventListener('click', function(){
 });
 
 /* ---------------- rendering ---------------- */
+function drawMountSprite(m){
+  ctx.save();
+  if (!m.alive && m.deadT > 1.2) ctx.globalAlpha = Math.max(0, 1 - (m.deadT - 1.2));
+  // shadow
+  ctx.beginPath();
+  ctx.ellipse(m.x, m.y + m.wid * 0.62, m.len * 0.52, 8, 0, 0, TAU);
+  ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fill();
+  // rider ring under a ridden mount
+  if (m.rider && m.alive){
+    ctx.beginPath();
+    ctx.ellipse(m.x, m.y + m.wid * 0.62, m.len * 0.56, 9.5, 0, 0, TAU);
+    ctx.fillStyle = m.rider.isPlayer ? 'rgba(46,230,110,0.85)' : 'rgba(255,70,60,0.8)';
+    ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.stroke();
+  }
+  // frames: KO row when dead, trot row while moving, idle bob otherwise;
+  // the sheet faces right — flip for leftward travel
+  let row, col;
+  if (!m.alive){ row = 2; col = m.deadT < 0.3 ? 0 : 1; }
+  else if (m.gait > 0.12){ row = 1; col = Math.floor(m.trot * 0.85) % 6; }
+  else { row = 0; col = Math.floor(gameTime * 1.6 + m.wob) % 2; }
+  blit('m-' + m.sheet, col * 64, row * 48, 64, 48,
+       m.x - 44, m.y - 42, 88, 66, Math.cos(m.face) < 0, m.flash > 0);
+  ctx.restore();
+}
 function drawMount(m){
+  const S = SHEET['m-' + (m.sheet || 'horse-brown')];
+  if (S && S.ready){ drawMountSprite(m); return; }
   ctx.save();
   ctx.translate(m.x, m.y);
   if (!m.alive && m.deadT > 1.2) ctx.globalAlpha = Math.max(0, 1 - (m.deadT - 1.2));
@@ -1297,7 +1411,87 @@ function drawMount(m){
   }
   ctx.restore();
 }
+function drawFighterSprite(f){
+  const sx = f.x, sy = f.y;
+  const R = f.r;
+  let alpha = 1;
+  if (!f.isPlayer && f.inGrass && player().alive &&
+      dist2(f.x, f.y, player().x, player().y) > 150*150) alpha = 0.16;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  if (!f.alive && f.deadT > 1.2) ctx.globalAlpha = Math.max(0, alpha * (1 - (f.deadT - 1.2)));
+  // ring + shadow (a mounted rider's ring/shadow come from the mount)
+  if (!f.mount){
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + R*0.82, R*0.95, R*0.4, 0, 0, TAU);
+    ctx.fillStyle = f.isPlayer ? 'rgba(46,230,110,0.85)' : 'rgba(255,70,60,0.8)';
+    ctx.fill();
+    ctx.lineWidth = 2; ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(sx, sy + R*0.8, R*0.8, R*0.3, 0, 0, TAU);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fill();
+  }
+  // frame pick from the game's existing states (see ASSETS.md row map)
+  const spd = Math.hypot(f.vx, f.vy);
+  const mounted = !!f.mount && f.alive && f.flop <= 0;
+  let row, col;
+  if (!f.alive || f.flop > 0){
+    row = 4;                                        // KO flop
+    const t = !f.alive ? f.deadT : (0.75 - f.flop);
+    col = t < 0.3 ? 0 : 1;
+  } else if (mounted){
+    row = 5; col = Math.floor(gameTime * 5) % 2;    // seated bob pair
+  } else if (f.flash > 0){
+    row = 3; col = 0;                               // hurt
+  } else if (f.rollT > 0){
+    row = 2; col = f.rollT > 0.19 ? 0 : f.rollT > 0.09 ? 1 : 2;  // roll-bomb
+  } else if (spd > 24){
+    row = 1; col = Math.floor(f.step * 0.55) % 6;   // walk cycle
+  } else {
+    row = 0; col = ((gameTime + f.step) % 2.6) < 0.22 ? 1 : 0;   // idle / blink
+  }
+  const bob = mounted ? Math.sin(f.mount.trot) * 1.7
+            : (f.alive && f.flop <= 0 && spd > 24) ? Math.sin(f.step) * 1.1 : 0;
+  const bottom = mounted ? sy - 4 : sy + R + 6 + bob;
+  const flip = !mounted && spd > 24 && f.vx < -12;
+  blit('f-' + (f.sheet || 'dash'), col * 48, row * 48, 48, 48,
+       sx - 33, bottom - 66, 66, 66, flip, false);
+  // invulnerability shimmer after a mount save
+  if (f.invulnT > 0 && f.alive){
+    ctx.beginPath(); ctx.arc(sx, sy - 18, R + 16 + Math.sin(gameTime * 26) * 1.6, 0, TAU);
+    ctx.strokeStyle = 'rgba(255,224,102,0.95)'; ctx.lineWidth = 2.6; ctx.stroke();
+    ctx.beginPath(); ctx.arc(sx, sy - 18, R + 20.5, 0, TAU);
+    ctx.strokeStyle = 'rgba(255,224,102,0.35)'; ctx.lineWidth = 1.6; ctx.stroke();
+  }
+  ctx.restore();
+  if (!f.alive) return;
+  // ---- name tag / level / HP (world units), raised to clear the sprite ----
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  const bw = 46, bh = 6.5, bx = sx - bw/2, barY = sy - (mounted ? 84 : 52);
+  const nameY = barY - 4;
+  ctx.font = '800 12.5px system-ui';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+  ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(10,5,25,0.85)';
+  ctx.strokeText(f.name, sx + 10, nameY);
+  ctx.fillStyle = '#fff'; ctx.fillText(f.name, sx + 10, nameY);
+  // level badge
+  const bs = 15;
+  ctx.fillStyle = '#7b2ff7';
+  ctx.beginPath(); ctx.roundRect(bx - bs - 2, nameY - bs + 1, bs, bs, 4); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = '900 11px system-ui'; ctx.textBaseline = 'middle';
+  ctx.fillText(String(f.level), bx - bs/2 - 2, nameY - bs/2 + 2);
+  // HP bar
+  ctx.fillStyle = 'rgba(10,5,25,0.75)';
+  ctx.beginPath(); ctx.roundRect(bx - 1.5, barY - 1.5, bw + 3, bh + 3, 4); ctx.fill();
+  ctx.fillStyle = f.isPlayer ? '#39e75f' : '#ff4b3e';
+  const pct = clamp(f.hp / f.maxhp, 0, 1);
+  if (pct > 0){ ctx.beginPath(); ctx.roundRect(bx, barY, bw * pct, bh, 3); ctx.fill(); }
+  ctx.restore();
+}
 function drawFighter(f){
+  const S = SHEET['f-' + (f.sheet || 'dash')];
+  if (S && S.ready){ drawFighterSprite(f); return; }
   const sx = f.x, sy = f.y;
   const R = f.r;
   let alpha = 1;
@@ -1391,6 +1585,7 @@ function drawFighter(f){
 }
 function render(){
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.imageSmoothingEnabled = false;
   ctx.fillStyle = '#17102b';
   ctx.fillRect(0, 0, VW, VH);
   const vwW = VW / SCALE, vhW = VH / SCALE;
@@ -1408,6 +1603,8 @@ function render(){
   for (const g of grasses) if (g.sprite) ctx.drawImage(g.sprite, g.x, g.y);
   // torch flames
   for (const t of torches){
+    const tfr = Math.floor(gameTime*9 + t.phase * 3) % 3;
+    if (blit('torch', tfr*32, 0, 32, 48, t.x - 16, t.y - 34, 32, 48, false)) continue;
     const fl = 1 + Math.sin(gameTime*11 + t.phase) * 0.18;
     ctx.save();
     ctx.translate(t.x, t.y);
@@ -1424,6 +1621,7 @@ function render(){
   for (const c of crates){
     if (c.dead) continue;
     ctx.fillStyle = 'rgba(20,10,40,0.3)'; ctx.fillRect(c.x+3, c.y+5, c.w, c.h);
+    if (blit('tiles', 0, 48, 48, 48, c.x - 3, c.y - 6, c.w + 6, c.h + 6, false)) continue;
     ctx.fillStyle = '#b3814a'; ctx.fillRect(c.x, c.y, c.w, c.h);
     ctx.fillStyle = '#c9965e'; ctx.fillRect(c.x, c.y, c.w, 7);
     ctx.strokeStyle = '#7d5227'; ctx.lineWidth = 2.5; ctx.strokeRect(c.x+1, c.y+1, c.w-2, c.h-2);
@@ -1438,6 +1636,9 @@ function render(){
     const burning = b.fuse >= 0;
     const wob = burning ? Math.sin(gameTime*40 + b.wob) * 1.6 : 0;
     ctx.save(); ctx.translate(b.x + wob, b.y);
+    if (blit('tiles', 48, 48, 48, 48, -19, -21, 38, 38, false)){
+      if (burning && Math.sin(gameTime*30) > 0){ ctx.fillStyle = 'rgba(255,90,20,0.28)'; ctx.fillRect(-19, -21, 38, 38); }
+    } else {
     ctx.beginPath(); ctx.arc(0, 0, b.r, 0, TAU);
     ctx.fillStyle = burning && Math.sin(gameTime*30) > 0 ? '#d35400' : '#a55a2a';
     ctx.fill();
@@ -1446,6 +1647,7 @@ function render(){
     ctx.strokeStyle = '#5d3a17'; ctx.lineWidth = 3.5; ctx.stroke();
     ctx.beginPath(); ctx.arc(0, 0, b.r*0.3, 0, TAU);
     ctx.fillStyle = '#c47b3d'; ctx.fill();
+    }
     ctx.restore();
   }
   // power cubes
@@ -1453,18 +1655,23 @@ function render(){
     const bob = Math.sin(c.t) * 3;
     ctx.save(); ctx.translate(c.x, c.y + bob);
     ctx.shadowColor = '#c86bff'; ctx.shadowBlur = 16;
-    ctx.fillStyle = '#a855f7';
-    ctx.beginPath(); ctx.roundRect(-10, -10, 20, 20, 5); ctx.fill();
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = '#ffd94a';
-    ctx.font = '900 14px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('⚡', 0, 1);
+    const cfr = Math.floor(gameTime*4 + c.t) % 2;
+    if (!blit('cube', cfr*32, 0, 32, 32, -14, -14, 28, 28, false)){
+      ctx.shadowBlur = 0;
+      ctx.fillStyle = '#a855f7';
+      ctx.beginPath(); ctx.roundRect(-10, -10, 20, 20, 5); ctx.fill();
+      ctx.fillStyle = '#ffd94a';
+      ctx.font = '900 14px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('⚡', 0, 1);
+    }
     ctx.restore();
   }
   // bombs
   for (const b of bombs){
     ctx.beginPath(); ctx.ellipse(b.x, b.y + b.r*0.75, b.r*0.85, b.r*0.3, 0, 0, TAU);
     ctx.fillStyle = 'rgba(0,0,0,0.32)'; ctx.fill();
+    const bfr = Math.floor(gameTime * (b.fuse < 0.6 ? 14 : 6)) % 2;
+    if (blit('bomb', bfr*32, 0, 32, 32, b.x - 16, b.y - 17, 32, 32, false)) continue;
     const blink = b.fuse < 0.6 ? (Math.sin(gameTime*34) > 0) : (b.fuse < 1.2 && Math.sin(gameTime*16) > 0.4);
     ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, TAU);
     ctx.fillStyle = blink ? '#e8452c' : '#23232e'; ctx.fill();
