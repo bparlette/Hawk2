@@ -22,6 +22,14 @@ export class SoundEngine {
     this.noiseBuf = null;
     this.bumperStep = 0;
     this.currentTier = 1;
+    this.rollGain = null;
+    this.rollFilter = null;
+    // ASMR instrumentation: counts every sound trigger so wiring can be verified headless
+    this.stats = {
+      flipper: 0, bumper: 0, sling: 0, spinner: 0, drop: 0, kickback: 0,
+      gateHit: 0, gateBreak: 0, climb: 0, roll: 0, target: 0, bash: 0,
+      captive: 0, tierShift: 0, launch: 0, tube: 0, tunnel: 0, saucer: 0, skill: 0, fanfare: 0,
+    };
   }
 
   init() {
@@ -48,6 +56,7 @@ export class SoundEngine {
 
       this.buildNoiseBuffer();
       this.initAmbientDrone();
+      this.initRollLoop();
       this.setTier(this.currentTier);
     } catch (_) {
       this.ctx = null;
@@ -70,7 +79,7 @@ export class SoundEngine {
     this.droneFilter.Q.value = 1.6;
 
     this.droneGain = ctx.createGain();
-    this.droneGain.gain.value = 0.13;
+    this.droneGain.gain.value = 0.085;
 
     this.droneOsc1 = ctx.createOscillator();
     this.droneOsc2 = ctx.createOscillator();
@@ -94,6 +103,46 @@ export class SoundEngine {
     this.droneOsc1.start();
     this.droneOsc2.start();
     this.droneSub.start();
+
+    // Cathedral room air: barely-there breath of air so close-mic hits feel intimate
+    if (this.noiseBuf) {
+      const air = ctx.createBufferSource();
+      air.buffer = this.noiseBuf;
+      air.loop = true;
+      const airFlt = ctx.createBiquadFilter();
+      airFlt.type = 'bandpass';
+      airFlt.frequency.value = 480;
+      airFlt.Q.value = 0.6;
+      const airGain = ctx.createGain();
+      airGain.gain.value = 0.011;
+      air.connect(airFlt); airFlt.connect(airGain); airGain.connect(this.master);
+      air.start();
+    }
+  }
+
+  initRollLoop() {
+    // Continuous ball-roll bed: filtered noise whose gain/brightness track ball speed
+    const ctx = this.ctx;
+    if (!this.noiseBuf) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
+    src.loop = true;
+    this.rollFilter = ctx.createBiquadFilter();
+    this.rollFilter.type = 'lowpass';
+    this.rollFilter.frequency.value = 150;
+    this.rollGain = ctx.createGain();
+    this.rollGain.gain.value = 0;
+    src.connect(this.rollFilter); this.rollFilter.connect(this.rollGain); this.rollGain.connect(this.master);
+    src.start();
+  }
+
+  updateRoll(speed) {
+    if (!this.ctx || !this.rollGain) return;
+    const t = this.ctx.currentTime;
+    const k = Math.max(0, Math.min(1, (speed - 70) / 1250));
+    this.rollGain.gain.setTargetAtTime(this.muted ? 0 : k * 0.055, t, 0.07);
+    this.rollFilter.frequency.setTargetAtTime(140 + k * 520, t, 0.09);
+    if (speed > 220) this.stats.roll++;
   }
 
   setMuted(m) {
@@ -119,11 +168,28 @@ export class SoundEngine {
 
   playFlipper(up = true) {
     if (!this.ctx || this.muted) return;
+    this.stats.flipper++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
+    // Crisp near-field solenoid clack (short band-passed noise tick)
+    if (this.noiseBuf) {
+      const n = ctx.createBufferSource();
+      n.buffer = this.noiseBuf;
+      n.playbackRate.value = 0.9 + Math.random() * 0.25;
+      const nf = ctx.createBiquadFilter();
+      nf.type = 'bandpass';
+      nf.frequency.value = 1750;
+      nf.Q.value = 1.1;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(up ? 0.20 : 0.10, t);
+      ng.gain.exponentialRampToValueAtTime(0.001, t + 0.032);
+      n.connect(nf); nf.connect(ng); ng.connect(this.master);
+      n.start(t); n.stop(t + 0.04);
+    }
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'triangle';
+    osc.detune.value = (Math.random() - 0.5) * 55;
     if (up) {
       osc.frequency.setValueAtTime(175, t);
       osc.frequency.exponentialRampToValueAtTime(54, t + 0.065);
@@ -143,12 +209,24 @@ export class SoundEngine {
 
   playBumper(tier = this.currentTier, intensity = 1) {
     if (!this.ctx || this.muted) return;
+    this.stats.bumper++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const root = TIER_ROOT_MIDI[Math.max(0, Math.min(9, tier - 1))] + 24;
     const interval = LYDIAN_SCALE[this.bumperStep % LYDIAN_SCALE.length];
     this.bumperStep++;
-    const hz = midiToHz(root + interval);
+    // Slight per-hit pitch variety so repeats never sound sampled-identical
+    const hz = midiToHz(root + interval) * (1 + (Math.random() - 0.5) * 0.07);
+    // Dry wooden knock under the bell so the hit reads tactile & close
+    const knock = ctx.createOscillator();
+    const kg = ctx.createGain();
+    knock.type = 'triangle';
+    knock.frequency.setValueAtTime(185 + Math.random() * 65, t);
+    knock.frequency.exponentialRampToValueAtTime(85, t + 0.06);
+    kg.gain.setValueAtTime(0.15 * intensity, t);
+    kg.gain.exponentialRampToValueAtTime(0.001, t + 0.07);
+    knock.connect(kg); kg.connect(this.master);
+    knock.start(t); knock.stop(t + 0.08);
 
     // Cathedral Chime Fundamental + Shimmering Bronze Bell Partial
     const o1 = ctx.createOscillator();
@@ -178,6 +256,7 @@ export class SoundEngine {
 
   playSpinnerTick(speedRatio = 0.6) {
     if (!this.ctx || this.muted) return;
+    this.stats.spinner++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const o = ctx.createOscillator();
@@ -194,6 +273,7 @@ export class SoundEngine {
 
   playDropTarget(complete = false) {
     if (!this.ctx || this.muted) return;
+    this.stats.drop++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const o = ctx.createOscillator();
@@ -209,6 +289,7 @@ export class SoundEngine {
 
   playKickback() {
     if (!this.ctx || this.muted) return;
+    this.stats.kickback++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const o = ctx.createOscillator();
@@ -241,6 +322,7 @@ export class SoundEngine {
 
   playTunnelSubway() {
     if (!this.ctx || this.muted || !this.noiseBuf) return;
+    this.stats.tunnel++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -259,6 +341,7 @@ export class SoundEngine {
 
   playCaptiveHit(hitSwitch = false) {
     if (!this.ctx || this.muted) return;
+    this.stats.captive++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const o = ctx.createOscillator();
@@ -274,6 +357,7 @@ export class SoundEngine {
 
   playBashToy(isBell = false) {
     if (!this.ctx || this.muted) return;
+    this.stats.bash++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const partials = isBell ? [440, 659, 880] : [220, 330, 550];
@@ -291,6 +375,7 @@ export class SoundEngine {
 
   playSkillShot() {
     if (!this.ctx || this.muted) return;
+    this.stats.skill++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     [523.25, 659.25, 783.99, 1046.5].forEach((hz, idx) => {
@@ -308,6 +393,7 @@ export class SoundEngine {
 
   playSling() {
     if (!this.ctx || this.muted) return;
+    this.stats.sling++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
@@ -327,6 +413,7 @@ export class SoundEngine {
 
   playLaunch(power = 0.8) {
     if (!this.ctx || this.muted || !this.noiseBuf) return;
+    this.stats.launch++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -345,6 +432,7 @@ export class SoundEngine {
 
   playTubeRide(durSec = 0.65) {
     if (!this.ctx || this.muted || !this.noiseBuf) return;
+    this.stats.tube++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const src = ctx.createBufferSource();
@@ -364,6 +452,7 @@ export class SoundEngine {
 
   playSaucerCapture() {
     if (!this.ctx || this.muted) return;
+    this.stats.saucer++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const o = ctx.createOscillator();
@@ -379,8 +468,22 @@ export class SoundEngine {
 
   playBarrierCrack() {
     if (!this.ctx || this.muted) return;
+    this.stats.gateHit++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
+    // Glass-chime arpeggio in the tier's own scale over the crack partials
+    const gRoot = TIER_ROOT_MIDI[Math.max(0, Math.min(9, this.currentTier - 1))] + 36;
+    [0, 4, 7].forEach((iv, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      const st = t + i * 0.032;
+      o.frequency.setValueAtTime(midiToHz(gRoot + iv) * (1 + (Math.random() - 0.5) * 0.02), st);
+      g.gain.setValueAtTime(0.10, st);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.24);
+      o.connect(g); g.connect(this.master);
+      o.start(st); o.stop(st + 0.26);
+    });
     const freqs = [1180, 1740, 2320];
     freqs.forEach((f, i) => {
       const o = ctx.createOscillator();
@@ -397,8 +500,35 @@ export class SoundEngine {
 
   playBarrierShatter() {
     if (!this.ctx || this.muted) return;
+    this.stats.gateBreak++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
+    // Deep resonant cathedral chime (root + inharmonic bell partial), long & warm
+    const deepHz = midiToHz(TIER_ROOT_MIDI[Math.max(0, Math.min(9, this.currentTier - 1))] + 12);
+    [[1, 0.30, 1.5], [2.76, 0.10, 0.9], [5.4, 0.045, 0.5]].forEach(([mult, amp, dur]) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      const f = ctx.createBiquadFilter();
+      f.type = 'lowpass'; f.frequency.value = 1100;
+      o.type = 'sine';
+      o.frequency.setValueAtTime(deepHz * mult, t);
+      g.gain.setValueAtTime(amp, t);
+      g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(f); f.connect(g); g.connect(this.master);
+      o.start(t); o.stop(t + dur + 0.05);
+    });
+    // Glass shimmer tail: high sine cluster sparkling down
+    [2350, 3160, 4180].forEach((hz, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      const st = t + 0.05 + i * 0.045;
+      o.frequency.setValueAtTime(hz * (1 + (Math.random() - 0.5) * 0.03), st);
+      g.gain.setValueAtTime(0.045, st);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.85);
+      o.connect(g); g.connect(this.master);
+      o.start(st); o.stop(st + 0.9);
+    });
     const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98];
     notes.forEach((hz, idx) => {
       const o = ctx.createOscillator();
@@ -425,8 +555,45 @@ export class SoundEngine {
     }
   }
 
+  playClimb(tier = this.currentTier) {
+    if (!this.ctx || this.muted) return;
+    this.stats.climb++;
+    const ctx = this.ctx;
+    const t = ctx.currentTime;
+    // Warm airy whoosh sweeping upward through the glass tube
+    if (this.noiseBuf) {
+      const n = ctx.createBufferSource();
+      n.buffer = this.noiseBuf;
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass';
+      f.Q.value = 2.4;
+      f.frequency.setValueAtTime(360, t);
+      f.frequency.exponentialRampToValueAtTime(2350, t + 0.62);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.15, t + 0.14);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.72);
+      n.connect(f); f.connect(g); g.connect(this.master);
+      n.start(t); n.stop(t + 0.75);
+    }
+    // Rising chime arpeggio in the destination tier's scale
+    const root = TIER_ROOT_MIDI[Math.max(0, Math.min(9, tier - 1))] + 24;
+    [0, 4, 7, 12].forEach((iv, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      const st = t + 0.06 + i * 0.055;
+      o.frequency.setValueAtTime(midiToHz(root + iv), st);
+      g.gain.setValueAtTime(0.11, st);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.42);
+      o.connect(g); g.connect(this.master);
+      o.start(st); o.stop(st + 0.45);
+    });
+  }
+
   playTierShift(newTier, up = true) {
     if (!this.ctx || this.muted) return;
+    this.stats.tierShift++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const root = TIER_ROOT_MIDI[Math.max(0, Math.min(9, newTier - 1))] + 24;
@@ -446,6 +613,7 @@ export class SoundEngine {
 
   playTarget(idx = 0) {
     if (!this.ctx || this.muted) return;
+    this.stats.target++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const root = TIER_ROOT_MIDI[this.currentTier - 1] + 36;
@@ -462,6 +630,7 @@ export class SoundEngine {
 
   playJackpotFanfare() {
     if (!this.ctx || this.muted) return;
+    this.stats.fanfare++;
     const ctx = this.ctx;
     const t = ctx.currentTime;
     const arp = [60, 64, 67, 71, 72, 76, 79, 84];

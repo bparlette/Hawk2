@@ -60,7 +60,7 @@ export const TIER_THEMES = [
       rim: '#fde68a', glow: 'rgba(16, 185, 129, 0.34)', shaft: 'rgba(253, 224, 130, 0.12)',
     },
     barrierName: 'Emerald Prism Seal',
-    barrierHp: 3,
+    barrierHp: 1,
   },
   {
     tier: 2,
@@ -71,7 +71,7 @@ export const TIER_THEMES = [
       rim: '#fef08a', glow: 'rgba(56, 189, 248, 0.34)', shaft: 'rgba(254, 240, 138, 0.13)',
     },
     barrierName: 'Sanctuary Glass Gate',
-    barrierHp: 3,
+    barrierHp: 2,
   },
   {
     tier: 3,
@@ -82,7 +82,7 @@ export const TIER_THEMES = [
       rim: '#fed7aa', glow: 'rgba(245, 158, 11, 0.35)', shaft: 'rgba(253, 186, 116, 0.13)',
     },
     barrierName: 'Marble Relic Seal',
-    barrierHp: 3,
+    barrierHp: 2,
   },
   {
     tier: 4,
@@ -93,7 +93,7 @@ export const TIER_THEMES = [
       rim: '#fecdd3', glow: 'rgba(244, 63, 94, 0.38)', shaft: 'rgba(253, 224, 71, 0.14)',
     },
     barrierName: 'Rose-Window Portcullis',
-    barrierHp: 4,
+    barrierHp: 2,
   },
   {
     tier: 5,
@@ -104,7 +104,7 @@ export const TIER_THEMES = [
       rim: '#a5f3fc', glow: 'rgba(34, 211, 238, 0.38)', shaft: 'rgba(254, 240, 138, 0.15)',
     },
     barrierName: 'Diamond Prism Barrier',
-    barrierHp: 3,
+    barrierHp: 2,
   },
   {
     tier: 6,
@@ -115,7 +115,7 @@ export const TIER_THEMES = [
       rim: '#fef3c7', glow: 'rgba(251, 191, 36, 0.40)', shaft: 'rgba(254, 249, 195, 0.18)',
     },
     barrierName: 'Rotunda Gold Seal',
-    barrierHp: 3,
+    barrierHp: 2,
   },
   {
     tier: 7,
@@ -126,7 +126,7 @@ export const TIER_THEMES = [
       rim: '#f5d0fe', glow: 'rgba(232, 121, 249, 0.38)', shaft: 'rgba(253, 224, 130, 0.14)',
     },
     barrierName: 'Alchemical Flux Gate',
-    barrierHp: 3,
+    barrierHp: 2,
   },
   {
     tier: 8,
@@ -137,7 +137,7 @@ export const TIER_THEMES = [
       rim: '#fed7aa', glow: 'rgba(249, 115, 22, 0.42)', shaft: 'rgba(253, 186, 116, 0.16)',
     },
     barrierName: 'Obsidian Drawbridge',
-    barrierHp: 4,
+    barrierHp: 2,
   },
   {
     tier: 9,
@@ -148,7 +148,7 @@ export const TIER_THEMES = [
       rim: '#e0e7ff', glow: 'rgba(129, 140, 248, 0.42)', shaft: 'rgba(254, 240, 138, 0.18)',
     },
     barrierName: 'Orrery Horizon Lock',
-    barrierHp: 4,
+    barrierHp: 2,
   },
   {
     tier: 10,
@@ -493,7 +493,7 @@ export function buildMachine() {
 
         ramps.push({
           id: 'ramp_1_warp', tier: 1, toTier: 2, requiresBarrier: 1, isGlassTube: true,
-          entry: { x: 136, y: top + 530, r: 22 }, dirX: -0.35, dirY: -0.94, minSpeed: 290, halfWidth: 16,
+          entry: { x: 136, y: top + 530, r: 22 }, dirX: -0.35, dirY: -0.94, minSpeed: 215, halfWidth: 16,
           wireformId: 'wf_1_left', crackOnSealed: 1,
           spline: sampleSpline([
             { x: 136, y: top + 530 },
@@ -589,7 +589,7 @@ export function buildMachine() {
         });
         ramps.push({
           id: 'ramp_2_sky', tier: 2, toTier: 3, requiresBarrier: 2, isGlassTube: false,
-          entry: { x: 446, y: top + 520, r: 22 }, dirX: 0.35, dirY: -0.94, minSpeed: 300, halfWidth: 16,
+          entry: { x: 446, y: top + 520, r: 22 }, dirX: 0.35, dirY: -0.94, minSpeed: 225, halfWidth: 16,
           wireformId: 'wf_2_right', crackOnSealed: 1,
           spline: sampleSpline([
             { x: 446, y: top + 520 },
@@ -652,7 +652,7 @@ export function buildMachine() {
         });
         ramps.push({
           id: 'ramp_3_cloister', tier: 3, toTier: 4, requiresBarrier: 3, isGlassTube: true,
-          entry: { x: 86, y: top + 520, r: 21 }, dirX: -0.25, dirY: -0.97, minSpeed: 310, halfWidth: 16,
+          entry: { x: 86, y: top + 520, r: 21 }, dirX: -0.25, dirY: -0.97, minSpeed: 235, halfWidth: 16,
           wireformId: 'wf_3_left', crackOnSealed: 1,
           spline: sampleSpline([
             { x: 86, y: top + 520 },
@@ -728,7 +728,7 @@ export function buildMachine() {
         });
         ramps.push({
           id: 'ramp_4_belfry', tier: 4, toTier: 5, requiresBarrier: 4, isGlassTube: true,
-          entry: { x: 492, y: top + 520, r: 22 }, dirX: 0.25, dirY: -0.97, minSpeed: 315, halfWidth: 16,
+          entry: { x: 492, y: top + 520, r: 22 }, dirX: 0.25, dirY: -0.97, minSpeed: 240, halfWidth: 16,
           wireformId: 'wf_4_L', diverterId: 'div_4', crackOnSealed: 1,
           spline: sampleSpline([
             { x: 492, y: top + 520 },
@@ -810,7 +810,7 @@ export function buildMachine() {
         ramps.push(
           {
             id: 'ramp_5_L', tier: 5, toTier: 6, requiresBarrier: 5, isGlassTube: false,
-            entry: { x: 86, y: top + 515, r: 21 }, dirX: -0.25, dirY: -0.97, minSpeed: 315, halfWidth: 16,
+            entry: { x: 86, y: top + 515, r: 21 }, dirX: -0.25, dirY: -0.97, minSpeed: 240, halfWidth: 16,
             wireformId: 'wf_5_crossL', crackOnSealed: 1,
             spline: sampleSpline([
               { x: 86, y: top + 515 },
@@ -828,7 +828,7 @@ export function buildMachine() {
           },
           {
             id: 'ramp_5_R', tier: 5, toTier: 6, requiresBarrier: 5, isGlassTube: false,
-            entry: { x: 486, y: top + 515, r: 21 }, dirX: 0.25, dirY: -0.97, minSpeed: 315, halfWidth: 16,
+            entry: { x: 486, y: top + 515, r: 21 }, dirX: 0.25, dirY: -0.97, minSpeed: 240, halfWidth: 16,
             wireformId: 'wf_5_crossR', crackOnSealed: 1,
             spline: sampleSpline([
               { x: 486, y: top + 515 },
@@ -881,7 +881,7 @@ export function buildMachine() {
         });
         ramps.push({
           id: 'ramp_6_rotunda', tier: 6, toTier: 7, requiresBarrier: 6, isGlassTube: true,
-          entry: { x: 86, y: top + 515, r: 22 }, dirX: -0.25, dirY: -0.97, minSpeed: 320, halfWidth: 16,
+          entry: { x: 86, y: top + 515, r: 22 }, dirX: -0.25, dirY: -0.97, minSpeed: 245, halfWidth: 16,
           wireformId: 'wf_6_L', crackOnSealed: 1,
           spline: sampleSpline([
             { x: 86, y: top + 515 },
@@ -940,7 +940,7 @@ export function buildMachine() {
         });
         ramps.push({
           id: 'ramp_7_dynamo', tier: 7, toTier: 8, requiresBarrier: 7, isGlassTube: false,
-          entry: { x: 486, y: top + 515, r: 22 }, dirX: 0.25, dirY: -0.97, minSpeed: 325, halfWidth: 16,
+          entry: { x: 486, y: top + 515, r: 22 }, dirX: 0.25, dirY: -0.97, minSpeed: 250, halfWidth: 16,
           wireformId: 'wf_7_R', crackOnSealed: 1,
           spline: sampleSpline([
             { x: 486, y: top + 515 },
@@ -1014,7 +1014,7 @@ export function buildMachine() {
         });
         ramps.push({
           id: 'ramp_8_bridge', tier: 8, toTier: 9, requiresBarrier: 8, isGlassTube: true,
-          entry: { x: 86, y: top + 515, r: 22 }, dirX: -0.25, dirY: -0.97, minSpeed: 330, halfWidth: 16,
+          entry: { x: 86, y: top + 515, r: 22 }, dirX: -0.25, dirY: -0.97, minSpeed: 255, halfWidth: 16,
           wireformId: 'wf_8_L', crackOnSealed: 1,
           spline: sampleSpline([
             { x: 86, y: top + 515 },
@@ -1090,7 +1090,7 @@ export function buildMachine() {
         });
         ramps.push({
           id: 'ramp_9_orrery', tier: 9, toTier: 10, requiresBarrier: 9, isGlassTube: true,
-          entry: { x: 492, y: top + 520, r: 22 }, dirX: 0.25, dirY: -0.97, minSpeed: 335, halfWidth: 16,
+          entry: { x: 492, y: top + 520, r: 22 }, dirX: 0.25, dirY: -0.97, minSpeed: 260, halfWidth: 16,
           wireformId: 'wf_9_R', diverterId: 'div_9', crackOnSealed: 1,
           spline: sampleSpline([
             { x: 492, y: top + 520 },
@@ -1151,7 +1151,7 @@ export function buildMachine() {
         });
         ramps.push({
           id: 'ramp_10_halo', tier: 10, toTier: 10, requiresBarrier: null, isGlassTube: true,
-          entry: { x: 486, y: top + 515, r: 22 }, dirX: 0.25, dirY: -0.97, minSpeed: 310, halfWidth: 16,
+          entry: { x: 486, y: top + 515, r: 22 }, dirX: 0.25, dirY: -0.97, minSpeed: 235, halfWidth: 16,
           wireformId: 'wf_10_halo', crackOnSealed: 0,
           spline: sampleSpline([
             { x: 486, y: top + 515 },

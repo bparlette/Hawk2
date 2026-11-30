@@ -253,6 +253,15 @@ export class Renderer {
     this.dpr = 1;
     this.lookZ = TOTAL_H - 460;
 
+    this.edgeEl = document.getElementById('edge-glow');
+    this.edgeGlow = 0;
+    this.edgeColor = '#fde047';
+    this.beamBoost = 0;
+    this.fovKick = 0;
+    this.sweepT = 0;
+    this.sweepDur = 1.35;
+    this.sweepMesh = null;
+
     // Effect state (preserved API)
     this.particles = [];
     this.rings = [];
@@ -276,13 +285,13 @@ export class Renderer {
     });
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.28;
+    this.renderer.toneMappingExposure = 1.37;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.setClearColor(0x090402, 1);
 
     this.scene = new THREE.Scene();
-    this.scene.fog = new THREE.FogExp2(0x120703, 0.00016);
+    this.scene.fog = new THREE.FogExp2(0x1a0b04, 0.00019);
 
     const pmrem = new THREE.PMREMGenerator(this.renderer);
     const envTex = createEnvTexture();
@@ -293,10 +302,10 @@ export class Renderer {
     this.camera = new THREE.PerspectiveCamera(FOV_DEG, 600 / 920, 40, 6200);
 
     // Lighting rig
-    this.hemiLight = new THREE.HemisphereLight(0xfff1d6, 0x3b1a0c, 0.92);
+    this.hemiLight = new THREE.HemisphereLight(0xfff3da, 0x40200e, 1.05);
     this.scene.add(this.hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xffe6b3, 1.95);
+    this.sunLight = new THREE.DirectionalLight(0xffdf9e, 2.3);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.left = -360;
@@ -310,10 +319,10 @@ export class Renderer {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    this.rimLight = new THREE.DirectionalLight(0xfef08a, 0.72);
+    this.rimLight = new THREE.DirectionalLight(0xfef08a, 0.9);
     this.scene.add(this.rimLight);
 
-    this.tierGlowLight = new THREE.PointLight(0xf59e0b, 1.6, 980, 0.75);
+    this.tierGlowLight = new THREE.PointLight(0xf59e0b, 1.9, 980, 0.75);
     this.scene.add(this.tierGlowLight);
 
     this.ballLights = [];
@@ -442,6 +451,7 @@ export class Renderer {
   }
 
   spawnSparks(x, y, color, count = 14, speed = 260) {
+    if (this.particles.length > 230) return;
     for (let i = 0; i < count; i++) {
       const a = Math.random() * Math.PI * 2;
       const sp = (0.35 + Math.random() * 0.85) * speed;
@@ -461,6 +471,7 @@ export class Renderer {
   }
 
   spawnShards(x, y, color, count = 26) {
+    if (this.particles.length > 230) return;
     for (let i = 0; i < count; i++) {
       const a = (Math.random() - 0.5) * Math.PI * 1.8 - Math.PI * 0.5;
       const sp = 140 + Math.random() * 340;
@@ -480,6 +491,72 @@ export class Renderer {
         decay: 0.9 + Math.random() * 0.6,
       });
     }
+  }
+
+  spawnConfetti(x, y, colors, count = 26) {
+    if (this.particles.length > 230) return;
+    for (let i = 0; i < count; i++) {
+      const a = (Math.random() - 0.5) * Math.PI * 1.9 - Math.PI * 0.5;
+      const sp = 150 + Math.random() * 360;
+      this.particles.push({
+        kind: 'shard',
+        x: x + (Math.random() - 0.5) * 110,
+        y: y + (Math.random() - 0.5) * 16,
+        zElev: 30 + Math.random() * 40,
+        vx: Math.cos(a) * sp,
+        vy: Math.sin(a) * sp,
+        vz: 130 + Math.random() * 240,
+        rot: Math.random() * Math.PI * 2,
+        vrot: (Math.random() - 0.5) * 16,
+        size: 4.5 + Math.random() * 6.5,
+        color: colors[i % colors.length],
+        life: 1.0,
+        decay: 0.85 + Math.random() * 0.55,
+      });
+    }
+  }
+
+  spawnRisingStream(x, y, color, count = 16) {
+    if (this.particles.length > 230) return;
+    for (let i = 0; i < count; i++) {
+      this.particles.push({
+        kind: 'rise',
+        x: x + (Math.random() - 0.5) * 56,
+        y: y + (Math.random() - 0.5) * 30,
+        zElev: 14 + Math.random() * 26,
+        vx: (Math.random() - 0.5) * 36,
+        vy: -(130 + Math.random() * 190),
+        vz: 26 + Math.random() * 30,
+        size: 2.2 + Math.random() * 2.4,
+        color,
+        life: 1.0,
+        decay: 0.75 + Math.random() * 0.5,
+      });
+    }
+  }
+
+  flashGate(tier) {
+    for (const item of this.dyn.barriers) {
+      if (item.bar.tier === tier) item.flashT = 1.0;
+    }
+  }
+
+  pulseEdge(color) {
+    this.edgeColor = color || '#fde047';
+    this.edgeGlow = 1.0;
+  }
+
+  beamSurge(strength = 1.0) {
+    this.beamBoost = Math.min(1.25, this.beamBoost + strength);
+  }
+
+  fovPunch(amount = 4) {
+    this.fovKick = Math.min(9, this.fovKick + amount);
+  }
+
+  startSweep() {
+    this.sweepT = this.sweepDur;
+    this.beamSurge(0.5);
   }
 
   spawnPopup(x, y, text, color = '#fde047', big = false) {
@@ -563,7 +640,7 @@ export class Renderer {
         map: tex,
         emissive: new THREE.Color(0x522e14),
         emissiveMap: tex,
-        emissiveIntensity: 0.36,
+        emissiveIntensity: 0.52,
         roughness: 0.42,
         metalness: 0.08,
       });
@@ -615,7 +692,7 @@ export class Renderer {
       const beamMat = new THREE.MeshBasicMaterial({
         color: 0xfde68a,
         transparent: true,
-        opacity: 0.045,
+        opacity: 0.062,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         side: THREE.DoubleSide,
@@ -625,7 +702,7 @@ export class Renderer {
       beam.rotation.z = -0.34;
       beam.position.set(-30, 120, top + 460);
       this.tierGroups[t].add(beam);
-      this.dyn.sunbeams.push({ mesh: beam, phase: t * 0.9 });
+      this.dyn.sunbeams.push({ mesh: beam, mat: beamMat, phase: t * 0.9 });
     }
 
     // Tier 10 Rose Window Cathedral Apse crowning the summit
@@ -939,12 +1016,13 @@ export class Renderer {
       const shardMat = new THREE.MeshStandardMaterial({
         color: col,
         emissive: col,
-        emissiveIntensity: 0.85,
-        roughness: 0.14,
-        metalness: 0.18,
+        emissiveIntensity: 1.18,
+        roughness: 0.1,
+        metalness: 0.22,
+        envMapIntensity: 1.6,
         flatShading: true,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
       });
 
       for (let i = 0; i < 3; i++) {
@@ -959,6 +1037,10 @@ export class Renderer {
         spire.position.set(to3X(px), 63, bar.y);
         spire.rotation.y = i * 0.6;
         grp.add(spire);
+
+        const finial = new THREE.Mesh(new THREE.SphereGeometry(4.4, 10, 10), this.mats.brass);
+        finial.position.set(to3X(px), 73, bar.y);
+        grp.add(finial);
       }
 
       const lintel = new THREE.Mesh(new THREE.BoxGeometry(span, 6, 8), shardMat);
@@ -966,7 +1048,7 @@ export class Renderer {
       grp.add(lintel);
 
       this.tierGroups[t].add(grp);
-      this.dyn.barriers.push({ bar, grp, shardMat });
+      this.dyn.barriers.push({ bar, grp, shardMat, flashT: 0 });
     }
 
     // 8. Elevated Ramps & Pneumatic Glass Tubes on Chrome Stanchions
@@ -1681,6 +1763,24 @@ export class Renderer {
       this.ringPool.push({ mesh, mat });
     }
 
+    // Sunbeam sweep plane for the game-start beauty beat
+    {
+      const sweepMat = new THREE.MeshBasicMaterial({
+        color: 0xffedb5,
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      });
+      const sweep = new THREE.Mesh(new THREE.PlaneGeometry(760, 340), sweepMat);
+      sweep.rotation.x = -Math.PI * 0.38;
+      sweep.rotation.z = -0.3;
+      sweep.visible = false;
+      this.scene.add(sweep);
+      this.sweepMesh = sweep;
+    }
+
     // Floating sunlit dust motes (single Points buffer)
     const motePos = new Float32Array(this.dustMotes.length * 3);
     this.moteGeom = new THREE.BufferGeometry();
@@ -1726,6 +1826,20 @@ export class Renderer {
   }
 
   updateEffects(dt) {
+    if (this.beamBoost > 0) this.beamBoost = Math.max(0, this.beamBoost - dt * 0.65);
+    if (this.fovKick > 0.02) this.fovKick *= Math.exp(-5.2 * dt);
+    else this.fovKick = 0;
+    if (this.sweepT > 0) this.sweepT = Math.max(0, this.sweepT - dt);
+    if (this.edgeGlow > 0) {
+      this.edgeGlow = Math.max(0, this.edgeGlow - dt * 1.35);
+      if (this.edgeEl) {
+        this.edgeEl.style.opacity = (this.edgeGlow * 0.6).toFixed(3);
+        this.edgeEl.style.boxShadow = `inset 0 0 110px 12px ${this.edgeColor}`;
+      }
+    }
+    for (const item of this.dyn.barriers) {
+      if (item.flashT > 0) item.flashT = Math.max(0, item.flashT - dt * 2.6);
+    }
     for (const m of this.dustMotes) {
       m.y += m.vy * dt;
       m.wobble += dt * 1.1;
@@ -1744,6 +1858,10 @@ export class Renderer {
         p.vy += 650 * dt;
         p.vz -= 420 * dt;
         p.rot += p.vrot * dt;
+      } else if (p.kind === 'rise') {
+        p.vx *= 0.985;
+        p.vy *= 0.995;
+        p.vz *= 0.96;
       } else {
         p.vx *= 0.96;
         p.vy *= 0.96;
@@ -1788,7 +1906,7 @@ export class Renderer {
       item.grp.visible = !item.bar.broken;
       if (!item.bar.broken) {
         const hpRatio = item.bar.hp / Math.max(1, item.bar.maxHp);
-        item.shardMat.emissiveIntensity = 0.75 + item.bar.flash * 2.4 + (1 - hpRatio) * 0.35;
+        item.shardMat.emissiveIntensity = 1.08 + item.bar.flash * 2.4 + (1 - hpRatio) * 0.45 + (item.flashT || 0) * 2.4;
         item.shardMat.opacity = 0.72 + hpRatio * 0.22;
       }
     }
@@ -1952,6 +2070,23 @@ export class Renderer {
         slot.mesh.rotation.x += b.vy * 0.002;
         slot.mesh.rotation.z -= b.vx * 0.002;
 
+        // Golden comet trail while the ball is moving fast on the deck
+        const spd = Math.hypot(b.vx, b.vy);
+        if (spd > 640 && !b.tunnelState && !b.saucerState && this.particles.length < 205 && Math.random() < 0.6) {
+          this.particles.push({
+            kind: 'spark',
+            x: b.x, y: b.y,
+            zElev: 13,
+            vx: -b.vx * 0.05,
+            vy: -b.vy * 0.05,
+            vz: 4,
+            size: 3.4,
+            color: b.isBonus ? '#fbbf24' : '#fde68a',
+            life: 0.85,
+            decay: 4.4,
+          });
+        }
+
         // Subtle sunlit ground ring for rapid high-altitude height readability
         slot.halo.visible = !b.tunnelState && !b.saucerState;
         slot.halo.position.set(to3X(b.x), 1.4, b.y);
@@ -2063,6 +2198,33 @@ export class Renderer {
       this.lookZ + camDist * Math.sin(TILT_RAD) + shakeZ
     );
     this.camera.lookAt(shakeX * 0.4, 0, this.lookZ + shakeZ * 0.4);
+
+    // FOV punch on climbs & shatters
+    const targetFov = FOV_DEG + this.fovKick;
+    if (Math.abs(targetFov - this.camera.fov) > 0.01) {
+      this.camera.fov = targetFov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    // Sunbeam surge + gentle breathing on big events
+    const beamOp = 0.062 + this.beamBoost * 0.085;
+    for (const sb of this.dyn.sunbeams) {
+      sb.mat.opacity = beamOp + 0.010 * Math.sin(t * 0.8 + sb.phase);
+    }
+    this.sunLight.intensity = 2.3 + this.beamBoost * 0.55;
+    this.tierGlowLight.intensity = 1.9 + this.beamBoost * 2.4;
+
+    // Game-start sunbeam sweep travelling up the tower
+    if (this.sweepMesh) {
+      if (this.sweepT > 0) {
+        const prog = 1 - this.sweepT / this.sweepDur;
+        this.sweepMesh.visible = true;
+        this.sweepMesh.position.set(-20, 130, this.lookZ - 620 + prog * 2100);
+        this.sweepMesh.material.opacity = Math.sin(prog * Math.PI) * 0.15;
+      } else {
+        this.sweepMesh.visible = false;
+      }
+    }
 
     // Track directional sun + rim + tier light to current camera slice
     this.sunLight.position.set(160, 820, this.lookZ - 260);

@@ -324,7 +324,7 @@ export class PhysicsWorld {
         if (newTier >= 2) {
           const saver = this.saverByTier.get(newTier);
           if (saver) {
-            saver.timer = 6.0;
+            saver.timer = 9.0;
             saver.active = true;
           }
         }
@@ -377,7 +377,7 @@ export class PhysicsWorld {
       const active = f.side === 'left' ? this.leftActive : this.rightActive;
       f.targetAngle = active ? f.activeAngle : f.restAngle;
       const diff = f.targetAngle - f.angle;
-      const rate = active ? 27 : 16;
+      const rate = active ? 31 : 17;
       const maxDelta = rate * subDt;
       if (Math.abs(diff) <= maxDelta) {
         f.omega = diff / subDt;
@@ -628,18 +628,18 @@ export class PhysicsWorld {
     if (nearTier < 10) {
       const b = this.barrierByTier.get(nearTier);
       const top = (10 - nearTier) * TIER_H;
-      if (b && b.broken && Math.abs(ball.x - PLAYFIELD_CX) < 58 && ball.y > top - 150 && ball.y < top + 70 && ball.vy < -140) {
-        ball.vx += (PLAYFIELD_CX - ball.x) * 5.2 * subDt;
-        ball.vy -= 1420 * subDt;
+      if (b && b.broken && Math.abs(ball.x - PLAYFIELD_CX) < 105 && ball.y > top - 200 && ball.y < top + 100 && ball.vy < -55) {
+        ball.vx += (PLAYFIELD_CX - ball.x) * 6.5 * subDt;
+        ball.vy -= 1850 * subDt;
       }
     }
     if (nearTier >= 2) {
       const prevTier = nearTier - 1;
       const bPrev = this.barrierByTier.get(prevTier);
       const seamY = (10 - prevTier) * TIER_H;
-      if (bPrev && bPrev.broken && Math.abs(ball.x - PLAYFIELD_CX) < 58 && ball.y > seamY - 155 && ball.y < seamY + 50 && ball.vy < -140) {
-        ball.vx += (PLAYFIELD_CX - ball.x) * 5.2 * subDt;
-        ball.vy -= 1420 * subDt;
+      if (bPrev && bPrev.broken && Math.abs(ball.x - PLAYFIELD_CX) < 105 && ball.y > seamY - 200 && ball.y < seamY + 95 && ball.vy < -55) {
+        ball.vx += (PLAYFIELD_CX - ball.x) * 6.5 * subDt;
+        ball.vy -= 1850 * subDt;
       }
     }
 
@@ -982,9 +982,9 @@ export class PhysicsWorld {
     for (const ramp of this.m.ramps) {
       if (ramp.tier < minT || ramp.tier > maxT || ball.rampCooldown > 0) continue;
       const d = Math.hypot(ball.x - ramp.entry.x, ball.y - ramp.entry.y);
-      if (d < ramp.entry.r + 4) {
+      if (d < ramp.entry.r + 18) {
         const forward = ball.vx * ramp.dirX + ball.vy * ramp.dirY;
-        if (forward < 135) continue;
+        if (forward < 105) continue;
 
         const reqBar = ramp.requiresBarrier ? this.barrierByTier.get(ramp.requiresBarrier) : null;
         const div = ramp.diverterId ? this.diverterById.get(ramp.diverterId) : null;
@@ -1013,7 +1013,7 @@ export class PhysicsWorld {
           ramp,
           spline: isOpen ? ramp.exitSplineOpen : ramp.spline,
           s: 0,
-          speed: Math.max(isOpen ? 920 : 840, forward * 0.95),
+          speed: Math.max(isOpen ? 1100 : 980, forward * 1.0),
           open: isOpen,
           diverter: div,
           rejecting: false,
@@ -1064,6 +1064,7 @@ export class PhysicsWorld {
       this.cb.onBarrierShatter && this.cb.onBarrierShatter(bar, ball, fromAxe);
       return true;
     }
+    this.hitstop = Math.max(this.hitstop, 0.02);
     this.cb.onBarrierCrack && this.cb.onBarrierCrack(bar, ball);
     return false;
   }
@@ -1141,13 +1142,13 @@ export class PhysicsWorld {
       const rvn = rvx * nx + rvy * ny;
       if (rvn < 0) {
         const swinging = Math.abs(f.omega) > 1.5;
-        const rest = swinging ? 0.62 : 0.36;
+        const rest = swinging ? 0.68 : 0.38;
         ball.vx -= (1 + rest) * rvn * nx;
         ball.vy -= (1 + rest) * rvn * ny;
         if (swinging) {
           const upSign = (f.side === 'left' && f.omega < 0) || (f.side === 'right' && f.omega > 0);
           if (upSign) {
-            const kickBoost = 195 + c.u * 295;
+            const kickBoost = 255 + c.u * 375;
             ball.vx += nx * kickBoost * 0.55;
             ball.vy += ny * kickBoost;
           }

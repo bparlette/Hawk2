@@ -25,6 +25,8 @@ class Game {
     this.focusTierOverride = null;
     this.attractTime = 0;
     this.calloutTimer = 0;
+    this.slowmoT = 0;
+    this._lastBuzz = 0;
 
     this.keys = { left: false, right: false };
     this.touch = { left: false, right: false };
@@ -39,6 +41,19 @@ class Game {
     this.lastTs = performance.now();
     this.loop = this.loop.bind(this);
     requestAnimationFrame(this.loop);
+  }
+
+  buzz(pattern) {
+    try {
+      if (navigator.vibrate) navigator.vibrate(pattern);
+    } catch (_) { /* unsupported — tactile layer is optional */ }
+  }
+
+  buzzTiny() {
+    const now = performance.now();
+    if (now - this._lastBuzz < 90) return;
+    this._lastBuzz = now;
+    this.buzz(6);
   }
 
   advanceCombo(popupX = null, popupY = null) {
@@ -57,7 +72,7 @@ class Game {
       },
       onLaunch: (charge, ball) => {
         this.audio.playLaunch(charge);
-        this.ballSaverTimer = 9.0;
+        this.ballSaverTimer = 12.0;
         window.__SOLARIS_BALL_SAVE__ = true;
         this.renderer.spawnSparks(ball.x, ball.y + 8, '#fde047', 18, 220);
         this.showCallout('LAUNCHED INTO THE CATHEDRAL');
@@ -81,6 +96,7 @@ class Game {
         const pts = Math.round(b.score * this.multiplier);
         this.addScore(pts);
         this.audio.playBumper(b.tier, 1.0);
+        this.buzzTiny();
         this.renderer.spawnRing(b.x, b.y, b.r + 44, b.ring, 3.2);
         this.renderer.spawnSparks(ball.x, ball.y, b.ring, 10, 220);
         this.renderer.spawnPopup(b.x, b.y - 16, `+${pts}`, b.ring);
@@ -242,6 +258,12 @@ class Game {
         this.addScore(pts);
         this.renderer.spawnRing(ball.x, ball.y, 62, ramp.glow, 3);
         this.renderer.spawnSparks(ball.x, ball.y, ramp.glow, 18, 280);
+        if (isOpen && ramp.toTier > ramp.tier) {
+          this.audio.playClimb(ramp.toTier);
+          this.renderer.beamSurge(0.55);
+          this.renderer.spawnRisingStream(ball.x, ball.y + 30, ramp.glow, 14);
+          this.renderer.fovPunch(3.5);
+        }
       },
       onRampReject: (ramp, ball) => {
         this.renderer.spawnPopup(ball.x, ball.y - 14, 'WEAK SHOT', '#fda4af');
@@ -274,7 +296,11 @@ class Game {
         this.addScore(pts);
         this.audio.playBarrierCrack();
         this.renderer.addShake(4);
+        this.renderer.flashGate(bar.tier);
+        this.renderer.pulseEdge(bar.color);
+        this.renderer.spawnRing(PLAYFIELD_CX, bar.y, 92, bar.color, 3.2);
         this.renderer.spawnSparks(PLAYFIELD_CX, bar.y, bar.color, 18, 280);
+        this.buzz(12);
         this.renderer.spawnPopup(PLAYFIELD_CX, bar.y - 24, `SEAL ${bar.hp} HP LEFT`, '#fda4af');
         this.refreshHUD();
       },
@@ -282,8 +308,14 @@ class Game {
         const bonus = Math.round(3000 * bar.tier * this.multiplier);
         this.addScore(bonus);
         this.audio.playBarrierShatter();
+        this.slowmoT = 0.45;
         this.renderer.addShake(11);
+        this.renderer.beamSurge(1.0);
+        this.renderer.pulseEdge('#fde047');
+        this.renderer.flashGate(bar.tier);
         this.renderer.spawnShards(PLAYFIELD_CX, bar.y, bar.color, 34);
+        this.renderer.spawnConfetti(PLAYFIELD_CX, bar.y, [bar.color, '#fef08a', '#ffffff'], 22);
+        this.buzz([26, 45, 26]);
         this.renderer.spawnRing(PLAYFIELD_CX, bar.y, 130, '#ffffff', 4.5);
         this.renderer.spawnPopup(PLAYFIELD_CX, bar.y - 28, `+${bonus} SHATTERED!`, '#fef08a', true);
         this.showCallout(fromAxe ? 'BRIDGE AXED — GATE OPEN!' : `${bar.name.toUpperCase()} SHATTERED!`);
@@ -306,6 +338,10 @@ class Game {
           this.peakTier = newTier;
           const tierBonus = 2500 * newTier;
           this.addScore(tierBonus);
+          this.audio.playClimb(newTier);
+          this.renderer.beamSurge(0.7);
+          this.renderer.fovPunch(4.5);
+          this.renderer.spawnRisingStream(PLAYFIELD_CX, (11 - newTier) * 920, TIER_THEMES[newTier - 1].palette.primary, 18);
           this.showCallout(`TIER ${newTier}: ${TIER_THEMES[newTier - 1].name.toUpperCase()}`);
           if (newTier === 10 && prevPeak < 10) {
             this.audio.playJackpotFanfare();
@@ -350,6 +386,8 @@ class Game {
     this.physics.spawnBonusBall(PLAYFIELD_CX, topT + 260, -240, -320);
     this.addScore(8000);
     this.audio.playJackpotFanfare();
+    this.renderer.beamSurge(0.8);
+    this.renderer.spawnConfetti(PLAYFIELD_CX, topT + 460, ['#fde047', '#38bdf8', '#fb7185', '#34d399'], 26);
     this.renderer.addShake(8);
     this.renderer.spawnRing(PLAYFIELD_CX, topT + 460, 150, '#fbbf24', 4);
     this.showCallout('ROTUNDA 2-BALL MULTIBALL!');
@@ -365,6 +403,8 @@ class Game {
     }
     this.addScore(20000);
     this.audio.playJackpotFanfare();
+    this.renderer.beamSurge(1.0);
+    this.renderer.spawnConfetti(PLAYFIELD_CX, top10 + 325, ['#fde047', '#38bdf8', '#fb7185', '#34d399'], 30);
     this.renderer.addShake(11);
     this.renderer.spawnRing(PLAYFIELD_CX, top10 + 325, 180, '#fde047', 4.5);
     this.showCallout('SOLSTICE CROWN 3-BALL MULTIBALL!');
@@ -373,6 +413,11 @@ class Game {
 
   addScore(pts) {
     this.score += pts;
+    const str = this.score.toLocaleString();
+    const a = document.getElementById('ui-score');
+    if (a) a.textContent = str;
+    const b = document.getElementById('hud-score');
+    if (b) b.textContent = str;
   }
 
   showCallout(msg) {
@@ -511,8 +556,10 @@ class Game {
     this.crownHits = 0;
     this.multiballTriggered = false;
     this.focusTierOverride = null;
+    this.slowmoT = 0;
 
     this.physics.spawnBallOnPlunger(true);
+    this.renderer.startSweep();
     this.renderer.updateCamera(0.016, 'playing', 0, 1);
 
     document.getElementById('overlay').classList.remove('visible');
@@ -628,7 +675,15 @@ class Game {
         left: this.keys.left || this.touch.left,
         right: this.keys.right || this.touch.right,
       });
-      this.physics.step(dt);
+      if (this.slowmoT > 0) this.slowmoT = Math.max(0, this.slowmoT - dt);
+      this.physics.step(dt * (this.slowmoT > 0 ? 0.3 : 1));
+      let rollSpeed = 0;
+      for (const b of this.physics.balls) {
+        if (!b.rampState && !b.wireformState && !b.tunnelState && !b.saucerState && !b.inPlunger) {
+          rollSpeed = Math.max(rollSpeed, Math.hypot(b.vx, b.vy));
+        }
+      }
+      this.audio.updateRoll(rollSpeed);
     } else if (this.mode === 'attract') {
       this.attractTime += dt;
       this.physics.time += dt;
@@ -672,6 +727,7 @@ class Game {
         inTunnel: !!b0.tunnelState,
       } : null,
       barriers,
+      audioStats: this.audio.stats ? { ...this.audio.stats } : null,
     };
   }
 }
