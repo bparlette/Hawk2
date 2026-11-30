@@ -81,6 +81,7 @@
 <script type="module">
 import * as THREE from 'three';
 import { TouchController } from './gptouch.js';
+import { buildPerson, poseIdle, poseWalk, poseWave } from './people.js';
 
 const Q = new URLSearchParams(location.search);
 const $ = (s) => document.querySelector(s);
@@ -296,44 +297,67 @@ function layoutCars(){
   });
 }
 
-/* ================= Pedestrians ================= */
+/* ================= Pedestrians — house rigged figures =================
+   The crowd is built from games/shared/people.js (Figure Factory / rigkit
+   method): primitive meshes on NAMED PIVOTS, characters as DATA ROWS,
+   procedural pose programs — local copy in ./people.js with crowd-scale
+   geometry sharing. Walk/idle/wave use people.js' own pose programs;
+   seated-eating, phone, startle and the knockdown flop are pose programs
+   written here against the same pivots (hips, chest, head, shoulderL/R,
+   elbowL/R, hipL/R, ankleL/R) — knees/elbows bend, nothing is a rotated box. */
 const PED_N = 210;
-const pedGeoTorso = new THREE.BoxGeometry(0.35,0.54,0.21);
-const pedGeoHead  = new THREE.SphereGeometry(0.115, 8, 6);
-const pedGeoLimb  = new THREE.BoxGeometry(0.095,0.52,0.095); pedGeoLimb.translate(0,-0.24,0);
-const pedGeoArm   = new THREE.BoxGeometry(0.08,0.46,0.08);   pedGeoArm.translate(0,-0.2,0);
-const skinMats = [0xf1c27d,0xe0ac69,0xc68642,0x8d5524,0xffdbac,0x6b4226].map(c=>new THREE.MeshLambertMaterial({ color:c }));
-const shirtMats = [0xd94f4f,0x4f7ad9,0x4fd97a,0xd9c84f,0x9a4fd9,0x4fd9d0,0xe8e4da,0xd94f9e,0x5b4a8a,0xff8a5b,0x2e7a4f,0xf2f2f2].map(c=>new THREE.MeshLambertMaterial({ color:c }));
-const pantsMats = [0x2a3a5e,0x1c1c22,0x4a3a2a,0x5e2a3a,0x3a5e2a,0x6e6e7a].map(c=>new THREE.MeshLambertMaterial({ color:c }));
-const hairMats  = [0x14100c,0x3a2410,0x6e4a1e,0xb08a4a,0xd8d3e8,0x8a2432].map(c=>new THREE.MeshLambertMaterial({ color:c }));
-
-function buildPedFigure(){
-  const g = new THREE.Group();
-  const hips = new THREE.Group(); hips.position.y = 0.86; g.add(hips);
-  const torso = new THREE.Mesh(pedGeoTorso, pick(shirtMats)); torso.position.y = 0.3; hips.add(torso);
-  const headG = new THREE.Group(); headG.position.y = 0.62; hips.add(headG);
-  const head = new THREE.Mesh(pedGeoHead, pick(skinMats)); head.position.y = 0.1; headG.add(head);
-  const hair = new THREE.Mesh(pedGeoHead, pick(hairMats)); hair.position.y = 0.145; hair.scale.set(1.02,0.82,1.02); headG.add(hair);
-  const armL = new THREE.Group(), armR = new THREE.Group();
-  armL.position.set(-0.22, 0.52, 0); armR.position.set(0.22, 0.52, 0);
-  const armLm = new THREE.Mesh(pedGeoArm, torso.material); armL.add(armLm);
-  const armRm = new THREE.Mesh(pedGeoArm, torso.material); armR.add(armRm);
-  hips.add(armL, armR);
-  const legL = new THREE.Group(), legR = new THREE.Group();
-  legL.position.set(-0.1, 0.02, 0); legR.position.set(0.1, 0.02, 0);
-  legL.add(new THREE.Mesh(pedGeoLimb, pick(pantsMats)));
-  legR.add(new THREE.Mesh(pedGeoLimb, legL.children[0].material));
-  g.add(legL, legR);
-  g.scale.setScalar(rr(0.92,1.07));
-  return { g, hips, headG, armL, armR, legL, legR };
+/* 18 distinct data-row characters: different skin, shirt (some striped),
+   pants, hair (short/long/bald), hats (cap/brim/beanie) and shoes. */
+const ROSTER = [
+  { skin:0xf1c27d, shirt:0xd94f4f, pants:0x2a3a5e, hair:0x14100c, hairStyle:'short', shoes:0x232327 },
+  { skin:0x8d5524, shirt:0xe8e4da, pants:0x1c1c22, hair:0x14100c, hairStyle:'long',  shoes:0x5e2a3a },
+  { skin:0xc68642, shirt:0x4f7ad9, pants:0x4a3a2a, hair:0x241a12, hairStyle:'short', hat:'cap',    hatColor:0xd94f4f, shoes:0xf2f2f2 },
+  { skin:0xe0ac69, shirt:0x4fd97a, pants:0x2a3a5e, hair:0x6e4a1e, hairStyle:'short', stripe:0xf2f2f2, shoes:0x232327 },
+  { skin:0xffdbac, shirt:0x9a4fd9, pants:0x5e2a3a, hair:0xb08a4a, hairStyle:'long',  shoes:0x8a2432 },
+  { skin:0x6b4226, shirt:0xffd94d, pants:0x3a5e2a, hair:0x14100c, hairStyle:'short', hat:'beanie', hatColor:0x24507a, shoes:0x1c1c22 },
+  { skin:0xf1c27d, shirt:0x2e7a4f, pants:0x6e6e7a, hair:0x3a2410, hairStyle:'bald',  shoes:0x4a3a2a },
+  { skin:0xc68642, shirt:0xff8a5b, pants:0x2a3a5e, hair:0x241a12, hairStyle:'short', hat:'brim',   hatColor:0xd9c88a, shoes:0x232327 },
+  { skin:0x8d5524, shirt:0x4fd9d0, pants:0x1c1c22, hair:0x8a2432, hairStyle:'long',  shoes:0xf2f2f2 },
+  { skin:0xe0ac69, shirt:0x24304a, pants:0x4a3a2a, hair:0x14100c, hairStyle:'short', hat:'cap',    hatColor:0x2e7a4f, stripe:0xffd94d, shoes:0x232327 },
+  { skin:0xffdbac, shirt:0xd94f9e, pants:0x2a3a5e, hair:0xd8d3e8, hairStyle:'short', shoes:0x5b4a8a },
+  { skin:0x6b4226, shirt:0xf2f2f2, pants:0x5e2a3a, hair:0x14100c, hairStyle:'short', stripe:0xd94f4f, shoes:0x8a2432 },
+  { skin:0xc68642, shirt:0x5b4a8a, pants:0x1c1c22, hair:0x241a12, hairStyle:'short', hat:'beanie', hatColor:0x8a2432, shoes:0x232327 },
+  { skin:0xf1c27d, shirt:0x7a5a1e, pants:0x3a5e2a, hair:0x6e4a1e, hairStyle:'long',  shoes:0x3a5e2a },
+  { skin:0x8d5524, shirt:0xb03030, pants:0x6e6e7a, hair:0x14100c, hairStyle:'bald',  stripe:0xf2f2f2, shoes:0x1c1c22 },
+  { skin:0xe0ac69, shirt:0x4f7ad9, pants:0x2a3a5e, hair:0x3a2410, hairStyle:'short', hat:'cap',    hatColor:0x14100c, shoes:0xd94f4f },
+  { skin:0xffdbac, shirt:0x2a3a5e, pants:0x4a3a2a, hair:0x14100c, hairStyle:'long',  hat:'brim',   hatColor:0x5b4a8a, shoes:0x232327 },
+  { skin:0xc68642, shirt:0xd9c84f, pants:0x1c1c22, hair:0x3a2410, hairStyle:'short', stripe:0x24304a, shoes:0x4a3a2a },
+];
+/* shuffled deck: neighbours in the crowd are never the same character twice */
+const rowDeck = [];
+function nextRow(){
+  if (!rowDeck.length) {
+    for (let i=0;i<ROSTER.length;i++) rowDeck.push(i);
+    for (let i=rowDeck.length-1;i>0;i--) { const j = Math.floor(rnd()*(i+1)); const t = rowDeck[i]; rowDeck[i]=rowDeck[j]; rowDeck[j]=t; }
+  }
+  return ROSTER[rowDeck.pop()];
+}
+function resetJoints(J){
+  J.hips.rotation.set(0,0,0); J.chest.rotation.set(0,0,0); J.head.rotation.set(0,0,0);
+  J.shoulderL.rotation.set(0,0,0.07); J.shoulderR.rotation.set(0,0,-0.07);
+  J.elbowL.rotation.set(0,0,0); J.elbowR.rotation.set(0,0,0);
+  J.hipL.rotation.set(0,0,0); J.hipR.rotation.set(0,0,0);
+  J.ankleL.rotation.set(0,0,0); J.ankleR.rotation.set(0,0,0);
 }
 
 const peds = [];
 function makePed(){
-  const f = buildPedFigure();
-  scene.add(f.g);
-  const p = { ...f, state:'walk', x:0, z:0, vx:0, vz:0, vy:0, dir:1, speed:1,
-    phase: rr(0,6.28), downT:0, flopKind:0, spin:0, seat:null, home:null, startleT:0, rotX:0 };
+  const row = nextRow();
+  const person = buildPerson(row);
+  const sc = rr(0.92, 1.06);
+  person.group.scale.setScalar(sc);
+  scene.add(person.group);
+  const p = { person, g: person.group, J: person.joints, row, scale: sc,
+    state:'walk', x:0, z:0, vx:0, vz:0, vy:0, dir:1, speed:1,
+    phase: rr(0,6.28), downT:0, downDur:2.6, gettingUp:false, flopKind:0, spin:0,
+    seat:null, startleT:0, rotX:0,
+    eatSide: rnd()<0.5?'L':'R', eatKind: rnd()<0.7?'eat':'chat',
+    idleKind: rnd()<0.30 ? 'phone' : (rnd()<0.10 ? 'wave' : 'idle'), flop:null };
   peds.push(p); return p;
 }
 for (let i=0;i<PED_N;i++) makePed();
@@ -355,10 +379,9 @@ function findSeat(zMin, zMax){
 }
 function spawnPed(p, riderZ, initial=false){
   freeSeat(p);
-  p.state='walk'; p.downT=0; p.rotX=0; p.vx=0; p.vz=0; p.vy=0; p.startleT=0;
-  p.g.rotation.set(0,0,0); p.hips.position.y=0.86; p.hips.rotation.set(0,0,0);
-  p.legL.rotation.set(0,0,0); p.legR.rotation.set(0,0,0);
-  p.armL.rotation.set(0,0,0); p.armR.rotation.set(0,0,0);
+  p.state='walk'; p.downT=0; p.gettingUp=false; p.rotX=0; p.vx=0; p.vz=0; p.vy=0; p.startleT=0; p.flop=null;
+  p.g.rotation.set(0,0,0); p.g.position.y = 0; p.g.visible = true;
+  resetJoints(p.J);
   const zAhead = initial ? riderZ - rr(6, 260) : riderZ - rr(150, 265);
   const roll = rnd();
   if (roll < 0.20) {
@@ -368,9 +391,6 @@ function spawnPed(p, riderZ, initial=false){
       p.x = found.cafe.position.x + found.table.position.x + found.seat.dx;
       p.z = found.wz;
       p.g.rotation.y = found.seat.face; // face the table
-      p.hips.position.y = 0.52;
-      p.legL.rotation.x = -1.45; p.legR.rotation.x = -1.45;
-      p.armL.rotation.x = -0.7; p.armR.rotation.x = -0.7;
       p.g.position.set(p.x, 0, p.z);
       return;
     }
@@ -399,84 +419,144 @@ function spawnPed(p, riderZ, initial=false){
 function knockDown(p, power, fromX){
   if (p.state==='down') return false;
   freeSeat(p);
-  p.hips.position.y = 0.86;
-  p.state='down'; p.downT = 0; p.flopKind = power>1 ? 1 : 0;
+  p.state='down'; p.downT = 0; p.gettingUp = false; p.downDur = rr(2.3, 3.4);
+  p.flopKind = power>1 ? 1 : 0;
   const away = p.x < fromX ? -1 : 1;
   p.vx = away * (power>1 ? rr(2.6,4.6) : rr(0.7,1.6));
   p.vz = power>1 ? rr(-1.2,0.6) : rr(-0.4,0.4);
   p.vy = power>1 ? rr(2.0,3.2) : rr(0.4,1.0);
   p.spin = rr(-3.4,3.4) * (power>1?1:0.4);
-  p.splayL = rr(0.7,2.4), p.splayR = rr(0.7,2.4);
+  /* flop pose targets — limbs splayed through the pivots, rolled per victim */
+  p.flop = {
+    shLx: rr(-0.7,0.5), shLz:  rr(0.9,2.3), shRx: rr(-0.7,0.5), shRz: -rr(0.9,2.3),
+    elLx: rr(-1.3,-0.2), elRx: rr(-1.3,-0.2),
+    hipLx: rr(-0.55,0.75), hipRx: rr(-0.65,0.55), hipLz: rr(0.08,0.34), hipRz: -rr(0.08,0.34),
+    headY: rr(-0.65,0.65), headX: rr(-0.15,0.3),
+  };
   return true;
+}
+/* seated diner pose program: legs forward on the chair (hip pivots), shoes
+   flat (ankle pivots), one elbow pumping fork-to-mouth, head nodding along */
+function poseEat(p, dt){
+  p.phase += dt * 2.1;
+  const J = p.J, s = Math.sin(p.phase);
+  J.hips.rotation.set(0,0,0);
+  J.hipL.rotation.set(-1.52, 0, 0.04); J.hipR.rotation.set(-1.52, 0, -0.04);
+  J.ankleL.rotation.x = 1.38; J.ankleR.rotation.x = 1.38;
+  J.chest.rotation.set(0.14 + Math.sin(p.phase*0.5)*0.02, 0, 0);
+  const side = p.eatSide, oth = side==='L' ? 'R' : 'L', sz = side==='L' ? 1 : -1, oz = -sz;
+  if (p.eatKind === 'eat') {
+    J.head.rotation.set(0.10 + Math.max(0,s)*0.08, Math.sin(p.phase*0.23)*0.13, 0);
+    J['shoulder'+side].rotation.set(-0.52, 0, sz*0.10);
+    J['elbow'+side].rotation.x = -1.48 + s*0.44;                    // fork to mouth, and back
+    J['shoulder'+oth].rotation.set(-0.48, 0, oz*0.07);
+    J['elbow'+oth].rotation.x = -0.95 + Math.sin(p.phase*0.5)*0.05; // forearm rests on the table
+  } else { // chat: both forearms up, gesturing, head turning between friends
+    J.head.rotation.set(0.05, Math.sin(p.phase*0.31)*0.32, 0);
+    J['shoulder'+side].rotation.set(-0.34, 0, sz*0.14);
+    J['elbow'+side].rotation.x = -0.85 + Math.sin(p.phase*0.7)*0.34;
+    J['shoulder'+oth].rotation.set(-0.40, 0, oz*0.10);
+    J['elbow'+oth].rotation.x = -1.05 + Math.sin(p.phase*0.53+1.7)*0.22;
+  }
+  p.g.position.y = 0.52 - 0.92 * p.scale;   // pelvis lands on the chair seat
 }
 function updatePed(p, dt, rider){
   const dz = p.z - rider.z;
+  p.g.visible = dz < 20 && dz > -80;        // crowd is pooled far, drawn near
   if (p.state !== 'sit' && dz > 22) { spawnPed(p, rider.z); return; }
   if (p.state === 'sit') {
-    // seated diner: gentle eating bob; recycle only when the café itself is far behind
-    p.phase += dt*2.2;
-    p.armR.rotation.x = -0.7 + Math.sin(p.phase)*0.28;   // fork to mouth
-    p.headG.rotation.x = 0.12 + Math.sin(p.phase*0.5)*0.06;
+    poseEat(p, dt);
+    p.g.position.x = p.x; p.g.position.z = p.z;
     if (dz > 26) spawnPed(p, rider.z);
     return;
   }
+  const J = p.J;
   if (p.state === 'down') {
     p.downT += dt;
-    // slide + tumble to the ground
-    p.x += p.vx*dt; p.z += p.vz*dt;
-    p.vx = damp(p.vx, 0, 4, dt); p.vz = damp(p.vz, 0, 4, dt);
-    const y = p.g.position.y;
-    if (y > 0 || p.vy > 0) { p.vy -= 12*dt; p.g.position.y = Math.max(0, y + p.vy*dt); }
-    const target = p.flopKind ? Math.PI/2 : -Math.PI/2;   // kicked: face-plant fwd, checked: fall back
-    p.rotX = damp(p.rotX, target, 7, dt);
-    p.g.rotation.x = p.rotX;
-    p.g.rotation.y += p.spin * dt * (p.downT < 0.4 ? 1 : 0.15);
-    p.hips.position.y = 0.86 - Math.abs(Math.sin(p.rotX))*0.62;
-    const sp = clamp(p.downT*4, 0, 1);
-    p.armL.rotation.z =  lerp(p.armL.rotation.z,  p.splayL, sp*0.3);
-    p.armR.rotation.z = -lerp(p.armR.rotation.z, -p.splayR, sp*0.3) * -1;
-    p.legL.rotation.x = lerp(p.legL.rotation.x, 0.5, sp*0.2);
-    p.legR.rotation.x = lerp(p.legR.rotation.x, -0.4, sp*0.2);
-    if (p.downT > rr(2.2,3.4) && dz < 14) {
-      // get back up (only while still plausibly on screen ahead)
-      p.state='stand'; p.rotX=0; p.g.rotation.x=0; p.hips.position.y=0.86;
-      p.armL.rotation.z=0; p.armR.rotation.z=0; p.g.position.y=0;
+    if (!p.gettingUp) {
+      // slide + tumble to the ground
+      p.x += p.vx*dt; p.z += p.vz*dt;
+      p.vx = damp(p.vx, 0, 4, dt); p.vz = damp(p.vz, 0, 4, dt);
+      const y = p.g.position.y;
+      if (y > 0 || p.vy > 0) { p.vy -= 12*dt; p.g.position.y = Math.max(0, y + p.vy*dt); }
+      const target = p.flopKind ? Math.PI/2 : -Math.PI/2;   // kicked: face-plant fwd, checked: fall back
+      p.rotX = damp(p.rotX, target, 7, dt);
+      p.g.rotation.y += p.spin * dt * (p.downT < 0.4 ? 1 : 0.15);
+      // limbs splay through the pivots as the body goes down (+ early flail)
+      const sp = clamp(p.downT*3.5, 0, 1), F = p.flop, fl = p.downT < 0.38 ? Math.sin(p.downT*34)*0.22*(1-sp) : 0;
+      J.shoulderL.rotation.x = lerp(J.shoulderL.rotation.x, F.shLx + fl, sp*0.4);
+      J.shoulderL.rotation.z = lerp(J.shoulderL.rotation.z, F.shLz, sp*0.4);
+      J.shoulderR.rotation.x = lerp(J.shoulderR.rotation.x, F.shRx - fl, sp*0.4);
+      J.shoulderR.rotation.z = lerp(J.shoulderR.rotation.z, F.shRz, sp*0.4);
+      J.elbowL.rotation.x = lerp(J.elbowL.rotation.x, F.elLx, sp*0.4);
+      J.elbowR.rotation.x = lerp(J.elbowR.rotation.x, F.elRx, sp*0.4);
+      J.hipL.rotation.x = lerp(J.hipL.rotation.x, F.hipLx, sp*0.35);
+      J.hipR.rotation.x = lerp(J.hipR.rotation.x, F.hipRx, sp*0.35);
+      J.hipL.rotation.z = lerp(J.hipL.rotation.z, F.hipLz, sp*0.35);
+      J.hipR.rotation.z = lerp(J.hipR.rotation.z, F.hipRz, sp*0.35);
+      J.head.rotation.y = lerp(J.head.rotation.y, F.headY, sp*0.3);
+      J.head.rotation.x = lerp(J.head.rotation.x, F.headX, sp*0.3);
+      if (p.downT > p.downDur && dz < 14) p.gettingUp = true;
+    } else {
+      // climb back up: untumble, limbs settle to neutral, then stand
+      p.rotX = damp(p.rotX, 0, 6, dt);
+      p.g.position.y = damp(p.g.position.y, 0, 6, dt);
+      J.shoulderL.rotation.z = damp(J.shoulderL.rotation.z, 0.07, 6, dt);
+      J.shoulderR.rotation.z = damp(J.shoulderR.rotation.z, -0.07, 6, dt);
+      J.shoulderL.rotation.x = damp(J.shoulderL.rotation.x, 0, 6, dt);
+      J.shoulderR.rotation.x = damp(J.shoulderR.rotation.x, 0, 6, dt);
+      J.elbowL.rotation.x = damp(J.elbowL.rotation.x, 0, 6, dt);
+      J.elbowR.rotation.x = damp(J.elbowR.rotation.x, 0, 6, dt);
+      J.hipL.rotation.x = damp(J.hipL.rotation.x, 0, 6, dt);
+      J.hipR.rotation.x = damp(J.hipR.rotation.x, 0, 6, dt);
+      J.hipL.rotation.z = damp(J.hipL.rotation.z, 0, 6, dt);
+      J.hipR.rotation.z = damp(J.hipR.rotation.z, 0, 6, dt);
+      J.head.rotation.set(damp(J.head.rotation.x,0,6,dt), damp(J.head.rotation.y,0,6,dt), 0);
+      if (Math.abs(p.rotX) < 0.05) {
+        p.state='stand'; p.rotX = 0; p.g.position.y = 0; resetJoints(J);
+      }
     }
+    p.g.rotation.x = p.rotX;
+    if (!p.gettingUp) p.g.position.y = Math.max(p.g.position.y, Math.abs(Math.sin(p.rotX))*0.13);
     p.g.position.x = p.x; p.g.position.z = p.z;
     return;
   }
   // startle reaction when the rider screams past or a neighbour drops
   if (p.startleT > 0) {
     p.startleT -= dt;
-    p.armL.rotation.z = 2.5; p.armR.rotation.z = -2.5;
+    J.shoulderL.rotation.z = 2.35; J.shoulderR.rotation.z = -2.35;   // arms up, through the pivots
+    J.elbowL.rotation.x = -0.35; J.elbowR.rotation.x = -0.35;
+    J.head.rotation.x = -0.14;
     p.x += (p.x < rider.x ? -1 : 1) * dt * 1.6;
     p.x = clamp(p.x, -9.4, 9.4);
-    p.g.position.set(p.x, 0, p.z);
-    if (p.startleT <= 0) { p.armL.rotation.z=0; p.armR.rotation.z=0; }
+    const hop = Math.max(0, Math.sin((0.55 - Math.max(0,p.startleT)) / 0.55 * Math.PI)) * 0.055;
+    p.g.position.set(p.x, hop, p.z);
+    if (p.startleT <= 0) { J.head.rotation.x = 0; p.g.position.y = 0; }
     return;
   }
   if (p.state === 'walk') {
-    p.phase += dt * p.speed * 3.6;
+    p.phase += dt * p.speed * 5.0;
     p.z += p.dir * p.speed * dt;
-    const sw = Math.sin(p.phase)*0.55;
-    p.legL.rotation.x = sw; p.legR.rotation.x = -sw;
-    p.armL.rotation.x = -sw*0.7; p.armR.rotation.x = sw*0.7;
-    p.hips.position.y = 0.86 + Math.abs(Math.sin(p.phase))*0.03;
-    p.g.position.set(p.x, 0, p.z);
+    poseWalk(p.person, p.phase);                    // house walk cycle (hips/shoulders/elbows)
+    p.g.position.x = p.x; p.g.position.z = p.z;      // poseWalk owns position.y (stride bob)
   } else if (p.state === 'cross') {
-    p.phase += dt * p.speed * 4.2;
+    p.phase += dt * p.speed * 5.6;
     p.x += p.vx*dt;
-    const sw = Math.sin(p.phase)*0.6;
-    p.legL.rotation.x = sw; p.legR.rotation.x = -sw;
-    p.armL.rotation.x = -sw*0.7; p.armR.rotation.x = sw*0.7;
-    p.g.position.set(p.x, 0, p.z);
+    poseWalk(p.person, p.phase);
+    p.g.position.x = p.x; p.g.position.z = p.z;
     if (Math.abs(p.x) > 10.5) spawnPed(p, rider.z);
   } else if (p.state === 'stand') {
-    p.phase += dt*1.4;
-    p.hips.rotation.z = Math.sin(p.phase)*0.03;
-    p.headG.rotation.y = Math.sin(p.phase*0.37)*0.5;
-    p.armL.rotation.x = Math.sin(p.phase)*0.06;
-    p.armR.rotation.x = -Math.sin(p.phase)*0.06;
+    p.phase += dt;
+    if (p.idleKind === 'wave' && (p.phase % 6) < 2.2) {
+      poseWave(p.person, p.phase);                  // a few venue standers wave at friends
+    } else {
+      poseIdle(p.person, p.phase);                   // breathing + look-around
+      if (p.idleKind === 'phone') {                  // head down, one hand up with the phone
+        J.head.rotation.x = 0.37;
+        J.shoulderR.rotation.x = -0.38; J.elbowR.rotation.x = -2.02;
+        J.elbowL.rotation.x = -0.22;
+      }
+    }
     p.g.position.set(p.x, 0, p.z);
   }
 }
@@ -832,6 +912,7 @@ function frame(){
     seated: peds.filter(p=>p.state==='sit').length,
     score:S.score, combo:S.combo, hits:S.hits, kicks:S.kicks,
     speed:+S.speed.toFixed(1), x:+S.x.toFixed(2), z:+S.z.toFixed(0), fps:fpsShown,
+    calls: renderer.info.render.calls, tris: Math.round(renderer.info.render.triangles/1000),
     crashT:+S.crashT.toFixed(2) };
   renderer.render(scene, camera);
 }
