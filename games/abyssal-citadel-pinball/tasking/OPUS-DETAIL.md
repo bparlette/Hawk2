@@ -30,3 +30,6 @@ DONE — per-direction what was built (methods/tools), climb + perf numbers befo
 
 ## Your entry
 Build in: games/abyssal-citadel-pinball-opus-detail/ (copy the baseline build as your starting point; your earlier homage entry stays untouched in games/abyssal-citadel-pinball-opus-homage/). Live URL will be https://bparlette.github.io/Hawk2/games/abyssal-citadel-pinball-opus-detail/
+
+## ADDENDUM (Nov 29, later) — READ THIS TOO
+Homage must READ — follow tasking/HOMAGE-READ.md in this same folder; it overrides the IP-scrub wording anywhere it conflicts in this file.
