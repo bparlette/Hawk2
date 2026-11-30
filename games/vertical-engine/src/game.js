@@ -381,6 +381,7 @@ class Game {
         this.renderer.spawnPopup(tun.exit.x, tun.exit.y - 22, `HATCH EJECT +${pts}`, '#fef08a', true);
       },
       onBarrierCrack: (bar) => {
+        if (G.quietGates) return;
         const pts = Math.round(750 * this.multiplier);
         this.addScore(pts);
         this.audio.playBarrierCrack();
@@ -875,7 +876,11 @@ class Game {
     document.getElementById('hud-tier-name').textContent = th.name;
 
     const barEl = document.getElementById('hud-barrier-state');
-    if (curT === 10) {
+    const gLabel = G.barrierLabel ? G.barrierLabel(this, curT) : null;
+    if (gLabel) {
+      barEl.textContent = gLabel;
+      barEl.classList.remove('sealed');
+    } else if (curT === 10) {
       barEl.textContent = `SOLSTICE CORE · ${this.crownHits}/4`;
       barEl.classList.remove('sealed');
     } else {
