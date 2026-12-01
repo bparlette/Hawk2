@@ -1,0 +1,1287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Kickle Cubicle — Pixel Arcade Edition</title>
+<style>
+  :root {
+    --panel: rgba(13, 22, 48, 0.85);
+    --accent: #5ce1ff;
+    --gold: #ffd84d;
+    --text: #eef6ff;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    position: fixed; inset: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    background: #05081a;
+    color: var(--text);
+    font-family: 'Courier New', Courier, monospace;
+  }
+  #backdrop {
+    position: fixed; inset: 0; z-index: 0;
+    background:
+      radial-gradient(ellipse 95% 42% at 50% -6%, rgba(92,225,255,0.30), rgba(92,225,255,0) 60%),
+      radial-gradient(ellipse 75% 34% at 50% 110%, rgba(43,140,255,0.24), rgba(43,140,255,0) 62%),
+      radial-gradient(circle at 16% 30%, rgba(126,212,255,0.12), rgba(126,212,255,0) 34%),
+      radial-gradient(circle at 85% 60%, rgba(255,117,151,0.08), rgba(255,117,151,0) 30%),
+      linear-gradient(180deg, #16295f 0%, #0a1434 46%, #05081a 100%);
+  }
+  #backdrop::before {
+    content: ''; position: absolute; inset: 0;
+    background-image:
+      radial-gradient(rgba(255,255,255,0.6) 1px, transparent 1.7px),
+      radial-gradient(rgba(160,225,255,0.45) 1px, transparent 1.7px);
+    background-size: 90px 90px, 143px 143px;
+    background-position: 12px 20px, 55px 70px;
+    opacity: 0.15;
+  }
+  #backdrop::after {
+    content: ''; position: absolute; inset: 0;
+    background-image: repeating-conic-gradient(rgba(255,255,255,0.028) 0% 25%, transparent 0% 50%);
+    background-size: 26px 26px;
+  }
+  #stageWrap {
+    position: fixed; inset: 0; z-index: 1;
+    display: flex; align-items: center; justify-content: center;
+  }
+  canvas#gameCanvas {
+    display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    background: #0a1433;
+    border: 3px solid rgba(92,225,255,0.38);
+    border-radius: 4px;
+    box-shadow: 0 0 0 2px rgba(4,8,24,0.9), 0 18px 60px rgba(0,0,0,0.75), 0 0 46px rgba(92,225,255,0.15);
+  }
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 1250;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 4px 10px;
+    padding: calc(6px + env(safe-area-inset-top)) 10px 10px;
+    background: linear-gradient(180deg, rgba(6,11,28,0.9), rgba(6,11,28,0.55) 75%, rgba(6,11,28,0));
+    pointer-events: none;
+  }
+  #hud .brand {
+    font-weight: 900; letter-spacing: 1px; font-size: 14px;
+    color: var(--accent); text-shadow: 2px 2px 0 #07122b;
+    white-space: nowrap;
+  }
+  .hud-stats { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; font-weight: 700; }
+  .stat {
+    display: flex; align-items: center; gap: 4px;
+    background: var(--panel); border: 1px solid rgba(92,225,255,0.35);
+    border-radius: 4px; padding: 2px 7px;
+  }
+  .stat-label { color: #8faae0; font-size: 10px; }
+  .stat-val { color: var(--gold); min-width: 20px; }
+  .toolbar { display: flex; gap: 5px; pointer-events: auto; }
+  button.px-btn {
+    background: rgba(24,42,92,0.92); color: #fff;
+    border: 2px solid rgba(110,160,255,0.75);
+    box-shadow: 0 3px 0 #0b132b;
+    min-width: 38px; height: 32px; padding: 2px 7px;
+    font-family: inherit; font-size: 13px; font-weight: 700;
+    border-radius: 5px; cursor: pointer;
+  }
+  button.px-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #0b132b; }
+  button.px-btn.active { background: #1e6080; border-color: var(--accent); }
+  .overlay {
+    position: fixed; inset: 0; z-index: 1300;
+    background:
+      radial-gradient(ellipse 80% 50% at 50% 38%, rgba(24,50,120,0.55), rgba(8,13,30,0) 70%),
+      rgba(7, 11, 27, 0.86);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 24px; gap: 14px;
+  }
+  .overlay.hidden { display: none; }
+  .overlay h1 {
+    margin: 0; font-size: clamp(26px, 7vw, 44px);
+    color: var(--accent);
+    text-shadow: 3px 3px 0 #182b6e, -2px -2px 0 #0b1536;
+    letter-spacing: 2px;
+  }
+  .overlay p { margin: 0; max-width: 460px; font-size: 14px; line-height: 1.55; color: #d5e6ff; }
+  .overlay p.hints { font-size: 12px; line-height: 1.7; color: #9eb7e8; }
+  .overlay p.hints b { color: var(--gold); }
+  .overlay .primary-btn {
+    background: linear-gradient(180deg, #32b5ff 0%, #1771cc 100%);
+    border: 3px solid #a8ebff;
+    color: #fff; font-family: inherit; font-weight: 900; font-size: 16px;
+    padding: 12px 26px; border-radius: 6px; cursor: pointer;
+    box-shadow: 0 4px 0 #0c3266;
+    letter-spacing: 1px;
+  }
+  .overlay .primary-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #0c3266; }
+</style>
+</head>
+<body>
+<div id="backdrop"></div>
+
+<div id="hud">
+  <div class="brand">❄️ KICKLE CUBICLE</div>
+  <div class="hud-stats">
+    <div class="stat"><span class="stat-label">STAGE</span><span class="stat-val" id="hudStage">1-1</span></div>
+    <div class="stat"><span class="stat-label">BAGS</span><span class="stat-val" id="hudBags">0/3</span></div>
+    <div class="stat"><span class="stat-label">SCORE</span><span class="stat-val" id="hudScore">00000</span></div>
+    <div class="stat"><span class="stat-label">LIVES</span><span class="stat-val" id="hudLives">3</span></div>
+    <div class="stat"><span class="stat-label">TIME</span><span class="stat-val" id="hudTime">120</span></div>
+  </div>
+  <div class="toolbar">
+    <button class="px-btn" id="btnRestartStage" title="Restart current stage (R)">↺</button>
+    <button class="px-btn" id="btnPause" title="Pause (P)">⏸</button>
+    <button class="px-btn active" id="btnSound" title="Toggle Sound">🔊</button>
+    <button class="px-btn" id="btnMusic" title="Toggle Music">🎵</button>
+  </div>
+</div>
+
+<div id="stageWrap">
+  <canvas id="gameCanvas" width="312" height="240"></canvas>
+</div>
+
+<div class="overlay" id="titleOverlay">
+  <h1>KICKLE CUBICLE</h1>
+  <p>Freeze roaming enemies with your icy breath, kick the ice cubes into the sea to build bridges, place ice pillars as stoppers, and gather every Dream Bag!</p>
+  <p class="hints">Drag anywhere on the left to move · <b>A</b> Freeze / Kick · <b>B</b> Ice Pillar<br>Keyboard: Arrows / WASD · Space freeze · X pillar · R reset · P pause</p>
+  <button class="primary-btn" id="btnStart">▶ START ADVENTURE</button>
+</div>
+
+<div class="overlay hidden" id="msgOverlay">
+  <h1 id="msgTitle">STAGE CLEAR!</h1>
+  <p id="msgSub">All Dream Bags collected!</p>
+  <button class="primary-btn" id="btnNext">CONTINUE</button>
+</div>
+
+<script type="module">
+  import { TouchController } from './gptouch.js';
+  window.__makeTouch = (opts) => new TouchController(opts);
+</script>
+
+<script>
+(() => {
+  'use strict';
+
+  const COLS = 13;
+  const ROWS = 10;
+  const TILE = 24;
+  const W = COLS * TILE; // 312
+  const H = ROWS * TILE; // 240
+
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+
+  const hudStage = document.getElementById('hudStage');
+  const hudBags = document.getElementById('hudBags');
+  const hudScore = document.getElementById('hudScore');
+  const hudLives = document.getElementById('hudLives');
+  const hudTime = document.getElementById('hudTime');
+  const titleOverlay = document.getElementById('titleOverlay');
+  const msgOverlay = document.getElementById('msgOverlay');
+  const msgTitle = document.getElementById('msgTitle');
+  const msgSub = document.getElementById('msgSub');
+  const btnStart = document.getElementById('btnStart');
+  const btnNext = document.getElementById('btnNext');
+  const btnRestartStage = document.getElementById('btnRestartStage');
+  const btnPause = document.getElementById('btnPause');
+  const btnSound = document.getElementById('btnSound');
+  const btnMusic = document.getElementById('btnMusic');
+
+  // --- Web Audio Retro Synth ---
+  let audioCtx = null;
+  let sfxOn = true;
+  let bgmOn = false;
+  let bgmTimer = null;
+  let bgmStep = 0;
+
+  function initAudio() {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        audioCtx = new AC();
+        try { // 1-sample silent buffer unlock (iOS gesture rule)
+          const buf = audioCtx.createBuffer(1, 1, 22050);
+          const src = audioCtx.createBufferSource();
+          src.buffer = buf; src.connect(audioCtx.destination); src.start(0);
+        } catch (e) {}
+      }
+    }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  function playTone(freq, dur, type = 'square', vol = 0.08, slideTo = null) {
+    if (!sfxOn || !audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), now + dur);
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + dur);
+  }
+
+  const SFX = {
+    breath() { playTone(620, 0.12, 'triangle', 0.09, 1180); },
+    freeze() { playTone(880, 0.07, 'square', 0.08, 1320); setTimeout(() => playTone(1320, 0.09, 'square', 0.07), 55); },
+    kick()   { playTone(220, 0.09, 'square', 0.1, 440); },
+    splash() { playTone(360, 0.14, 'triangle', 0.1, 140); setTimeout(() => playTone(520, 0.1, 'sine', 0.08, 780), 80); },
+    pillar() { playTone(440, 0.08, 'square', 0.07, 660); },
+    bag()    { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => playTone(f, 0.08, 'square', 0.08), i * 55)); },
+    squash() { playTone(480, 0.08, 'sawtooth', 0.08, 180); },
+    hurt()   { [320, 240, 160].forEach((f, i) => setTimeout(() => playTone(f, 0.12, 'sawtooth', 0.09), i * 90)); },
+    clear()  { [523, 659, 784, 659, 1047].forEach((f, i) => setTimeout(() => playTone(f, 0.12, 'square', 0.09), i * 95)); }
+  };
+
+  const BGM_NOTES = [523, 659, 784, 659, 587, 698, 880, 698, 523, 659, 784, 1047, 880, 784, 659, 587];
+  function startBgm() {
+    stopBgm();
+    if (!bgmOn) return;
+    bgmTimer = setInterval(() => {
+      if (!bgmOn || !audioCtx || state.mode !== 'play') return;
+      const n = BGM_NOTES[bgmStep % BGM_NOTES.length];
+      playTone(n, 0.13, 'triangle', 0.045);
+      if (bgmStep % 2 === 0) playTone(n / 2, 0.16, 'square', 0.02);
+      bgmStep++;
+    }, 200);
+  }
+  function stopBgm() {
+    if (bgmTimer) { clearInterval(bgmTimer); bgmTimer = null; }
+  }
+
+  // --- Pixel-Art Sprite Renderer Helper ---
+  function makeSprite(grid, palette, scale = 1) {
+    const h = grid.length;
+    const w = grid[0].length;
+    const c = document.createElement('canvas');
+    c.width = w * scale; c.height = h * scale;
+    const g = c.getContext('2d');
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const ch = grid[y][x];
+        if (ch === '.' || !palette[ch]) continue;
+        g.fillStyle = palette[ch];
+        g.fillRect(x * scale, y * scale, scale, scale);
+      }
+    }
+    return c;
+  }
+
+  // Kickle 16x16 pixel art (2 walk frames)
+  const KICKLE_PAL = {
+    'o': '#0c1836', // outline
+    'b': '#2b8cff', // parka blue
+    'B': '#1656b8', // parka dark
+    'l': '#7ed4ff', // parka highlight
+    'w': '#ffffff', // fur trim
+    's': '#ffe0c4', // skin
+    'r': '#ff7597', // rosy cheeks
+    'e': '#12182b', // eyes
+    'm': '#ff4466', // mittens/boots
+  };
+  const KICKLE_F1 = [
+    '.....oooooo.....',
+    '...oolllllboo...',
+    '..olllbbbbbbbo..',
+    '..olbwwwwwwbbo..',
+    '.olbwwsssswwbbo.',
+    '.olbwsesssewbbo.',
+    '.olbwsrsssrwbbo.',
+    '..olbwwwwwwbbo..',
+    '..oobbbbbbbboo..',
+    '.omobbbwwbbbom..',
+    '.omobbbwwbbbom..',
+    '..ooBBBBBBBBoo..',
+    '...oBBBBBBBBoo..',
+    '...oommo..oommo.',
+    '...oooo....oooo.',
+    '................'
+  ];
+  const KICKLE_F2 = [
+    '.....oooooo.....',
+    '...oolllllboo...',
+    '..olllbbbbbbbo..',
+    '..olbwwwwwwbbo..',
+    '.olbwwsssswwbbo.',
+    '.olbwsesssewbbo.',
+    '.olbwsrsssrwbbo.',
+    '..olbwwwwwwbbo..',
+    '..oobbbbbbbboo..',
+    '..mobbbwwbbbm...',
+    '..mobbbwwbbbm...',
+    '..ooBBBBBBBBoo..',
+    '...oBBBBBBBBoo..',
+    '....oommooommo..',
+    '....oooo.oooo...',
+    '................'
+  ];
+
+  // Noggle (pink round monster) 16x16
+  const NOGGLE_PAL = {
+    'o': '#240b2e', 'p': '#ff66b2', 'P': '#cc2e7c', 'l': '#ffb3da',
+    'w': '#ffffff', 'e': '#14081a', 'f': '#ffaa33'
+  };
+  const NOGGLE_F1 = [
+    '....oooooooo....',
+    '..oolllpppppoo..',
+    '.oollpppppppppo.',
+    '.olppwwppwwpppo.',
+    '.opppweppwepppo.',
+    '.opppwwppwwpppo.',
+    '.opppppppppppPo.',
+    '.oppppwwwwpppPo.',
+    '.oPpppwwwwppPPo.',
+    '..oPPppppppPPo..',
+    '...oPPPPPPPPo...',
+    '...ooffoooffoo..',
+    '..oofffoofffoo..',
+    '..oooo...oooo...',
+    '................',
+    '................'
+  ];
+  const NOGGLE_F2 = [
+    '................',
+    '....oooooooo....',
+    '..oolllpppppoo..',
+    '.oollpppppppppo.',
+    '.olppwwppwwpppo.',
+    '.opppweppwepppo.',
+    '.opppwwppwwpppo.',
+    '.opppppppppppPo.',
+    '.oppppwwwwpppPo.',
+    '.oPpppwwwwppPPo.',
+    '..oPPPPPPPPPPo..',
+    '...oooffoffoo...',
+    '...oofffofffoo...',
+    '...oooo..oooo...',
+    '................',
+    '................'
+  ];
+
+  // Rocky (armored teal/orange spiky walker) 16x16
+  const ROCKY_PAL = {
+    'o': '#12182b', 'g': '#35d49a', 'G': '#168764', 'l': '#9affda',
+    'y': '#ffd84d', 'r': '#ff4d4d', 'w': '#ffffff', 'e': '#101018'
+  };
+  const ROCKY_F1 = [
+    '......oooo......',
+    '....ooyyyyoo....',
+    '..oollggggggoo..',
+    '.oolggggggggggo.',
+    '.oygwwggggwwgyo.',
+    '.oggweGGGGewggo.',
+    '.ogggggggggggGo.',
+    '.oGgggrrrrgggGo.',
+    '.oGGggggggggGGo.',
+    '..oGGGGGGGGGGoo.',
+    '...oooyyoooyyoo.',
+    '..ooyyyo..ooyyyo',
+    '..oooo......oooo',
+    '................',
+    '................',
+    '................'
+  ];
+
+  // Dream Bag 16x16
+  const BAG_PAL = {
+    'o': '#301018', 'r': '#ff4466', 'R': '#bd1b42', 'l': '#ff99ad',
+    'y': '#ffd84d', 'Y': '#d99b00', 'w': '#ffffff'
+  };
+  const BAG_SPR = [
+    '.....oooooo.....',
+    '....ooyyyyoo....',
+    '.....oYYYYo.....',
+    '....oorrrroo....',
+    '...oollrrrRRo...',
+    '..oolrrrrrrRRo..',
+    '..olrrwrrrrRRo..',
+    '..orrrwrrrrRRo..',
+    '..orrrrrrrrrRo..',
+    '..orrrryyrrrRo..',
+    '..oRrrryyrrRRo..',
+    '..oRRrrrrrrRRo..',
+    '...oRRRRRRRRo...',
+    '....oooooooo....',
+    '................',
+    '................'
+  ];
+
+  const SPRITES = {
+    kickle: [makeSprite(KICKLE_F1, KICKLE_PAL), makeSprite(KICKLE_F2, KICKLE_PAL)],
+    noggle: [makeSprite(NOGGLE_F1, NOGGLE_PAL), makeSprite(NOGGLE_F2, NOGGLE_PAL)],
+    rocky:  [makeSprite(ROCKY_F1, ROCKY_PAL)],
+    bag:    makeSprite(BAG_SPR, BAG_PAL)
+  };
+
+  // --- 5 Handcrafted, Verified-Solvable Stages ---
+  // Legend: W=water, .=floor, #=wall, B=dream bag, P=player, E=noggle, R=rocky
+  const STAGES = [
+    {
+      name: '1-1 GARDEN LAND',
+      theme: { floor1: '#d9f6ff', floor2: '#bfe9fa', edge: '#75bde0', wall1: '#3cb371', wall2: '#227a4b', water1: '#1555b5', water2: '#1f6bd6' },
+      time: 120,
+      map: [
+        'WWWWWWWWWWWWW',
+        'W.....WW....W',
+        'W.P.E.WW..B.W',
+        'W.....WW....W',
+        'W..#..WW....W',
+        'W..B..WW..B.W',
+        'W.....WW....W',
+        'W...E.WW....W',
+        'W.....WW....W',
+        'WWWWWWWWWWWWW',
+      ]
+    },
+    {
+      name: '1-2 PILLAR STOP',
+      theme: { floor1: '#e0f8ff', floor2: '#c4ecfc', edge: '#6cb8db', wall1: '#49a868', wall2: '#256e3f', water1: '#114da8', water2: '#1d64cc' },
+      time: 140,
+      map: [
+        'WWWWWWWWWWWWW',
+        'WWWW..B..WWWW',
+        'WWWW..W..WWWW',
+        'W...........W',
+        'W.P...#...E.W',
+        'W...........W',
+        'W..E.....#..W',
+        'W......WW.B.W',
+        'W..B...WW...W',
+        'WWWWWWWWWWWWW',
+      ]
+    },
+    {
+      name: '2-1 FRUIT LAND',
+      theme: { floor1: '#fff1d9', floor2: '#ffe1b5', edge: '#e0a960', wall1: '#d94e67', wall2: '#94253d', water1: '#176c9c', water2: '#2387bd' },
+      time: 150,
+      map: [
+        'WWWWWWWWWWWWW',
+        'W.B.W...W.B.W',
+        'W...W...W...W',
+        'WWWWW...WWWWW',
+        'W...E.P.R...W',
+        'W.....#.....W',
+        'WWWWW...WWWWW',
+        'W...W.E.W...W',
+        'W.B.W...W.B.W',
+        'WWWWWWWWWWWWW',
+      ]
+    },
+    {
+      name: '3-1 TOY LAND',
+      theme: { floor1: '#f0e6ff', floor2: '#dccaff', edge: '#a082db', wall1: '#e87c38', wall2: '#ad4f17', water1: '#23429c', water2: '#3358bd' },
+      time: 160,
+      map: [
+        'WWWWWWWWWWWWW',
+        'W.....WW..B.W',
+        'W.P.#.WW....W',
+        'W..E..WW..#.W',
+        'W.....WW....W',
+        'W.#...WW.B..W',
+        'W..R..WW....W',
+        'W...E.WW..B.W',
+        'W..B..WW....W',
+        'WWWWWWWWWWWWW',
+      ]
+    },
+    {
+      name: '4-1 ICE CASTLE',
+      theme: { floor1: '#e3f0ff', floor2: '#c5deff', edge: '#6d99e0', wall1: '#6972c7', wall2: '#3c438a', water1: '#0e286e', water2: '#1a3f9c' },
+      time: 180,
+      map: [
+        'WWWWWWWWWWWWW',
+        'W.B..WWW..B.W',
+        'W....WWW....W',
+        'WWW.W...W.WWW',
+        'W...E.P.R...W',
+        'W..#.....#..W',
+        'W...R...E...W',
+        'WWW..WWW..WWW',
+        'W.B..W.W..B.W',
+        'WWWWWWWWWWWWW',
+      ]
+    }
+  ];
+
+  // --- Game State ---
+  const state = {
+    mode: 'title', // title | play | paused | clear | gameover | victory
+    stageIdx: 0,
+    score: 0,
+    lives: 3,
+    timeLeft: 120,
+    timeAccum: 0,
+    grid: [], // 'W','.', '#', 'I' (ice bridge), 'L' (ice pillar)
+    bags: [],
+    bagsTotal: 0,
+    player: null,
+    enemies: [],
+    cubes: [],
+    spawners: [],
+    particles: [],
+    breaths: [],
+    tick: 0,
+    invuln: 0
+  };
+
+  const DIRS = {
+    up:    { dx: 0, dy: -1 },
+    down:  { dx: 0, dy: 1 },
+    left:  { dx: -1, dy: 0 },
+    right: { dx: 1, dy: 0 }
+  };
+
+  function loadStage(idx) {
+    state.stageIdx = idx;
+    const def = STAGES[idx];
+    state.timeLeft = def.time;
+    state.timeAccum = 0;
+    state.grid = [];
+    state.bags = [];
+    state.enemies = [];
+    state.cubes = [];
+    state.spawners = [];
+    state.particles = [];
+    state.breaths = [];
+    state.invuln = 1.2;
+
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        const ch = def.map[r][c];
+        if (ch === 'W' || ch === '#') {
+          row.push(ch);
+        } else {
+          row.push('.');
+          if (ch === 'P') {
+            state.player = {
+              x: c * TILE, y: r * TILE,
+              dir: 'right',
+              speed: 120,
+              anim: 0,
+              moving: false,
+              breathCd: 0
+            };
+          } else if (ch === 'B') {
+            state.bags.push({ c, r, collected: false });
+          } else if (ch === 'E' || ch === 'R') {
+            const spawnerId = state.spawners.length;
+            state.spawners.push({ c, r, type: ch, respawnTimer: 0 });
+            spawnEnemy(c, r, ch, spawnerId);
+          }
+        }
+      }
+      state.grid.push(row);
+    }
+    state.bagsTotal = state.bags.length;
+    updateHud();
+  }
+
+  function spawnEnemy(c, r, type, spawnerId) {
+    state.enemies.push({
+      id: Math.random(),
+      spawnerId,
+      type,
+      x: c * TILE,
+      y: r * TILE,
+      dir: ['left', 'right', 'up', 'down'][Math.floor(Math.random() * 4)],
+      speed: type === 'R' ? 64 : 52,
+      anim: 0,
+      turnTimer: 0.6 + Math.random() * 1.4
+    });
+  }
+
+  function updateHud() {
+    const def = STAGES[state.stageIdx];
+    hudStage.textContent = def.name.split(' ')[0];
+    const got = state.bags.filter(b => b.collected).length;
+    hudBags.textContent = `${got}/${state.bagsTotal}`;
+    hudScore.textContent = String(state.score).padStart(5, '0');
+    hudLives.textContent = String(state.lives);
+    hudTime.textContent = String(Math.max(0, Math.ceil(state.timeLeft)));
+  }
+
+  function tileAt(c, r) {
+    if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return '#';
+    return state.grid[r][c];
+  }
+
+  function isWalkableForPlayer(c, r) {
+    const t = tileAt(c, r);
+    if (t !== '.' && t !== 'I') return false;
+    for (const cube of state.cubes) {
+      if (!cube.sliding && Math.round(cube.x / TILE) === c && Math.round(cube.y / TILE) === r) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function isWalkableForEnemy(c, r) {
+    const t = tileAt(c, r);
+    if (t !== '.' && t !== 'I') return false;
+    for (const cube of state.cubes) {
+      if (Math.round(cube.x / TILE) === c && Math.round(cube.y / TILE) === r) return false;
+    }
+    return true;
+  }
+
+  function addParticles(x, y, color, count = 8) {
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count + Math.random() * 0.4;
+      const spd = 25 + Math.random() * 55;
+      state.particles.push({
+        x, y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        life: 0.35 + Math.random() * 0.25,
+        maxLife: 0.6,
+        color,
+        size: 2 + Math.floor(Math.random() * 3)
+      });
+    }
+  }
+
+  // --- Player Actions ---
+  function doFreezeOrKick() {
+    if (state.mode !== 'play' || !state.player) return;
+    initAudio();
+    const p = state.player;
+    if (p.breathCd > 0) return;
+    p.breathCd = 0.22;
+
+    const d = DIRS[p.dir];
+    const pc = Math.round(p.x / TILE);
+    const pr = Math.round(p.y / TILE);
+    const tc = pc + d.dx;
+    const tr = pr + d.dy;
+
+    // 1. Check if there is a stationary ice cube right in front -> KICK IT!
+    for (const cube of state.cubes) {
+      if (!cube.sliding) {
+        const cc = Math.round(cube.x / TILE);
+        const cr = Math.round(cube.y / TILE);
+        if (cc === tc && cr === tr) {
+          cube.sliding = true;
+          cube.dx = d.dx;
+          cube.dy = d.dy;
+          SFX.kick();
+          addParticles(cube.x + TILE / 2, cube.y + TILE / 2, '#b8f4ff', 6);
+          return;
+        }
+      }
+    }
+
+    // 2. Check if there is an Ice Pillar right in front -> MELT IT!
+    if (tileAt(tc, tr) === 'L') {
+      state.grid[tr][tc] = '.';
+      SFX.breath();
+      addParticles(tc * TILE + TILE / 2, tr * TILE + TILE / 2, '#c8f0ff', 10);
+      return;
+    }
+
+    // 3. Otherwise breathe frost 1–2 tiles ahead to freeze an enemy
+    SFX.breath();
+    state.breaths.push({
+      x: p.x + TILE / 2 + d.dx * 12,
+      y: p.y + TILE / 2 + d.dy * 12,
+      dx: d.dx, dy: d.dy,
+      life: 0.22
+    });
+
+    for (let step = 1; step <= 2; step++) {
+      const checkC = pc + d.dx * step;
+      const checkR = pr + d.dy * step;
+      const t = tileAt(checkC, checkR);
+      if (t === '#' || t === 'L') break;
+
+      for (let i = state.enemies.length - 1; i >= 0; i--) {
+        const e = state.enemies[i];
+        const ec = Math.round(e.x / TILE);
+        const er = Math.round(e.y / TILE);
+        if (ec === checkC && er === checkR) {
+          // Freeze into an Ice Cube!
+          state.enemies.splice(i, 1);
+          state.cubes.push({
+            x: ec * TILE,
+            y: er * TILE,
+            sliding: false,
+            dx: 0, dy: 0,
+            thawTimer: 8.5,
+            enemyType: e.type,
+            spawnerId: e.spawnerId
+          });
+          SFX.freeze();
+          addParticles(ec * TILE + TILE / 2, er * TILE + TILE / 2, '#7ceeff', 12);
+          return;
+        }
+      }
+    }
+  }
+
+  function doPlacePillar() {
+    if (state.mode !== 'play' || !state.player) return;
+    initAudio();
+    const p = state.player;
+    const d = DIRS[p.dir];
+    const tc = Math.round(p.x / TILE) + d.dx;
+    const tr = Math.round(p.y / TILE) + d.dy;
+
+    if (tileAt(tc, tr) === 'L') {
+      state.grid[tr][tc] = '.';
+      SFX.breath();
+      addParticles(tc * TILE + TILE / 2, tr * TILE + TILE / 2, '#d8f5ff', 8);
+      return;
+    }
+    if (tileAt(tc, tr) !== '.') return;
+    // Don't place on bag, enemy, or cube
+    if (state.bags.some(b => !b.collected && b.c === tc && b.r === tr)) return;
+    if (state.enemies.some(e => Math.round(e.x / TILE) === tc && Math.round(e.y / TILE) === tr)) return;
+    if (state.cubes.some(cu => Math.round(cu.x / TILE) === tc && Math.round(cu.y / TILE) === tr)) return;
+
+    state.grid[tr][tc] = 'L';
+    SFX.pillar();
+    addParticles(tc * TILE + TILE / 2, tr * TILE + TILE / 2, '#a8e8ff', 8);
+  }
+
+  // --- Input Handling ---
+  const keys = {};
+
+  window.addEventListener('keydown', (e) => {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', ' '].includes(e.key)) {
+      e.preventDefault();
+    }
+    const k = e.key.toLowerCase();
+    keys[k] = true;
+    if (k === ' ' || k === 'z') doFreezeOrKick();
+    if (k === 'x' || k === 'shift') doPlacePillar();
+    if (k === 'r' && state.mode === 'play') { initAudio(); loadStage(state.stageIdx); }
+    if (k === 'p') togglePause();
+  });
+  window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+  window.addEventListener('pointerdown', initAudio);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) initAudio(); });
+  document.addEventListener('gesturestart', (e) => e.preventDefault());
+  window.addEventListener('dblclick', (e) => e.preventDefault());
+
+  // --- gamepress touch standard: gptouch floating stick (left) + A/B buttons (right) ---
+  let TC = null;
+  let lastTouch = null;
+  function ensureTouch() {
+    if (!TC && window.__makeTouch) {
+      TC = window.__makeTouch({
+        force: new URLSearchParams(location.search).has('touch'),
+        zIndex: 1200,
+        buttons: [ { id: 'a', label: 'A', size: 88 }, { id: 'b', label: 'B', size: 68 } ]
+      });
+    }
+  }
+
+  function togglePause() {
+    if (state.mode === 'play') {
+      state.mode = 'paused';
+      btnPause.textContent = '▶ Resume';
+      showMessage('PAUSED', 'Take a breather! Press P or click Resume to keep playing.', 'RESUME');
+    } else if (state.mode === 'paused') {
+      state.mode = 'play';
+      btnPause.textContent = '⏸ Pause';
+      msgOverlay.classList.add('hidden');
+    }
+  }
+
+  function showMessage(title, sub, btnLabel) {
+    msgTitle.textContent = title;
+    msgSub.textContent = sub;
+    btnNext.textContent = btnLabel;
+    msgOverlay.classList.remove('hidden');
+  }
+
+  btnStart.addEventListener('click', () => {
+    initAudio();
+    titleOverlay.classList.add('hidden');
+    state.score = 0;
+    state.lives = 3;
+    state.mode = 'play';
+    loadStage(0);
+    if (bgmOn) startBgm();
+  });
+
+  btnNext.addEventListener('click', () => {
+    initAudio();
+    msgOverlay.classList.add('hidden');
+    if (state.mode === 'paused') {
+      state.mode = 'play';
+      btnPause.textContent = '⏸ Pause';
+    } else if (state.mode === 'clear') {
+      if (state.stageIdx + 1 < STAGES.length) {
+        state.mode = 'play';
+        loadStage(state.stageIdx + 1);
+      } else {
+        state.mode = 'play';
+        state.score = 0;
+        state.lives = 3;
+        loadStage(0);
+      }
+    } else if (state.mode === 'gameover' || state.mode === 'victory') {
+      state.mode = 'play';
+      state.score = 0;
+      state.lives = 3;
+      loadStage(0);
+    }
+  });
+
+  btnRestartStage.addEventListener('click', () => {
+    initAudio();
+    if (state.mode === 'play' || state.mode === 'paused') {
+      msgOverlay.classList.add('hidden');
+      state.mode = 'play';
+      btnPause.textContent = '⏸ Pause';
+      loadStage(state.stageIdx);
+    }
+  });
+  btnPause.addEventListener('click', () => { initAudio(); togglePause(); });
+  btnSound.addEventListener('click', () => {
+    initAudio();
+    sfxOn = !sfxOn;
+    btnSound.textContent = sfxOn ? '🔊 SFX' : '🔇 SFX';
+    btnSound.classList.toggle('active', sfxOn);
+  });
+  btnMusic.addEventListener('click', () => {
+    initAudio();
+    bgmOn = !bgmOn;
+    btnMusic.textContent = bgmOn ? '🎵 BGM ON' : '🎵 BGM';
+    btnMusic.classList.toggle('active', bgmOn);
+    if (bgmOn) startBgm(); else stopBgm();
+  });
+
+  // --- Movement with gentle grid-alignment assist ---
+  function moveEntity(ent, dir, dt, canWalkFn) {
+    const d = DIRS[dir];
+    const step = ent.speed * dt;
+    let nx = ent.x + d.dx * step;
+    let ny = ent.y + d.dy * step;
+
+    // Snap perpendicular axis gently toward tile center for smooth cornering
+    if (d.dx !== 0) {
+      const targetY = Math.round(ent.y / TILE) * TILE;
+      if (Math.abs(targetY - ent.y) <= 6) ny = targetY;
+    } else {
+      const targetX = Math.round(ent.x / TILE) * TILE;
+      if (Math.abs(targetX - ent.x) <= 6) nx = targetX;
+    }
+
+    // Check bounding box corners (inset 4px for forgiving arcade feel)
+    const pad = 4;
+    const corners = [
+      [nx + pad, ny + pad],
+      [nx + TILE - 1 - pad, ny + pad],
+      [nx + pad, ny + TILE - 1 - pad],
+      [nx + TILE - 1 - pad, ny + TILE - 1 - pad]
+    ];
+    for (const [cx, cy] of corners) {
+      const tc = Math.floor(cx / TILE);
+      const tr = Math.floor(cy / TILE);
+      if (!canWalkFn(tc, tr)) {
+        return false;
+      }
+    }
+    ent.x = nx;
+    ent.y = ny;
+    return true;
+  }
+
+  function hurtPlayer() {
+    if (state.invuln > 0) return;
+    SFX.hurt();
+    state.lives--;
+    addParticles(state.player.x + TILE / 2, state.player.y + TILE / 2, '#ff5c7a', 16);
+    if (state.lives <= 0) {
+      state.mode = 'gameover';
+      updateHud();
+      showMessage('GAME OVER', `Final Score: ${state.score}. Give the icy islands another shot!`, 'PLAY AGAIN');
+    } else {
+      loadStage(state.stageIdx);
+    }
+  }
+
+  // --- Update Loop ---
+  function update(dt) {
+    state.tick += dt;
+    ensureTouch();
+    lastTouch = TC ? TC.getInput() : null;
+    if (lastTouch && lastTouch.aPressed) doFreezeOrKick();
+    if (lastTouch && lastTouch.bPressed) doPlacePillar();
+    if (state.mode !== 'play') return;
+
+    // Timer
+    state.timeLeft -= dt;
+    if (state.timeLeft <= 0) {
+      state.timeLeft = 0;
+      hurtPlayer();
+      return;
+    }
+    if (state.invuln > 0) state.invuln -= dt;
+
+    // Player movement
+    const p = state.player;
+    if (p.breathCd > 0) p.breathCd -= dt;
+    let moveDir = null;
+    if (keys['arrowup'] || keys['w']) moveDir = 'up';
+    else if (keys['arrowdown'] || keys['s']) moveDir = 'down';
+    else if (keys['arrowleft'] || keys['a']) moveDir = 'left';
+    else if (keys['arrowright'] || keys['d']) moveDir = 'right';
+    else if (lastTouch && (Math.abs(lastTouch.x) > 0.35 || Math.abs(lastTouch.y) > 0.35)) {
+      moveDir = Math.abs(lastTouch.x) > Math.abs(lastTouch.y)
+        ? (lastTouch.x > 0 ? 'right' : 'left')
+        : (lastTouch.y > 0 ? 'down' : 'up');
+    }
+
+    if (moveDir) {
+      p.dir = moveDir;
+      p.moving = moveEntity(p, moveDir, dt, isWalkableForPlayer);
+      p.anim += dt * 8;
+    } else {
+      p.moving = false;
+    }
+
+    // Collect Dream Bags
+    const pc = Math.round(p.x / TILE);
+    const pr = Math.round(p.y / TILE);
+    for (const bag of state.bags) {
+      if (!bag.collected && bag.c === pc && bag.r === pr) {
+        bag.collected = true;
+        state.score += 500;
+        SFX.bag();
+        addParticles(bag.c * TILE + TILE / 2, bag.r * TILE + TILE / 2, '#ffd84d', 14);
+        if (state.bags.every(b => b.collected)) {
+          state.score += Math.floor(state.timeLeft) * 10;
+          SFX.clear();
+          updateHud();
+          if (state.stageIdx + 1 < STAGES.length) {
+            state.mode = 'clear';
+            showMessage('STAGE CLEAR!', `Bonus +${Math.floor(state.timeLeft) * 10} pts! Ready for ${STAGES[state.stageIdx + 1].name}?`, 'NEXT STAGE ▶');
+          } else {
+            state.mode = 'victory';
+            showMessage('YOU SAVED DREAM LAND!', `All 5 stages conquered! Final Score: ${state.score}`, 'PLAY AGAIN');
+          }
+          return;
+        }
+      }
+    }
+
+    // Update Cubes
+    for (let i = state.cubes.length - 1; i >= 0; i--) {
+      const cube = state.cubes[i];
+      if (cube.sliding) {
+        const slideSpeed = 190;
+        const nx = cube.x + cube.dx * slideSpeed * dt;
+        const ny = cube.y + cube.dy * slideSpeed * dt;
+        // Check next tile center
+        const frontX = nx + TILE / 2 + cube.dx * (TILE / 2 - 2);
+        const frontY = ny + TILE / 2 + cube.dy * (TILE / 2 - 2);
+        const fc = Math.floor(frontX / TILE);
+        const fr = Math.floor(frontY / TILE);
+        const t = tileAt(fc, fr);
+
+        // Squash enemies in path
+        for (let ei = state.enemies.length - 1; ei >= 0; ei--) {
+          const e = state.enemies[ei];
+          if (Math.abs(e.x - nx) < 18 && Math.abs(e.y - ny) < 18) {
+            state.enemies.splice(ei, 1);
+            state.score += 300;
+            SFX.squash();
+            addParticles(e.x + TILE / 2, e.y + TILE / 2, '#ff88cc', 12);
+            if (state.spawners[e.spawnerId]) state.spawners[e.spawnerId].respawnTimer = 4.0;
+          }
+        }
+
+        // Hit another cube?
+        const hitCube = state.cubes.some((other, oi) => oi !== i && Math.abs(other.x - nx) < 20 && Math.abs(other.y - ny) < 20);
+
+        if (t === '#' || t === 'L' || hitCube) {
+          cube.x = Math.round(cube.x / TILE) * TILE;
+          cube.y = Math.round(cube.y / TILE) * TILE;
+          cube.sliding = false;
+          SFX.kick();
+        } else {
+          cube.x = nx;
+          cube.y = ny;
+          // Check if centered over water -> SPLASH & BUILD ICE BRIDGE!
+          const cc = Math.round(cube.x / TILE);
+          const cr = Math.round(cube.y / TILE);
+          if (tileAt(cc, cr) === 'W' && Math.abs(cube.x - cc * TILE) < 5 && Math.abs(cube.y - cr * TILE) < 5) {
+            state.grid[cr][cc] = 'I';
+            state.cubes.splice(i, 1);
+            state.score += 200;
+            SFX.splash();
+            addParticles(cc * TILE + TILE / 2, cr * TILE + TILE / 2, '#99eeff', 14);
+            if (state.spawners[cube.spawnerId]) state.spawners[cube.spawnerId].respawnTimer = 3.2;
+          }
+        }
+      } else {
+        cube.thawTimer -= dt;
+        if (cube.thawTimer <= 0) {
+          const cc = Math.round(cube.x / TILE);
+          const cr = Math.round(cube.y / TILE);
+          state.cubes.splice(i, 1);
+          spawnEnemy(cc, cr, cube.enemyType, cube.spawnerId);
+          addParticles(cc * TILE + TILE / 2, cr * TILE + TILE / 2, '#ffffff', 8);
+        }
+      }
+    }
+
+    // Respawn enemies from spawners so player is never softlocked
+    for (let si = 0; si < state.spawners.length; si++) {
+      const sp = state.spawners[si];
+      if (sp.respawnTimer > 0) {
+        sp.respawnTimer -= dt;
+        if (sp.respawnTimer <= 0) {
+          const blocked = (Math.round(p.x / TILE) === sp.c && Math.round(p.y / TILE) === sp.r) ||
+            state.cubes.some(cu => Math.round(cu.x / TILE) === sp.c && Math.round(cu.y / TILE) === sp.r);
+          if (blocked) {
+            sp.respawnTimer = 1.0;
+          } else {
+            spawnEnemy(sp.c, sp.r, sp.type, si);
+            addParticles(sp.c * TILE + TILE / 2, sp.r * TILE + TILE / 2, '#ffffff', 10);
+          }
+        }
+      }
+    }
+
+    // Update Enemies
+    const allDirs = ['up', 'down', 'left', 'right'];
+    for (const e of state.enemies) {
+      e.anim += dt * 5;
+      e.turnTimer -= dt;
+      const moved = moveEntity(e, e.dir, dt, isWalkableForEnemy);
+      if (!moved || e.turnTimer <= 0) {
+        e.turnTimer = 0.8 + Math.random() * 1.4;
+        // Rocky prefers moving toward Kickle when aligned
+        if (e.type === 'R' && Math.random() < 0.65) {
+          const dx = p.x - e.x;
+          const dy = p.y - e.y;
+          e.dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+        } else {
+          e.dir = allDirs[Math.floor(Math.random() * 4)];
+        }
+      }
+      // Player collision
+      if (Math.abs(e.x - p.x) < 15 && Math.abs(e.y - p.y) < 15) {
+        hurtPlayer();
+        return;
+      }
+    }
+
+    // Breaths & Particles
+    for (let i = state.breaths.length - 1; i >= 0; i--) {
+      state.breaths[i].life -= dt;
+      if (state.breaths[i].life <= 0) state.breaths.splice(i, 1);
+    }
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const pt = state.particles[i];
+      pt.x += pt.vx * dt;
+      pt.y += pt.vy * dt;
+      pt.life -= dt;
+      if (pt.life <= 0) state.particles.splice(i, 1);
+    }
+
+    updateHud();
+  }
+
+  // --- Pixel-Art Rendering ---
+  function drawTile(c, r, t, theme) {
+    const x = c * TILE;
+    const y = r * TILE;
+
+    if (t === 'W') {
+      // Animated shimmering ocean water
+      ctx.fillStyle = theme.water1;
+      ctx.fillRect(x, y, TILE, TILE);
+      const waveOff = Math.floor(state.tick * 3 + r) % 2 === 0 ? 0 : 4;
+      ctx.fillStyle = theme.water2;
+      ctx.fillRect(x + 2 + waveOff, y + 5, 8, 2);
+      ctx.fillRect(x + 12 - waveOff, y + 14, 9, 2);
+      ctx.fillStyle = '#6ec6ff';
+      ctx.fillRect(x + 4 + waveOff, y + 5, 3, 1);
+      ctx.fillRect(x + 14 - waveOff, y + 14, 3, 1);
+      return;
+    }
+
+    if (t === 'I') {
+      // Ice Bridge floating in water
+      ctx.fillStyle = theme.water1;
+      ctx.fillRect(x, y, TILE, TILE);
+      ctx.fillStyle = '#4cb8e8';
+      ctx.fillRect(x + 1, y + 1, TILE - 2, TILE - 2);
+      ctx.fillStyle = '#99ecff';
+      ctx.fillRect(x + 2, y + 2, TILE - 4, TILE - 5);
+      ctx.fillStyle = '#e6fbff';
+      ctx.fillRect(x + 4, y + 4, 8, 3);
+      ctx.fillRect(x + 14, y + 12, 5, 3);
+      return;
+    }
+
+    // Standard snow/ice island floor (checkerboard subtlety)
+    ctx.fillStyle = (c + r) % 2 === 0 ? theme.floor1 : theme.floor2;
+    ctx.fillRect(x, y, TILE, TILE);
+    // Subtle pixel bevel along water edges
+    if (tileAt(c, r + 1) === 'W') {
+      ctx.fillStyle = theme.edge;
+      ctx.fillRect(x, y + TILE - 4, TILE, 4);
+    }
+    if (tileAt(c, r - 1) === 'W') {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x, y, TILE, 2);
+    }
+
+    if (t === '#') {
+      // Solid pixel-art hedge/crystal block
+      ctx.fillStyle = theme.wall2;
+      ctx.fillRect(x + 1, y + 1, TILE - 2, TILE - 2);
+      ctx.fillStyle = theme.wall1;
+      ctx.fillRect(x + 2, y + 2, TILE - 4, TILE - 6);
+      ctx.fillStyle = 'rgba(255,255,255,0.35)';
+      ctx.fillRect(x + 4, y + 4, 6, 4);
+      ctx.fillRect(x + 13, y + 4, 5, 4);
+      ctx.fillRect(x + 4, y + 11, 14, 3);
+    } else if (t === 'L') {
+      // Summoned Ice Pillar
+      ctx.fillStyle = '#1c6ba8';
+      ctx.fillRect(x + 3, y + 2, TILE - 6, TILE - 3);
+      ctx.fillStyle = '#5ee3ff';
+      ctx.fillRect(x + 4, y + 3, TILE - 8, TILE - 6);
+      ctx.fillStyle = '#e0fbff';
+      ctx.fillRect(x + 6, y + 4, 4, TILE - 10);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x + 6, y + 4, 10, 2);
+    }
+  }
+
+  function render() {
+    const def = STAGES[state.stageIdx] || STAGES[0];
+    const theme = def.theme;
+    ctx.clearRect(0, 0, W, H);
+
+    // Draw grid
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        drawTile(c, r, state.grid[r] ? state.grid[r][c] : 'W', theme);
+      }
+    }
+
+    // Draw Dream Bags
+    const bob = Math.sin(state.tick * 5) * 1.5;
+    for (const bag of state.bags) {
+      if (bag.collected) continue;
+      ctx.drawImage(SPRITES.bag, bag.c * TILE + 4, bag.r * TILE + 3 + bob, 16, 16);
+      // Twinkle
+      if (Math.floor(state.tick * 6 + bag.c) % 3 === 0) {
+        ctx.fillStyle = '#fff9c4';
+        ctx.fillRect(bag.c * TILE + 17, bag.r * TILE + 3, 2, 2);
+      }
+    }
+
+    // Draw Ice Cubes
+    for (const cube of state.cubes) {
+      const wobble = (!cube.sliding && cube.thawTimer < 2.2) ? Math.sin(state.tick * 35) * 1.5 : 0;
+      const cx = Math.round(cube.x + wobble);
+      const cy = Math.round(cube.y);
+      ctx.fillStyle = '#145a9e';
+      ctx.fillRect(cx + 1, cy + 1, TILE - 2, TILE - 2);
+      ctx.fillStyle = '#5ad8ff';
+      ctx.fillRect(cx + 2, cy + 2, TILE - 4, TILE - 4);
+      ctx.fillStyle = '#b8f5ff';
+      ctx.fillRect(cx + 4, cy + 4, TILE - 8, TILE - 8);
+      // Frozen enemy silhouette inside
+      ctx.fillStyle = cube.enemyType === 'R' ? 'rgba(30,160,115,0.45)' : 'rgba(220,60,140,0.45)';
+      ctx.fillRect(cx + 7, cy + 7, 10, 10);
+      // Specular shine
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(cx + 4, cy + 4, 5, 2);
+      ctx.fillRect(cx + 4, cy + 6, 2, 3);
+    }
+
+    // Draw Enemies
+    for (const e of state.enemies) {
+      const spr = e.type === 'R'
+        ? SPRITES.rocky[0]
+        : SPRITES.noggle[Math.floor(e.anim) % 2];
+      ctx.drawImage(spr, Math.round(e.x + 2), Math.round(e.y + 2), 20, 20);
+    }
+
+    // Draw Frost Breaths
+    for (const b of state.breaths) {
+      const prog = 1 - b.life / 0.22;
+      const bx = b.x + b.dx * prog * 26;
+      const by = b.y + b.dy * prog * 26;
+      ctx.fillStyle = '#b3f6ff';
+      ctx.fillRect(bx - 6, by - 6, 12, 12);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(bx - 3, by - 3, 6, 6);
+    }
+
+    // Draw Kickle
+    if (state.player) {
+      const p = state.player;
+      if (state.invuln <= 0 || Math.floor(state.tick * 16) % 2 === 0) {
+        const frame = p.moving ? (Math.floor(p.anim) % 2) : 0;
+        const spr = SPRITES.kickle[frame];
+        ctx.save();
+        if (p.dir === 'left') {
+          ctx.translate(Math.round(p.x + TILE), Math.round(p.y));
+          ctx.scale(-1, 1);
+          ctx.drawImage(spr, 2, 1, 20, 20);
+        } else {
+          ctx.drawImage(spr, Math.round(p.x + 2), Math.round(p.y + 1), 20, 20);
+        }
+        ctx.restore();
+      }
+    }
+
+    // Draw Particles
+    for (const pt of state.particles) {
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size);
+    }
+  }
+
+  let lastTime = 0;
+  let rafId = null;
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - lastTime) / 1000 || 0.016);
+    lastTime = ts;
+    update(dt);
+    render();
+    rafId = requestAnimationFrame(loop);
+  }
+
+  function resizeCanvas() {
+    // Fit the 312x240 stage to the screen: integer scale when it fits (crisp
+    // pixels on desktop), fractional full-width fit on phones.
+    const s = Math.min(window.innerWidth / W, window.innerHeight / H);
+    const scale = s >= 2 ? Math.floor(s) : s;
+    canvas.style.width = Math.round(W * scale) + 'px';
+    canvas.style.height = Math.round(H * scale) + 'px';
+    render();
+  }
+
+  window.addEventListener('resize', resizeCanvas);
+  window.addEventListener('load', () => {
+    loadStage(0);
+    resizeCanvas();
+    if (rafId) cancelAnimationFrame(rafId);
+    lastTime = performance.now();
+    rafId = requestAnimationFrame(loop);
+  });
+})();
+</script>
+</body>
+</html>

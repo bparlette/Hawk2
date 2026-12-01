@@ -1,0 +1,1230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Mendel Palace — Pixel Arcade Edition</title>
+<style>
+  :root {
+    --panel: rgba(35, 16, 58, 0.85);
+    --accent: #ffdf5e;
+    --rose: #ff66a3;
+    --text: #fff5ff;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    position: fixed; inset: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    background: #13081f;
+    color: var(--text);
+    font-family: 'Courier New', Courier, monospace;
+  }
+  #backdrop {
+    position: fixed; inset: 0; z-index: 0;
+    background:
+      radial-gradient(ellipse 95% 42% at 50% -6%, rgba(255,102,163,0.26), rgba(255,102,163,0) 60%),
+      radial-gradient(ellipse 75% 34% at 50% 110%, rgba(255,223,94,0.16), rgba(255,223,94,0) 62%),
+      radial-gradient(circle at 15% 32%, rgba(154,82,214,0.20), rgba(154,82,214,0) 36%),
+      radial-gradient(circle at 86% 58%, rgba(255,223,94,0.10), rgba(255,223,94,0) 30%),
+      linear-gradient(180deg, #3d1a68 0%, #22103e 48%, #12081f 100%);
+  }
+  #backdrop::before {
+    content: ''; position: absolute; inset: 0;
+    background-image:
+      repeating-linear-gradient(45deg, rgba(255,223,94,0.05) 0 2px, transparent 2px 26px),
+      repeating-linear-gradient(-45deg, rgba(255,102,163,0.05) 0 2px, transparent 2px 26px);
+  }
+  #backdrop::after {
+    content: ''; position: absolute; inset: 0;
+    background-image:
+      radial-gradient(rgba(255,240,180,0.7) 1px, transparent 1.7px),
+      radial-gradient(rgba(255,160,210,0.5) 1px, transparent 1.7px);
+    background-size: 110px 110px, 170px 170px;
+    background-position: 20px 30px, 70px 90px;
+    opacity: 0.13;
+  }
+  #stageWrap {
+    position: fixed; inset: 0; z-index: 1;
+    display: flex; align-items: center; justify-content: center;
+  }
+  canvas#gameCanvas {
+    display: block;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+    background: #140821;
+    border: 3px solid rgba(255,223,94,0.4);
+    border-radius: 4px;
+    box-shadow: 0 0 0 2px rgba(16,5,28,0.9), 0 18px 60px rgba(0,0,0,0.8), 0 0 46px rgba(154,82,214,0.28);
+  }
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 1250;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 4px 10px;
+    padding: calc(6px + env(safe-area-inset-top)) 10px 10px;
+    background: linear-gradient(180deg, rgba(16,6,30,0.9), rgba(16,6,30,0.55) 75%, rgba(16,6,30,0));
+    pointer-events: none;
+  }
+  #hud .brand {
+    font-weight: 900; letter-spacing: 1px; font-size: 14px;
+    color: var(--accent); text-shadow: 2px 2px 0 #2b0947;
+    white-space: nowrap;
+  }
+  .hud-stats { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; font-weight: 700; }
+  .stat {
+    display: flex; align-items: center; gap: 4px;
+    background: var(--panel); border: 1px solid rgba(255,223,94,0.4);
+    border-radius: 4px; padding: 2px 7px;
+  }
+  .stat-label { color: #cca3f0; font-size: 10px; }
+  .stat-val { color: var(--accent); min-width: 20px; }
+  .toolbar { display: flex; gap: 5px; pointer-events: auto; }
+  button.px-btn {
+    background: rgba(66,29,102,0.92); color: #fff;
+    border: 2px solid rgba(200,140,255,0.8);
+    box-shadow: 0 3px 0 #160724;
+    min-width: 38px; height: 32px; padding: 2px 7px;
+    font-family: inherit; font-size: 13px; font-weight: 700;
+    border-radius: 5px; cursor: pointer;
+  }
+  button.px-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #160724; }
+  button.px-btn.active { background: #752269; border-color: var(--accent); }
+  .overlay {
+    position: fixed; inset: 0; z-index: 1300;
+    background:
+      radial-gradient(ellipse 80% 50% at 50% 38%, rgba(110,40,150,0.5), rgba(18,7,31,0) 70%),
+      rgba(16, 6, 29, 0.87);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 24px; gap: 14px;
+  }
+  .overlay.hidden { display: none; }
+  .overlay h1 {
+    margin: 0; font-size: clamp(26px, 7vw, 44px);
+    color: var(--accent);
+    text-shadow: 3px 3px 0 #66175a, -2px -2px 0 #240836;
+    letter-spacing: 2px;
+  }
+  .overlay p { margin: 0; max-width: 460px; font-size: 14px; line-height: 1.55; color: #f0dcff; }
+  .overlay p.hints { font-size: 12px; line-height: 1.7; color: #d5b3f5; }
+  .overlay p.hints b { color: var(--rose); }
+  .overlay .primary-btn {
+    background: linear-gradient(180deg, #ff66a3 0%, #bf226b 100%);
+    border: 3px solid #ffd8ea;
+    color: #fff; font-family: inherit; font-weight: 900; font-size: 16px;
+    padding: 12px 26px; border-radius: 6px; cursor: pointer;
+    box-shadow: 0 4px 0 #590c33;
+    letter-spacing: 1px;
+  }
+  .overlay .primary-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #590c33; }
+</style>
+</head>
+<body>
+<div id="backdrop"></div>
+
+<div id="hud">
+  <div class="brand">👑 MENDEL PALACE</div>
+  <div class="hud-stats">
+    <div class="stat"><span class="stat-label">PALACE</span><span class="stat-val" id="hudStage">1</span></div>
+    <div class="stat"><span class="stat-label">DOLLS</span><span class="stat-val" id="hudDolls">4</span></div>
+    <div class="stat"><span class="stat-label">STARS</span><span class="stat-val" id="hudStars">0</span></div>
+    <div class="stat"><span class="stat-label">SCORE</span><span class="stat-val" id="hudScore">00000</span></div>
+    <div class="stat"><span class="stat-label">LIVES</span><span class="stat-val" id="hudLives">3</span></div>
+  </div>
+  <div class="toolbar">
+    <button class="px-btn" id="btnRestartStage" title="Restart room (R)">↺</button>
+    <button class="px-btn" id="btnPause" title="Pause (P)">⏸</button>
+    <button class="px-btn active" id="btnSound" title="Toggle Sound">🔊</button>
+    <button class="px-btn" id="btnMusic" title="Toggle Music">🎵</button>
+  </div>
+</div>
+
+<div id="stageWrap">
+  <canvas id="gameCanvas" width="288" height="224"></canvas>
+</div>
+
+<div class="overlay" id="titleOverlay">
+  <h1>MENDEL PALACE</h1>
+  <p>Flip ornate palace floor tiles to launch enchanted dolls crashing into the castle walls! Uncover hidden Stars, Speed Shoes, and Crystal Bombs across 5 royal rooms.</p>
+  <p class="hints">Drag anywhere on the left to move · <b>A</b> Flip Tile<br>Keyboard: Arrows / WASD · Space flip · R reset · P pause</p>
+  <button class="primary-btn" id="btnStart">▶ ENTER THE PALACE</button>
+</div>
+
+<div class="overlay hidden" id="msgOverlay">
+  <h1 id="msgTitle">PALACE CLEARED!</h1>
+  <p id="msgSub">All enchanted dolls defeated!</p>
+  <button class="primary-btn" id="btnNext">CONTINUE</button>
+</div>
+
+<script type="module">
+  import { TouchController } from './gptouch.js';
+  window.__makeTouch = (opts) => new TouchController(opts);
+</script>
+
+<script>
+(() => {
+  'use strict';
+
+  const COLS = 9; // outer walls at col 0 & 8, playable 1..7
+  const ROWS = 7; // outer walls at row 0 & 6, playable 1..5
+  const TILE = 32;
+  const W = COLS * TILE; // 288
+  const H = ROWS * TILE; // 224
+
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+
+  const hudStage = document.getElementById('hudStage');
+  const hudDolls = document.getElementById('hudDolls');
+  const hudStars = document.getElementById('hudStars');
+  const hudScore = document.getElementById('hudScore');
+  const hudLives = document.getElementById('hudLives');
+  const titleOverlay = document.getElementById('titleOverlay');
+  const msgOverlay = document.getElementById('msgOverlay');
+  const msgTitle = document.getElementById('msgTitle');
+  const msgSub = document.getElementById('msgSub');
+  const btnStart = document.getElementById('btnStart');
+  const btnNext = document.getElementById('btnNext');
+  const btnRestartStage = document.getElementById('btnRestartStage');
+  const btnPause = document.getElementById('btnPause');
+  const btnSound = document.getElementById('btnSound');
+  const btnMusic = document.getElementById('btnMusic');
+
+  // --- Web Audio Retro Synth ---
+  let audioCtx = null;
+  let sfxOn = true;
+  let bgmOn = false;
+  let bgmTimer = null;
+  let bgmStep = 0;
+
+  function initAudio() {
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
+    if (!audioCtx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) {
+        audioCtx = new AC();
+        try { // 1-sample silent buffer unlock (iOS gesture rule)
+          const buf = audioCtx.createBuffer(1, 1, 22050);
+          const src = audioCtx.createBufferSource();
+          src.buffer = buf; src.connect(audioCtx.destination); src.start(0);
+        } catch (e) {}
+      }
+    }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  function playTone(freq, dur, type = 'square', vol = 0.08, slideTo = null) {
+    if (!sfxOn || !audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(40, slideTo), now + dur);
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + dur);
+  }
+
+  const SFX = {
+    flip()  { playTone(320, 0.09, 'triangle', 0.1, 780); },
+    launch(){ playTone(440, 0.12, 'square', 0.09, 920); },
+    smash() { playTone(260, 0.14, 'sawtooth', 0.11, 90); setTimeout(() => playTone(660, 0.09, 'square', 0.08, 1100), 60); },
+    crack() { playTone(380, 0.1, 'square', 0.09, 190); },
+    star()  { [784, 1047, 1319].forEach((f, i) => setTimeout(() => playTone(f, 0.07, 'square', 0.08), i * 45)); },
+    bomb()  { playTone(180, 0.22, 'sawtooth', 0.12, 55); },
+    shoe()  { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => playTone(f, 0.06, 'triangle', 0.08), i * 40)); },
+    hurt()  { [300, 220, 140].forEach((f, i) => setTimeout(() => playTone(f, 0.12, 'sawtooth', 0.1), i * 85)); },
+    clear() { [587, 740, 880, 1175, 1480].forEach((f, i) => setTimeout(() => playTone(f, 0.11, 'square', 0.09), i * 85)); }
+  };
+
+  const BGM_NOTES = [440, 523, 659, 523, 587, 659, 784, 659, 698, 784, 880, 784, 659, 587, 523, 494];
+  function startBgm() {
+    stopBgm();
+    if (!bgmOn) return;
+    bgmTimer = setInterval(() => {
+      if (!bgmOn || !audioCtx || state.mode !== 'play') return;
+      const n = BGM_NOTES[bgmStep % BGM_NOTES.length];
+      playTone(n, 0.12, 'square', 0.035);
+      if (bgmStep % 2 === 0) playTone(n / 2, 0.15, 'triangle', 0.04);
+      bgmStep++;
+    }, 185);
+  }
+  function stopBgm() {
+    if (bgmTimer) { clearInterval(bgmTimer); bgmTimer = null; }
+  }
+
+  // --- Pixel-Art Sprite Builder ---
+  function makeSprite(grid, palette) {
+    const h = grid.length, w = grid[0].length;
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const g = c.getContext('2d');
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const ch = grid[y][x];
+        if (ch === '.' || !palette[ch]) continue;
+        g.fillStyle = palette[ch];
+        g.fillRect(x, y, 1, 1);
+      }
+    }
+    return c;
+  }
+
+  // Bon-Bon (Hero) 16x16
+  const HERO_PAL = {
+    'o': '#180c24', 'h': '#3d2218', 'H': '#6b3e28', 's': '#ffdfc4',
+    'e': '#121224', 'r': '#ff4466', 'b': '#2e88ff', 'B': '#1652b8',
+    'w': '#ffffff', 'y': '#ffd84d'
+  };
+  const HERO_F1 = [
+    '....oooooooo....',
+    '..oohHhhHHhhoo..',
+    '.ohHhhhhhhhhHho.',
+    '.ohhhsssssshhho.',
+    '.oohssessesshoo.',
+    '..osssssssssso..',
+    '..oosssrrsssoo..',
+    '...ooowwwwooo...',
+    '..oobbrrrrbboo..',
+    '.osobbryyrbboso.',
+    '.osobbBBBBbboso.',
+    '..ooBBBBBBBBoo..',
+    '...oBBooooBBo...',
+    '...orro..orro...',
+    '...oooo..oooo...',
+    '................'
+  ];
+  const HERO_F2 = [
+    '....oooooooo....',
+    '..oohHhhHHhhoo..',
+    '.ohHhhhhhhhhHho.',
+    '.ohhhsssssshhho.',
+    '.oohssessesshoo.',
+    '..osssssssssso..',
+    '..oosssrrsssoo..',
+    '...ooowwwwooo...',
+    '..oobbrrrrbboo..',
+    '..sobbryyrbbos..',
+    '..sobbBBBBbbos..',
+    '..ooBBBBBBBBoo..',
+    '....oBBooBBo....',
+    '....orroorro....',
+    '....oooo.ooo....',
+    '................'
+  ];
+
+  // Jester Doll (Red/Gold)
+  const JESTER_PAL = {
+    'o': '#240814', 'r': '#ff3b5c', 'R': '#b51434', 'y': '#ffd84d',
+    'w': '#ffffff', 'e': '#14081c', 'b': '#3b8cff'
+  };
+  const JESTER_SPR = [
+    '..ooo......ooo..',
+    '.oyyrooooooryyo.',
+    '..oorrrrrrrroo..',
+    '...orwwwwwwro...',
+    '..orwwewwewwro..',
+    '..orwwwwwwwwro..',
+    '..orwwrrrrwwro..',
+    '...ooyyyyyyoo...',
+    '..oobbrrrrbboo..',
+    '.oyobbrrrrbboyo.',
+    '..oobbrrrrbboo..',
+    '...ooRRRRRRoo...',
+    '...oyyo..oyyo...',
+    '...oooo..oooo...',
+    '................',
+    '................'
+  ];
+
+  // Ballerina Doll (Pink/Cyan)
+  const BALLERINA_PAL = {
+    'o': '#290c26', 'p': '#ff77cc', 'P': '#cc3399', 'l': '#ffccee',
+    's': '#ffe3cf', 'e': '#1a0a24', 'y': '#ffe066', 'w': '#ffffff'
+  };
+  const BALLERINA_SPR = [
+    '.....oyyyyo.....',
+    '....ooyyyyoo....',
+    '...ooyssssyoo...',
+    '...oysessesyo...',
+    '...oyssssssyo...',
+    '....ooppppoo....',
+    '..ooolpppplooo..',
+    '.osoolpppplooso.',
+    '..oooppppppooo..',
+    '.oopllllllllpoo.',
+    '.oPPPPPPPPPPPPo.',
+    '..oooooooooooo..',
+    '....ossoosso....',
+    '....oppooppo....',
+    '....oooo.ooo....',
+    '................'
+  ];
+
+  // Ninja/Acrobat Doll (Emerald/Purple)
+  const NINJA_PAL = {
+    'o': '#0c1c18', 'g': '#28d489', 'G': '#118052', 'v': '#9248e8',
+    's': '#ffe0c4', 'e': '#101418', 'w': '#ffffff'
+  };
+  const NINJA_SPR = [
+    '....oooooooo....',
+    '...oggggggggo...',
+    '..ogvvvvvvvvgo..',
+    '..ogssssssssgo..',
+    '..ogsessesssgo..',
+    '..oggggggggggo..',
+    '...oGGGGGGGGoo..',
+    '..ovoggggggovo..',
+    '.ovvoggggggovvo.',
+    '..ooGGGGGGGGoo..',
+    '...oGGooooGGo...',
+    '...ovvo..ovvo...',
+    '...oooo..oooo...',
+    '................',
+    '................',
+    '................'
+  ];
+
+  // Heavy Knight/Sumo Doll (Indigo/Gold, 2 HP)
+  const KNIGHT_PAL = {
+    'o': '#121024', 'b': '#5362cc', 'B': '#2d3685', 'l': '#9aa7ff',
+    'y': '#ffd84d', 'r': '#ff4455', 'w': '#ffffff'
+  };
+  const KNIGHT_SPR = [
+    '....oooyyooo....',
+    '...oolbbbbboo...',
+    '..oolbbbbbbbbo..',
+    '..obboooooobbo..',
+    '..oborwoowrobo..',
+    '..obboooooobbo..',
+    '.ooyybbbbbbbyyo.',
+    '.oybllllllllbyo.',
+    '.oybbbbbbbbbbbo.',
+    '.oBbbbyyyybbbBo.',
+    '.oBBBBBBBBBBBBo.',
+    '..ooBBBBBBBBoo..',
+    '..oyyyo..oyyyo..',
+    '..ooooo..ooooo..',
+    '................',
+    '................'
+  ];
+
+  const SPRITES = {
+    hero: [makeSprite(HERO_F1, HERO_PAL), makeSprite(HERO_F2, HERO_PAL)],
+    jester: makeSprite(JESTER_SPR, JESTER_PAL),
+    ballerina: makeSprite(BALLERINA_SPR, BALLERINA_PAL),
+    ninja: makeSprite(NINJA_SPR, NINJA_PAL),
+    knight: makeSprite(KNIGHT_SPR, KNIGHT_PAL)
+  };
+
+  // --- 5 Themed Palace Stages ---
+  const PALACES = [
+    {
+      name: '1 · TOY PALACE',
+      wall1: '#7a2f8f', wall2: '#4a185c', gem: '#ffdf5e',
+      layers: [
+        { bg: '#e85d88', border: '#ffb3c9', motif: '#b82c58' },
+        { bg: '#4e89e8', border: '#a3c8ff', motif: '#2658ab' },
+        { bg: '#2c2247', border: '#544380', motif: '#1d1533' }
+      ],
+      dolls: [
+        { type: 'jester', c: 1, r: 1 },
+        { type: 'jester', c: 7, r: 1 },
+        { type: 'jester', c: 7, r: 5 }
+      ],
+      specials: [
+        { c: 2, r: 2, kind: 'star' }, { c: 6, r: 2, kind: 'star' },
+        { c: 4, r: 3, kind: 'bomb' }, { c: 2, r: 4, kind: 'shoe' },
+        { c: 6, r: 4, kind: 'star' }
+      ]
+    },
+    {
+      name: '2 · ROSE PALACE',
+      wall1: '#9e2658', wall2: '#5e1132', gem: '#7ceeff',
+      layers: [
+        { bg: '#f285b5', border: '#ffd1e6', motif: '#c2467c' },
+        { bg: '#74c476', border: '#c2f0c3', motif: '#3a873d' },
+        { bg: '#301a38', border: '#5c346b', motif: '#201026' }
+      ],
+      dolls: [
+        { type: 'jester', c: 1, r: 1 },
+        { type: 'ballerina', c: 7, r: 1 },
+        { type: 'ballerina', c: 1, r: 5 },
+        { type: 'jester', c: 7, r: 5 }
+      ],
+      specials: [
+        { c: 3, r: 2, kind: 'star' }, { c: 5, r: 2, kind: 'bomb' },
+        { c: 3, r: 4, kind: 'shoe' }, { c: 5, r: 4, kind: 'star' },
+        { c: 4, r: 1, kind: 'star' }
+      ]
+    },
+    {
+      name: '3 · EMERALD HALL',
+      wall1: '#1d755a', wall2: '#0f4535', gem: '#ff85b3',
+      layers: [
+        { bg: '#32b886', border: '#9cf0cf', motif: '#177d57' },
+        { bg: '#8a5de8', border: '#ccb3ff', motif: '#562eb0' },
+        { bg: '#162926', border: '#315953', motif: '#0e1c1a' }
+      ],
+      dolls: [
+        { type: 'ninja', c: 1, r: 1 },
+        { type: 'ballerina', c: 7, r: 1 },
+        { type: 'ninja', c: 7, r: 5 },
+        { type: 'jester', c: 1, r: 5 }
+      ],
+      specials: [
+        { c: 2, r: 3, kind: 'bomb' }, { c: 6, r: 3, kind: 'bomb' },
+        { c: 4, r: 2, kind: 'star' }, { c: 4, r: 4, kind: 'shoe' },
+        { c: 3, r: 1, kind: 'star' }, { c: 5, r: 5, kind: 'star' }
+      ]
+    },
+    {
+      name: '4 · ROYAL GOLD',
+      wall1: '#a86f18', wall2: '#633e09', gem: '#66f0ff',
+      layers: [
+        { bg: '#e8a838', border: '#ffe099', motif: '#b07213' },
+        { bg: '#d94865', border: '#ffa6b8', motif: '#962039' },
+        { bg: '#2e1f14', border: '#61422c', motif: '#1f140c' }
+      ],
+      dolls: [
+        { type: 'knight', c: 1, r: 1 },
+        { type: 'ballerina', c: 7, r: 1 },
+        { type: 'ninja', c: 1, r: 5 },
+        { type: 'knight', c: 7, r: 5 }
+      ],
+      specials: [
+        { c: 4, r: 3, kind: 'bomb' }, { c: 2, r: 2, kind: 'star' },
+        { c: 6, r: 2, kind: 'shoe' }, { c: 2, r: 4, kind: 'star' },
+        { c: 6, r: 4, kind: 'bomb' }
+      ]
+    },
+    {
+      name: '5 · STARLIGHT THRONE',
+      wall1: '#3c42a8', wall2: '#1d2163', gem: '#ffdf5e',
+      layers: [
+        { bg: '#6369e8', border: '#b8bcff', motif: '#363bb0' },
+        { bg: '#e858a9', border: '#ffb3de', motif: '#a82770' },
+        { bg: '#151436', border: '#38367a', motif: '#0c0b21' }
+      ],
+      dolls: [
+        { type: 'knight', c: 1, r: 1 },
+        { type: 'ninja', c: 7, r: 1 },
+        { type: 'ballerina', c: 4, r: 1 },
+        { type: 'ninja', c: 1, r: 5 },
+        { type: 'knight', c: 7, r: 5 }
+      ],
+      specials: [
+        { c: 2, r: 3, kind: 'bomb' }, { c: 6, r: 3, kind: 'bomb' },
+        { c: 4, r: 3, kind: 'shoe' }, { c: 3, r: 2, kind: 'star' },
+        { c: 5, r: 2, kind: 'star' }, { c: 3, r: 4, kind: 'star' },
+        { c: 5, r: 4, kind: 'star' }
+      ]
+    }
+  ];
+
+  // --- Game State ---
+  const state = {
+    mode: 'title',
+    stageIdx: 0,
+    score: 0,
+    stars: 0,
+    lives: 3,
+    tiles: [], // 2D [r][c] { layer, flipAnim, hidden, revealed }
+    player: null,
+    dolls: [],
+    particles: [],
+    popups: [],
+    tick: 0,
+    invuln: 0,
+    speedBoost: 0,
+    shake: 0
+  };
+
+  const DIRS = {
+    up:    { dx: 0, dy: -1 },
+    down:  { dx: 0, dy: 1 },
+    left:  { dx: -1, dy: 0 },
+    right: { dx: 1, dy: 0 }
+  };
+
+  function loadStage(idx) {
+    state.stageIdx = idx;
+    const def = PALACES[idx];
+    state.tiles = [];
+    state.dolls = [];
+    state.particles = [];
+    state.popups = [];
+    state.invuln = 1.4;
+    state.speedBoost = 0;
+    state.shake = 0;
+
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        row.push({ layer: 0, flipAnim: 0, hidden: null, revealed: null });
+      }
+      state.tiles.push(row);
+    }
+    for (const sp of def.specials) {
+      state.tiles[sp.r][sp.c].hidden = sp.kind;
+    }
+
+    state.player = {
+      x: 4 * TILE, y: 3 * TILE,
+      dir: 'down',
+      speed: 92,
+      anim: 0,
+      moving: false,
+      flipCd: 0
+    };
+
+    for (const d of def.dolls) {
+      state.dolls.push({
+        type: d.type,
+        x: d.c * TILE, y: d.r * TILE,
+        vx: 0, vy: 0,
+        sliding: false,
+        hp: d.type === 'knight' ? 2 : 1,
+        speed: d.type === 'ballerina' ? 56 : d.type === 'ninja' ? 48 : d.type === 'knight' ? 36 : 42,
+        dir: 'down',
+        aiTimer: 0.4 + Math.random() * 0.8,
+        flipTimer: 2.5 + Math.random() * 2.0,
+        anim: 0,
+        stun: 0
+      });
+    }
+    updateHud();
+  }
+
+  function updateHud() {
+    hudStage.textContent = String(state.stageIdx + 1);
+    hudDolls.textContent = String(state.dolls.length);
+    hudStars.textContent = String(state.stars);
+    hudScore.textContent = String(state.score).padStart(5, '0');
+    hudLives.textContent = String(state.lives);
+  }
+
+  function addParticles(x, y, color, count = 10) {
+    for (let i = 0; i < count; i++) {
+      const a = (Math.PI * 2 * i) / count + Math.random() * 0.5;
+      const spd = 35 + Math.random() * 70;
+      state.particles.push({
+        x, y,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd,
+        life: 0.35 + Math.random() * 0.25,
+        color,
+        size: 2 + Math.floor(Math.random() * 3)
+      });
+    }
+  }
+
+  function addPopup(x, y, text, color = '#ffdf5e') {
+    state.popups.push({ x, y, text, color, life: 0.85 });
+  }
+
+  function isPlayableTile(c, r) {
+    return c >= 1 && c <= COLS - 2 && r >= 1 && r <= ROWS - 2;
+  }
+
+  // --- Flip Tile Core Mechanic ---
+  function flipTileAt(c, r, launchDx, launchDy, byPlayer = true) {
+    if (!isPlayableTile(c, r)) return;
+    const tile = state.tiles[r][c];
+    tile.flipAnim = 1.0;
+    tile.layer = (tile.layer + 1) % 3;
+
+    // Reveal hidden item underneath on first flip
+    if (tile.hidden && !tile.revealed) {
+      const kind = tile.hidden;
+      tile.hidden = null;
+      if (kind === 'bomb') {
+        SFX.bomb();
+        state.shake = 0.25;
+        addParticles(c * TILE + TILE / 2, r * TILE + TILE / 2, '#ff66a3', 18);
+        addPopup(c * TILE + 4, r * TILE + 8, 'BOOM!', '#ff85b3');
+        // Flip 4 neighbors in a cross shockwave!
+        const cross = [[1,0],[-1,0],[0,1],[0,-1]];
+        for (const [cdx, cdy] of cross) {
+          flipTileAt(c + cdx, r + cdy, cdx, cdy, true);
+        }
+      } else {
+        tile.revealed = kind;
+        addParticles(c * TILE + TILE / 2, r * TILE + TILE / 2, '#ffdf5e', 8);
+      }
+    }
+
+    // Launch any dolls overlapping this tile!
+    let launchedAny = false;
+    for (const doll of state.dolls) {
+      const dc = Math.round(doll.x / TILE);
+      const dr = Math.round(doll.y / TILE);
+      const dist = Math.hypot((doll.x - c * TILE), (doll.y - r * TILE));
+      if ((dc === c && dr === r) || dist < 24) {
+        let dx = launchDx, dy = launchDy;
+        if (dx === 0 && dy === 0) {
+          dx = doll.x >= state.player.x ? 1 : -1;
+        }
+        doll.sliding = true;
+        doll.vx = dx * 270;
+        doll.vy = dy * 270;
+        launchedAny = true;
+        addParticles(doll.x + TILE / 2, doll.y + TILE / 2, '#ffffff', 8);
+      }
+    }
+
+    if (byPlayer) {
+      if (launchedAny) SFX.launch();
+      else SFX.flip();
+    }
+  }
+
+  function doPlayerFlip() {
+    if (state.mode !== 'play' || !state.player) return;
+    initAudio();
+    const p = state.player;
+    if (p.flipCd > 0) return;
+    p.flipCd = 0.2;
+
+    const d = DIRS[p.dir];
+    const pc = Math.round(p.x / TILE);
+    const pr = Math.round(p.y / TILE);
+    const tc = pc + d.dx;
+    const tr = pr + d.dy;
+
+    if (isPlayableTile(tc, tr)) {
+      flipTileAt(tc, tr, d.dx, d.dy, true);
+    } else {
+      // Facing outer wall -> flip current tile
+      flipTileAt(pc, pr, -d.dx, -d.dy, true);
+    }
+  }
+
+  // --- Input ---
+  const keys = {};
+
+  window.addEventListener('keydown', (e) => {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', ' '].includes(e.key)) {
+      e.preventDefault();
+    }
+    const k = e.key.toLowerCase();
+    keys[k] = true;
+    if (k === ' ' || k === 'z') doPlayerFlip();
+    if (k === 'r' && state.mode === 'play') { initAudio(); loadStage(state.stageIdx); }
+    if (k === 'p') togglePause();
+  });
+  window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+  window.addEventListener('pointerdown', initAudio);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) initAudio(); });
+  document.addEventListener('gesturestart', (e) => e.preventDefault());
+  window.addEventListener('dblclick', (e) => e.preventDefault());
+
+  // --- gamepress touch standard: gptouch floating stick (left) + A button (right) ---
+  let TC = null;
+  let lastTouch = null;
+  function ensureTouch() {
+    if (!TC && window.__makeTouch) {
+      TC = window.__makeTouch({
+        force: new URLSearchParams(location.search).has('touch'),
+        zIndex: 1200,
+        buttons: [ { id: 'a', label: 'A', size: 88 } ]
+      });
+    }
+  }
+
+  function togglePause() {
+    if (state.mode === 'play') {
+      state.mode = 'paused';
+      btnPause.textContent = '▶ Resume';
+      showMessage('PAUSED', 'Press P or click Resume to jump back into the palace.', 'RESUME');
+    } else if (state.mode === 'paused') {
+      state.mode = 'play';
+      btnPause.textContent = '⏸ Pause';
+      msgOverlay.classList.add('hidden');
+    }
+  }
+
+  function showMessage(title, sub, btnLabel) {
+    msgTitle.textContent = title;
+    msgSub.textContent = sub;
+    btnNext.textContent = btnLabel;
+    msgOverlay.classList.remove('hidden');
+  }
+
+  btnStart.addEventListener('click', () => {
+    initAudio();
+    titleOverlay.classList.add('hidden');
+    state.score = 0;
+    state.stars = 0;
+    state.lives = 3;
+    state.mode = 'play';
+    loadStage(0);
+    if (bgmOn) startBgm();
+  });
+
+  btnNext.addEventListener('click', () => {
+    initAudio();
+    msgOverlay.classList.add('hidden');
+    if (state.mode === 'paused') {
+      state.mode = 'play';
+      btnPause.textContent = '⏸ Pause';
+    } else if (state.mode === 'clear') {
+      if (state.stageIdx + 1 < PALACES.length) {
+        state.mode = 'play';
+        loadStage(state.stageIdx + 1);
+      } else {
+        state.mode = 'play';
+        state.score = 0; state.stars = 0; state.lives = 3;
+        loadStage(0);
+      }
+    } else {
+      state.mode = 'play';
+      state.score = 0; state.stars = 0; state.lives = 3;
+      loadStage(0);
+    }
+  });
+
+  btnRestartStage.addEventListener('click', () => {
+    initAudio();
+    if (state.mode === 'play' || state.mode === 'paused') {
+      msgOverlay.classList.add('hidden');
+      state.mode = 'play';
+      btnPause.textContent = '⏸ Pause';
+      loadStage(state.stageIdx);
+    }
+  });
+  btnPause.addEventListener('click', () => { initAudio(); togglePause(); });
+  btnSound.addEventListener('click', () => {
+    initAudio();
+    sfxOn = !sfxOn;
+    btnSound.textContent = sfxOn ? '🔊 SFX' : '🔇 SFX';
+    btnSound.classList.toggle('active', sfxOn);
+  });
+  btnMusic.addEventListener('click', () => {
+    initAudio();
+    bgmOn = !bgmOn;
+    btnMusic.textContent = bgmOn ? '🎵 BGM ON' : '🎵 BGM';
+    btnMusic.classList.toggle('active', bgmOn);
+    if (bgmOn) startBgm(); else stopBgm();
+  });
+
+  function hurtPlayer() {
+    if (state.invuln > 0) return;
+    SFX.hurt();
+    state.lives--;
+    state.shake = 0.25;
+    addParticles(state.player.x + TILE / 2, state.player.y + TILE / 2, '#ff5c7a', 16);
+    if (state.lives <= 0) {
+      state.mode = 'gameover';
+      updateHud();
+      showMessage('GAME OVER', `Final Score: ${state.score} · Stars: ${state.stars}`, 'PLAY AGAIN');
+    } else {
+      loadStage(state.stageIdx);
+    }
+  }
+
+  // --- Update Loop ---
+  function update(dt) {
+    state.tick += dt;
+    ensureTouch();
+    lastTouch = TC ? TC.getInput() : null;
+    if (lastTouch && lastTouch.aPressed) doPlayerFlip();
+    if (state.mode !== 'play') return;
+
+    if (state.invuln > 0) state.invuln -= dt;
+    if (state.speedBoost > 0) state.speedBoost -= dt;
+    if (state.shake > 0) state.shake = Math.max(0, state.shake - dt);
+
+    // Tile flip animations
+    for (let r = 1; r <= ROWS - 2; r++) {
+      for (let c = 1; c <= COLS - 2; c++) {
+        if (state.tiles[r][c].flipAnim > 0) {
+          state.tiles[r][c].flipAnim = Math.max(0, state.tiles[r][c].flipAnim - dt * 4.5);
+        }
+      }
+    }
+
+    // Player movement (clamped inside playable palace floor)
+    const p = state.player;
+    if (p.flipCd > 0) p.flipCd -= dt;
+    const spd = state.speedBoost > 0 ? p.speed * 1.4 : p.speed;
+    let dx = 0, dy = 0;
+    if (keys['arrowup'] || keys['w']) { dy = -1; p.dir = 'up'; }
+    else if (keys['arrowdown'] || keys['s']) { dy = 1; p.dir = 'down'; }
+    else if (keys['arrowleft'] || keys['a']) { dx = -1; p.dir = 'left'; }
+    else if (keys['arrowright'] || keys['d']) { dx = 1; p.dir = 'right'; }
+    else if (lastTouch && (Math.abs(lastTouch.x) > 0.35 || Math.abs(lastTouch.y) > 0.35)) {
+      if (Math.abs(lastTouch.x) > Math.abs(lastTouch.y)) { dx = lastTouch.x > 0 ? 1 : -1; p.dir = dx > 0 ? 'right' : 'left'; }
+      else { dy = lastTouch.y > 0 ? 1 : -1; p.dir = dy > 0 ? 'down' : 'up'; }
+    }
+
+    if (dx !== 0 || dy !== 0) {
+      p.moving = true;
+      p.anim += dt * 9;
+      p.x = Math.max(TILE, Math.min((COLS - 2) * TILE, p.x + dx * spd * dt));
+      p.y = Math.max(TILE, Math.min((ROWS - 2) * TILE, p.y + dy * spd * dt));
+    } else {
+      p.moving = false;
+    }
+
+    // Pick up revealed items on player's tile
+    const pc = Math.round(p.x / TILE);
+    const pr = Math.round(p.y / TILE);
+    if (isPlayableTile(pc, pr)) {
+      const rev = state.tiles[pr][pc].revealed;
+      if (rev === 'star') {
+        state.tiles[pr][pc].revealed = null;
+        state.stars++;
+        state.score += 200;
+        SFX.star();
+        addParticles(pc * TILE + TILE / 2, pr * TILE + TILE / 2, '#ffdf5e', 12);
+        addPopup(pc * TILE + 4, pr * TILE + 6, '+200★', '#ffdf5e');
+      } else if (rev === 'shoe') {
+        state.tiles[pr][pc].revealed = null;
+        state.speedBoost = 8.0;
+        state.score += 150;
+        SFX.shoe();
+        addParticles(pc * TILE + TILE / 2, pr * TILE + TILE / 2, '#66f0ff', 12);
+        addPopup(pc * TILE + 2, pr * TILE + 6, 'SPEED!', '#66f0ff');
+      }
+    }
+
+    // Update Dolls
+    const minX = TILE, maxX = (COLS - 2) * TILE;
+    const minY = TILE, maxY = (ROWS - 2) * TILE;
+
+    for (let i = state.dolls.length - 1; i >= 0; i--) {
+      const d = state.dolls[i];
+      d.anim += dt * 6;
+
+      if (d.sliding) {
+        d.x += d.vx * dt;
+        d.y += d.vy * dt;
+
+        // Billiard collision with other dolls!
+        for (let j = 0; j < state.dolls.length; j++) {
+          if (i === j) continue;
+          const o = state.dolls[j];
+          if (!o.sliding && Math.hypot(o.x - d.x, o.y - d.y) < 22) {
+            o.sliding = true;
+            o.vx = d.vx * 0.95;
+            o.vy = d.vy * 0.95;
+            SFX.launch();
+          }
+        }
+
+        // Wall smash check!
+        if (d.x <= minX - 4 || d.x >= maxX + 4 || d.y <= minY - 4 || d.y >= maxY + 4) {
+          d.hp--;
+          state.shake = 0.18;
+          if (d.hp <= 0) {
+            state.dolls.splice(i, 1);
+            const pts = d.type === 'knight' ? 800 : d.type === 'ninja' ? 500 : 300;
+            state.score += pts;
+            SFX.smash();
+            addParticles(d.x + TILE / 2, d.y + TILE / 2, '#ffdf5e', 18);
+            addPopup(Math.max(TILE, Math.min(maxX, d.x)), Math.max(TILE, Math.min(maxY, d.y)), `+${pts}!`, '#ffdf5e');
+          } else {
+            // Knight cracked & bounces back stunned
+            d.x = Math.max(minX, Math.min(maxX, d.x));
+            d.y = Math.max(minY, Math.min(maxY, d.y));
+            d.sliding = false;
+            d.stun = 0.7;
+            SFX.crack();
+            addParticles(d.x + TILE / 2, d.y + TILE / 2, '#9aa7ff', 12);
+            addPopup(d.x + 2, d.y + 4, 'CRACK!', '#9aa7ff');
+          }
+          continue;
+        }
+      } else {
+        if (d.stun > 0) {
+          d.stun -= dt;
+        } else {
+          d.aiTimer -= dt;
+          if (d.aiTimer <= 0) {
+            d.aiTimer = 0.55 + Math.random() * 0.85;
+            // Chase bias toward Bon-Bon
+            if (Math.random() < 0.7) {
+              const ddx = p.x - d.x, ddy = p.y - d.y;
+              d.dir = Math.abs(ddx) > Math.abs(ddy) ? (ddx > 0 ? 'right' : 'left') : (ddy > 0 ? 'down' : 'up');
+            } else {
+              d.dir = ['up', 'down', 'left', 'right'][Math.floor(Math.random() * 4)];
+            }
+          }
+
+          // Ninja doll occasionally flips tiles!
+          if (d.type === 'ninja') {
+            d.flipTimer -= dt;
+            if (d.flipTimer <= 0) {
+              d.flipTimer = 3.2 + Math.random() * 2.0;
+              const dd = DIRS[d.dir];
+              const fc = Math.round(d.x / TILE) + dd.dx;
+              const fr = Math.round(d.y / TILE) + dd.dy;
+              if (isPlayableTile(fc, fr)) {
+                state.tiles[fr][fc].flipAnim = 0.9;
+                state.tiles[fr][fc].layer = (state.tiles[fr][fc].layer + 1) % 3;
+                SFX.flip();
+              }
+            }
+          }
+
+          const mv = DIRS[d.dir];
+          let nx = d.x + mv.dx * d.speed * dt;
+          let ny = d.y + mv.dy * d.speed * dt;
+          if (nx < minX || nx > maxX) {
+            d.dir = d.dir === 'left' ? 'right' : 'left';
+            nx = Math.max(minX, Math.min(maxX, nx));
+          }
+          if (ny < minY || ny > maxY) {
+            d.dir = d.dir === 'up' ? 'down' : 'up';
+            ny = Math.max(minY, Math.min(maxY, ny));
+          }
+          d.x = nx; d.y = ny;
+
+          // Contact with Bon-Bon
+          if (Math.hypot(d.x - p.x, d.y - p.y) < 18) {
+            hurtPlayer();
+            return;
+          }
+        }
+      }
+    }
+
+    // Check stage clear
+    if (state.dolls.length === 0) {
+      state.score += 1000;
+      SFX.clear();
+      updateHud();
+      if (state.stageIdx + 1 < PALACES.length) {
+        state.mode = 'clear';
+        showMessage('PALACE CLEARED!', `Room Bonus +1000! Next up: ${PALACES[state.stageIdx + 1].name}`, 'NEXT PALACE ▶');
+      } else {
+        state.mode = 'victory';
+        showMessage('PRINCESS RESCUED!', `All 5 Palaces cleared! Final Score: ${state.score} · Stars: ${state.stars}`, 'PLAY AGAIN');
+      }
+      return;
+    }
+
+    // Particles & Popups
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const pt = state.particles[i];
+      pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.life -= dt;
+      if (pt.life <= 0) state.particles.splice(i, 1);
+    }
+    for (let i = state.popups.length - 1; i >= 0; i--) {
+      const pp = state.popups[i];
+      pp.y -= 24 * dt; pp.life -= dt;
+      if (pp.life <= 0) state.popups.splice(i, 1);
+    }
+
+    updateHud();
+  }
+
+  // --- Pixel-Art Rendering ---
+  function drawWallTile(c, r, def) {
+    const x = c * TILE, y = r * TILE;
+    ctx.fillStyle = def.wall2;
+    ctx.fillRect(x, y, TILE, TILE);
+    ctx.fillStyle = def.wall1;
+    ctx.fillRect(x + 2, y + 2, TILE - 4, TILE - 4);
+    // Stone brick bevels
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.fillRect(x + 3, y + 3, TILE - 6, 3);
+    ctx.fillRect(x + 3, y + 3, 3, TILE - 6);
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.fillRect(x + 3, y + TILE - 6, TILE - 6, 3);
+    // Corner jewels
+    const isCorner = (c === 0 || c === COLS - 1) && (r === 0 || r === ROWS - 1);
+    if (isCorner || (c + r) % 2 === 0) {
+      ctx.fillStyle = def.gem;
+      ctx.fillRect(x + 12, y + 12, 8, 8);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(x + 13, y + 13, 3, 3);
+    }
+  }
+
+  function drawFloorTile(c, r, def) {
+    const x = c * TILE, y = r * TILE;
+    const tile = state.tiles[r][c];
+    const pal = def.layers[tile.layer];
+
+    // Dark recess underneath when flipping
+    ctx.fillStyle = '#120821';
+    ctx.fillRect(x, y, TILE, TILE);
+
+    // Flip squish animation
+    const f = tile.flipAnim;
+    const scaleX = f > 0 ? Math.max(0.12, Math.abs(Math.cos(f * Math.PI))) : 1;
+    const drawW = Math.round((TILE - 2) * scaleX);
+    const drawX = x + 1 + Math.floor(((TILE - 2) - drawW) / 2);
+
+    ctx.fillStyle = pal.border;
+    ctx.fillRect(drawX, y + 1, drawW, TILE - 2);
+    if (drawW > 6) {
+      ctx.fillStyle = pal.bg;
+      ctx.fillRect(drawX + 2, y + 3, drawW - 4, TILE - 6);
+      // Ornate diamond motif in center
+      if (drawW > 14) {
+        ctx.fillStyle = pal.motif;
+        ctx.fillRect(drawX + Math.floor(drawW / 2) - 4, y + 12, 8, 8);
+        ctx.fillStyle = pal.border;
+        ctx.fillRect(drawX + Math.floor(drawW / 2) - 2, y + 14, 4, 4);
+      }
+    }
+
+    // Subtle sparkle hint if a hidden item is under this tile
+    if (tile.hidden && Math.floor(state.tick * 4 + c + r) % 7 === 0) {
+      ctx.fillStyle = 'rgba(255, 240, 150, 0.7)';
+      ctx.fillRect(x + 6, y + 6, 2, 2);
+    }
+
+    // Draw revealed items
+    if (tile.revealed === 'star' && f < 0.3) {
+      const bob = Math.sin(state.tick * 7 + c) * 1.5;
+      const sx = x + 10, sy = y + 9 + bob;
+      ctx.fillStyle = '#b56c00';
+      ctx.fillRect(sx + 4, sy, 4, 12);
+      ctx.fillRect(sx, sy + 4, 12, 4);
+      ctx.fillStyle = '#ffdf5e';
+      ctx.fillRect(sx + 4, sy + 1, 4, 10);
+      ctx.fillRect(sx + 1, sy + 4, 10, 4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(sx + 5, sy + 4, 2, 2);
+    } else if (tile.revealed === 'shoe' && f < 0.3) {
+      const sx = x + 9, sy = y + 10;
+      ctx.fillStyle = '#1458a8';
+      ctx.fillRect(sx, sy + 5, 14, 6);
+      ctx.fillStyle = '#5ce1ff';
+      ctx.fillRect(sx + 2, sy + 2, 7, 7);
+      ctx.fillRect(sx + 2, sy + 6, 11, 4);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(sx + 4, sy + 3, 3, 2);
+    }
+  }
+
+  function render() {
+    if (!state.tiles.length) return; // stage not loaded yet (pre-load resize race)
+    const def = PALACES[state.stageIdx] || PALACES[0];
+    ctx.save();
+    if (state.shake > 0) {
+      const mag = Math.ceil(state.shake * 14);
+      ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
+    }
+    ctx.clearRect(0, 0, W, H);
+
+    // Draw Palace Room
+    for (let r = 0; r < ROWS; r++) {
+      for (let c = 0; c < COLS; c++) {
+        if (isPlayableTile(c, r)) drawFloorTile(c, r, def);
+        else drawWallTile(c, r, def);
+      }
+    }
+
+    // Highlight tile Bon-Bon is targeting to flip
+    if (state.player && state.mode === 'play') {
+      const d = DIRS[state.player.dir];
+      const tc = Math.round(state.player.x / TILE) + d.dx;
+      const tr = Math.round(state.player.y / TILE) + d.dy;
+      if (isPlayableTile(tc, tr)) {
+        ctx.strokeStyle = 'rgba(255, 245, 130, 0.75)';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(tc * TILE + 2, tr * TILE + 2, TILE - 4, TILE - 4);
+      }
+    }
+
+    // Draw Dolls
+    for (const d of state.dolls) {
+      const spr = SPRITES[d.type];
+      const bob = d.sliding ? 0 : Math.sin(d.anim * 1.4) * 1.5;
+      // Drop shadow
+      ctx.fillStyle = 'rgba(0,0,0,0.35)';
+      ctx.fillRect(Math.round(d.x + 6), Math.round(d.y + 25), 20, 4);
+      ctx.drawImage(spr, Math.round(d.x + 4), Math.round(d.y + 3 + bob), 24, 24);
+      // Cracked indicator on 2-HP knight when damaged
+      if (d.type === 'knight' && d.hp === 1) {
+        ctx.fillStyle = '#ff4466';
+        ctx.fillRect(Math.round(d.x + 12), Math.round(d.y + 8), 8, 2);
+        ctx.fillRect(Math.round(d.x + 15), Math.round(d.y + 10), 2, 6);
+      }
+    }
+
+    // Draw Bon-Bon
+    if (state.player) {
+      const p = state.player;
+      if (state.invuln <= 0 || Math.floor(state.tick * 16) % 2 === 0) {
+        const frame = p.moving ? (Math.floor(p.anim) % 2) : 0;
+        const spr = SPRITES.hero[frame];
+        // Shadow
+        ctx.fillStyle = 'rgba(0,0,0,0.35)';
+        ctx.fillRect(Math.round(p.x + 6), Math.round(p.y + 25), 20, 4);
+        // Speed aura
+        if (state.speedBoost > 0) {
+          ctx.strokeStyle = '#66f0ff';
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(Math.round(p.x + 4), Math.round(p.y + 3), 24, 24);
+        }
+        ctx.save();
+        if (p.dir === 'left') {
+          ctx.translate(Math.round(p.x + TILE), Math.round(p.y));
+          ctx.scale(-1, 1);
+          ctx.drawImage(spr, 4, 2, 24, 24);
+        } else {
+          ctx.drawImage(spr, Math.round(p.x + 4), Math.round(p.y + 2), 24, 24);
+        }
+        ctx.restore();
+      }
+    }
+
+    // Particles
+    for (const pt of state.particles) {
+      ctx.fillStyle = pt.color;
+      ctx.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size);
+    }
+
+    // Score Popups
+    ctx.font = 'bold 9px monospace';
+    for (const pp of state.popups) {
+      ctx.fillStyle = '#140821';
+      ctx.fillText(pp.text, Math.round(pp.x + 1), Math.round(pp.y + 1));
+      ctx.fillStyle = pp.color;
+      ctx.fillText(pp.text, Math.round(pp.x), Math.round(pp.y));
+    }
+
+    ctx.restore();
+  }
+
+  let lastTime = 0;
+  let rafId = null;
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - lastTime) / 1000 || 0.016);
+    lastTime = ts;
+    update(dt);
+    render();
+    rafId = requestAnimationFrame(loop);
+  }
+
+  function fitCanvas() {
+    // Fit the 288x224 stage to the screen: integer scale when it fits (crisp
+    // pixels on desktop), fractional full-width fit on phones.
+    const s = Math.min(window.innerWidth / W, window.innerHeight / H);
+    const scale = s >= 2 ? Math.floor(s) : s;
+    canvas.style.width = Math.round(W * scale) + 'px';
+    canvas.style.height = Math.round(H * scale) + 'px';
+  }
+  window.addEventListener('resize', () => { fitCanvas(); render(); });
+  window.addEventListener('load', () => {
+    loadStage(0);
+    fitCanvas();
+    if (rafId) cancelAnimationFrame(rafId);
+    lastTime = performance.now();
+    rafId = requestAnimationFrame(loop);
+  });
+})();
+</script>
+</body>
+</html>
