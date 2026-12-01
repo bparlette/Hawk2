@@ -49,6 +49,7 @@ class Game {
 
     this.keys = { left: false, right: false };
     this.touch = { left: false, right: false };
+    this._perchPrev = { left: false, right: false };
 
     this.physics = new PhysicsWorld(this.machine, this.createCallbacks());
     this.renderer = new Renderer(this.canvas, this.machine, this.physics);
@@ -99,6 +100,10 @@ class Game {
       state: 'walk',
       squashT: 0,
       gone: false,
+      lift: 0,
+      pileProp: null,
+      slotA: 0,
+      climbSeed: 1,
     };
     this.zombies.push(z);
     return z;
@@ -166,26 +171,60 @@ class Game {
         if (z.squashT >= 1) z.gone = true;
         continue;
       }
-      z.y += z.speed * sdt;
-      z.x += Math.sin(this.physics.time * 1.7 + z.phase) * 9 * sdt;
-      const floorBot = tierTopY(z.floor) + FLOOR_H;
-      if (z.y > floorBot + 30) {
-        if (z.floor > 1) {
-          // pours down into the floor below
-          z.floor -= 1;
-          z.y = tierTopY(z.floor) + FLOOR_H - 6;
-          if (z.floor < ballFloor - 1) {
-            // left far behind the climb: gone, and the floor may spawn a replacement
-            z.gone = true;
-            this.floorSpawned[z.floor + 1] = Math.max(0, this.floorSpawned[z.floor + 1] - 1);
+      if (z.state === 'pile' && z.pileProp) {
+        // Piled onto a last-stand prop: shuffle to a ring slot around it and
+        // climb as the pile grows (the renderer reads z.lift as stack height)
+        const prop = z.pileProp;
+        const sx = prop.cx + Math.cos(z.slotA || 0) * (prop.w / 2 + 15);
+        const sy = prop.cy + Math.sin(z.slotA || 0) * (prop.d / 2 + 15);
+        const dx = sx - z.x;
+        const dy = sy - z.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 1e-4) {
+          const step = Math.min(dist, 150 * sdt);
+          z.x += (dx / dist) * step;
+          z.y += (dy / dist) * step;
+        }
+        z.lift = prop.pile * prop.roofH * 0.92 * (z.climbSeed || 1);
+      } else {
+        if (z.state === 'pile') { z.state = 'walk'; z.pileProp = null; z.lift = 0; }
+        let speedMul = 1;
+        for (const prop of this.machine.props) {
+          if (prop.tier !== z.floor) continue;
+          const inX = z.x > prop.x1 - 12 && z.x < prop.x2 + 12;
+          const inY = z.y > prop.y1 - 12 && z.y < prop.y2 + 12;
+          if (!inX || !inY) continue;
+          if (prop.kind === 'fence') {
+            speedMul = Math.min(speedMul, 0.45); // fences slow the crossing
+          } else {
+            // cars & trailers are walked around, never through
+            const toLeft = z.x - (prop.x1 - 12);
+            const toRight = (prop.x2 + 12) - z.x;
+            z.x += (toLeft < toRight ? -1 : 1) * 110 * sdt;
           }
-        } else {
-          z.y = tierTopY(1) + 130; // lobby shamblers loop back to the top of the lobby
+        }
+        z.y += z.speed * speedMul * sdt;
+        z.x += Math.sin(this.physics.time * 1.7 + z.phase) * 9 * sdt;
+        const floorBot = tierTopY(z.floor) + FLOOR_H;
+        if (z.y > floorBot + 30) {
+          if (z.floor > 1) {
+            // pours down into the floor below
+            z.floor -= 1;
+            z.y = tierTopY(z.floor) + FLOOR_H - 6;
+            if (z.floor < ballFloor - 1) {
+              // left far behind the climb: gone, and the floor may spawn a replacement
+              z.gone = true;
+              this.floorSpawned[z.floor + 1] = Math.max(0, this.floorSpawned[z.floor + 1] - 1);
+            }
+          } else {
+            z.y = tierTopY(1) + 130; // lobby shamblers loop back to the top of the lobby
+          }
         }
       }
-      // PLOW: the ball bowls straight through
+      // PLOW: the ball bowls straight through (a perched ball never plows —
+      // its roof defence is deliberate, see updatePerch)
       for (const b of this.physics.balls) {
-        if (b.inPlunger || b.rampState || b.wireformState || b.tunnelState || b.saucerState) continue;
+        if (b.inPlunger || b.rampState || b.wireformState || b.tunnelState || b.saucerState || b.perchState) continue;
         const dx = b.x - z.x;
         const dy = b.y - z.y;
         if (dx * dx + dy * dy < 38 * 38) {
@@ -213,9 +252,153 @@ class Game {
 
     this.updateHorde(sdt, ball, ballFloor);
     this.updateExtraction(sdt, ball);
+    this.updatePerch(sdt);
+  }
+
+  // ---------- LAST STAND: perch / pile / swarm ----------
+  // The ball IS the survivor in this game, so "climb the car" = drop softly
+  // onto a prop roof and perch there (physics pins it, z = roof elevation).
+  // Up top it keeps its full offence — it bowls climbers off the roof as they
+  // arrive — but every zombie on the floor piles onto the prop, the pile
+  // climbs at the prop's pileRate, and at pile >= 1 the swarm takes the roof
+  // and the ball is dragged down a floor: the game's normal horde death.
+  updatePerch(sdt) {
+    const input = { left: this.keys.left || this.touch.left, right: this.keys.right || this.touch.right };
+    for (const ball of this.physics.balls) {
+      const st = ball.perchState;
+      if (!st) continue;
+      const prop = st.prop;
+      st.t += sdt;
+
+      // Bail out: a fresh flipper-side press hops off the roof that way
+      const leftEdge = input.left && !this._perchPrev.left;
+      const rightEdge = input.right && !this._perchPrev.right;
+      if (leftEdge || rightEdge) {
+        this.dismountPerch(ball, leftEdge && !rightEdge ? -1 : 1);
+        continue;
+      }
+
+      // The pile climbs while you sit — faster with more zombies on the
+      // floor, faster the longer you stay, faster on later nights
+      let aliveFloor = 0;
+      for (const z of this.zombies) if (!z.gone && z.floor === prop.tier && z.state !== 'squash') aliveFloor++;
+      const growth = prop.pileRate * (0.65 + aliveFloor / 16) * (1 + (this.night - 1) * 0.12) * (1 + st.t / 26);
+      prop.pile = Math.min(1, prop.pile + growth * sdt);
+
+      // Nearby zombies break off and pile onto the prop (ring of 9)
+      let pileCount = 0;
+      for (const z of this.zombies) if (z.pileProp === prop && z.state === 'pile') pileCount++;
+      if (pileCount < 9) {
+        for (const z of this.zombies) {
+          if (pileCount >= 9) break;
+          if (z.gone || z.state !== 'walk' || z.floor !== prop.tier || z.pileProp) continue;
+          const dx = z.x - prop.cx;
+          const dy = z.y - prop.cy;
+          if (dx * dx + dy * dy < 165 * 165) {
+            z.state = 'pile';
+            z.pileProp = prop;
+            z.slotA = (pileCount / 9) * Math.PI * 2 + Math.random() * 0.35;
+            z.climbSeed = 0.7 + Math.random() * 0.45;
+            pileCount++;
+          }
+        }
+      }
+
+      // Roof defence: climbers near the top get bowled off (score + chain
+      // through the normal plow path), knocking the pile down a notch
+      st.defT -= sdt;
+      if (st.defT <= 0) {
+        st.defT = 0.55;
+        let climber = null;
+        let best = -1;
+        for (const z of this.zombies) {
+          if (z.pileProp === prop && z.state === 'pile' && (z.lift || 0) > best) {
+            best = z.lift || 0;
+            climber = z;
+          }
+        }
+        if (climber && best >= prop.roofH * 0.3) {
+          climber.pileProp = null;
+          climber.lift = 0;
+          this.plowZombie(climber, ball);
+          prop.pile = Math.max(0, prop.pile - 0.07);
+        }
+      }
+
+      // The readable tell: warnings as the pile climbs
+      if (prop.pile >= 0.7 && !prop.warned70) {
+        prop.warned70 = true;
+        this.audio.playMoan();
+        this.renderer.spawnPopup(prop.cx, prop.y1 - 26, 'THE PILE IS CLIMBING!', '#fda4af', true);
+      }
+      if (prop.pile >= 0.9 && !prop.warned90) {
+        prop.warned90 = true;
+        this.showCallout('⚠ SWARM AT THE ROOF — BAIL OUT!');
+        this.buzz([24, 40, 24]);
+      }
+
+      if (prop.pile >= 1) this.swarmOff(ball, prop);
+    }
+    this._perchPrev = input;
+
+    // Unperched props: the pile slumps back down and its zombies wander off
+    for (const prop of this.machine.props) {
+      const occupied = this.physics.balls.some((b) => b.perchState && b.perchState.prop === prop);
+      if (occupied || prop.pile <= 0) continue;
+      prop.pile = Math.max(0, prop.pile - sdt * 0.25);
+      if (prop.pile <= 0.3) this.releasePile(prop);
+      if (prop.pile <= 0) {
+        prop.warned70 = false;
+        prop.warned90 = false;
+      }
+    }
+  }
+
+  dismountPerch(ball, dir) {
+    const st = ball.perchState;
+    if (!st) return;
+    const prop = st.prop;
+    ball.perchState = null;
+    ball.z = 0;
+    ball.x = prop.cx + dir * (prop.w / 2 + 4);
+    ball.y = prop.cy;
+    ball.vx = dir * 340;
+    ball.vy = -310;
+    ball.propCooldown = 0.9;
+    ball.anchorX = ball.x;
+    ball.anchorY = ball.y;
+    ball.anchorTime = 0;
+    this.audio.playTarget(3);
+    this.renderer.spawnRing(prop.cx, prop.cy, 44, '#fde047', 2.6);
+    this.renderer.spawnPopup(prop.cx, prop.y1 - 24, 'OFF THE ROOF!', '#fde047');
+  }
+
+  releasePile(prop) {
+    for (const z of this.zombies) {
+      if (z.pileProp === prop) {
+        z.pileProp = null;
+        z.lift = 0;
+        if (z.state === 'pile') z.state = 'walk';
+      }
+    }
+  }
+
+  swarmOff(ball, prop) {
+    ball.perchState = null;
+    ball.z = 0;
+    this.releasePile(prop);
+    prop.pile = 0.3;
+    prop.warned70 = false;
+    prop.warned90 = false;
+    this.dragBallDown(ball, ball.tier);
+    this.showCallout('SWARMED OFF THE ROOF — THE PILE TOOK YOU!');
   }
 
   plowZombie(z, ball) {
+    if (z.pileProp) {
+      z.pileProp = null;
+      z.lift = 0;
+    }
     z.state = 'squash';
     z.squashT = 0;
     this.kills++;
@@ -283,6 +466,13 @@ class Game {
   }
 
   dragBallDown(ball, floor) {
+    if (ball.perchState) {
+      const prop = ball.perchState.prop;
+      ball.perchState = null;
+      ball.z = 0;
+      this.releasePile(prop);
+      prop.pile = Math.min(prop.pile, 0.3);
+    }
     this.horde.active = false;
     this.stallT = 0;
     this.audio.playDragged();
@@ -525,6 +715,17 @@ class Game {
         this.renderer.spawnRing(s.x, s.y, 70, '#ffffff', 3.5);
         this.renderer.spawnSparks(s.x, s.y, s.color, 20, 320);
         this.renderer.spawnPopup(s.x, s.y - 24, `+${pts}`, '#fde047', true);
+      },
+      onPropMount: (prop, ball) => {
+        if (this.mode !== 'playing' || ball.perchState) return;
+        ball.perchState = { prop, t: 0, defT: 0.35 };
+        this.addScore(150);
+        this.audio.playSaucerCapture();
+        this.renderer.spawnRing(prop.cx, prop.cy, 52, '#fde047', 3);
+        const label = prop.kind === 'fence' ? 'ON THE FENCE!' : prop.kind === 'trailer' ? 'ON THE TRAILER ROOF!' : 'ON THE CAR ROOF!';
+        this.renderer.spawnPopup(prop.cx, prop.y1 - 24, label, '#fde047', true);
+        this.showCallout(prop.kind === 'fence' ? 'ON THE FENCE — A HOP-UP, NOT A REFUGE!' : 'LAST STAND — HOLD THE ROOF!');
+        this.refreshHUD();
       },
       onRampEnter: (ramp, ball, isOpen) => {
         this.audio.playTubeRide(0.65);
@@ -871,6 +1072,7 @@ class Game {
     this.extractionT = -1;
     this.extracted = false;
     this.moanTimer = 7;
+    this._perchPrev = { left: false, right: false };
     this.linkRenderer();
 
     this.physics.spawnBallOnPlunger(true);
@@ -994,7 +1196,7 @@ class Game {
       this.updateZombies(sdt);
       let rollSpeed = 0;
       for (const b of this.physics.balls) {
-        if (!b.rampState && !b.wireformState && !b.tunnelState && !b.saucerState && !b.inPlunger) {
+        if (!b.rampState && !b.wireformState && !b.tunnelState && !b.saucerState && !b.inPlunger && !b.perchState) {
           rollSpeed = Math.max(rollSpeed, Math.hypot(b.vx, b.vy));
         }
       }
@@ -1045,6 +1247,13 @@ class Game {
       peakTier: this.peakTier,
       camY: +this.renderer.camY.toFixed(1),
       flippers: this.machine.flippers.length,
+      perch: b0 && b0.perchState ? {
+        kind: b0.perchState.prop.kind,
+        tier: b0.perchState.prop.tier,
+        t: +b0.perchState.t.toFixed(2),
+        pile: +b0.perchState.prop.pile.toFixed(3),
+      } : null,
+      props: this.machine.props.map((p) => ({ kind: p.kind, tier: p.tier, pile: +p.pile.toFixed(2) })),
       ball0: b0 ? {
         x: +b0.x.toFixed(1),
         y: +b0.y.toFixed(1),
@@ -1056,6 +1265,7 @@ class Game {
         onRamp: !!b0.rampState,
         onWireform: !!b0.wireformState,
         inTunnel: !!b0.tunnelState,
+        perched: !!b0.perchState,
       } : null,
       barriers,
       audioStats: this.audio.stats ? { ...this.audio.stats } : null,
@@ -1079,6 +1289,8 @@ const debugHandle = {
     b.wireformState = null;
     b.tunnelState = null;
     b.saucerState = null;
+    b.perchState = null;
+    b.propCooldown = 0;
     b.tunnelCooldown = 0;
     b.z = 0;
     b.x = x; b.y = y; b.vx = vx; b.vy = vy;
@@ -1126,6 +1338,21 @@ const debugHandle = {
   },
   forceHorde: () => {
     game.stallT = 99;
+  },
+  // ---- LAST STAND debug ----
+  perch: () => {
+    const b = game.physics.balls[0];
+    return b && b.perchState
+      ? { kind: b.perchState.prop.kind, tier: b.perchState.prop.tier, t: +b.perchState.t.toFixed(2), pile: +b.perchState.prop.pile.toFixed(3) }
+      : null;
+  },
+  // Screenshot staging only: set a prop's pile level directly. (The mount,
+  // pile climb, roof defence and swarm are proven organically via stepFrames.)
+  stagePile: (tier, kind, v) => {
+    const prop = game.machine.props.find((p) => p.tier === tier && p.kind === kind);
+    if (!prop) return false;
+    prop.pile = v;
+    return true;
   },
   // Drives the REAL horde logic in a tight loop: pins the ball low on `floor`
   // (re-pinned each sub-step, as a player hovering low would be) until the

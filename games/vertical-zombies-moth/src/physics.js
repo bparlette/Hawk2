@@ -97,6 +97,8 @@ export class PhysicsWorld {
       tunnelCooldown: 0,
       saucerState: null,
       saucerCooldown: 0,
+      perchState: null,
+      propCooldown: 0,
       ascentFlapCooldown: 0,
       anchorX: p.x,
       anchorY: p.restY,
@@ -125,6 +127,8 @@ export class PhysicsWorld {
       tunnelCooldown: 0.45,
       saucerState: null,
       saucerCooldown: 0.45,
+      perchState: null,
+      propCooldown: 0,
       ascentFlapCooldown: 0,
       anchorX: x,
       anchorY: y,
@@ -201,7 +205,7 @@ export class PhysicsWorld {
     if (this.nudgeCooldown > 0) return false;
     this.nudgeCooldown = 0.75;
     for (const b of this.balls) {
-      if (b.rampState || b.wireformState || b.tunnelState || b.saucerState || b.inPlunger) continue;
+      if (b.rampState || b.wireformState || b.tunnelState || b.saucerState || b.inPlunger || b.perchState) continue;
       b.vx += dirX * 145 + (Math.random() - 0.5) * 65;
       b.vy -= 175;
     }
@@ -408,6 +412,7 @@ export class PhysicsWorld {
     if (ball.rampCooldown > 0) ball.rampCooldown = Math.max(0, ball.rampCooldown - subDt);
     if (ball.tunnelCooldown > 0) ball.tunnelCooldown = Math.max(0, ball.tunnelCooldown - subDt);
     if (ball.saucerCooldown > 0) ball.saucerCooldown = Math.max(0, ball.saucerCooldown - subDt);
+    if (ball.propCooldown > 0) ball.propCooldown = Math.max(0, ball.propCooldown - subDt);
     if (ball.ascentFlapCooldown > 0) ball.ascentFlapCooldown = Math.max(0, ball.ascentFlapCooldown - subDt);
 
     // 0. Traveling Below Playfield Inside Subterranean Tunnel
@@ -590,6 +595,22 @@ export class PhysicsWorld {
       return;
     }
 
+    // 3.5 Perched on a Last-Stand Prop (car / fence / trailer roof)
+    // Game logic owns entry & exit (game.js updatePerch); physics just pins
+    // the ball to the roof centre at the prop's elevation, saucer-style.
+    if (ball.perchState) {
+      const prop = ball.perchState.prop;
+      ball.x += (prop.cx - ball.x) * Math.min(1, subDt * 18);
+      ball.y += (prop.cy - ball.y) * Math.min(1, subDt * 18);
+      ball.vx = 0;
+      ball.vy = 0;
+      ball.z = prop.roofZ;
+      ball.anchorX = ball.x;
+      ball.anchorY = ball.y;
+      ball.anchorTime = 0;
+      return;
+    }
+
     // 4. Resting on Plunger Spring
     if (ball.inPlunger) {
       const restTargetY = this.m.plunger.restY + this.plungerCharge * 22;
@@ -669,6 +690,40 @@ export class PhysicsWorld {
     for (const w of this.m.walls) {
       if (w.tier < minT || w.tier > maxT) continue;
       this.collideSegment(ball, w.x1, w.y1, w.x2, w.y2, 1.5, w.restitution);
+    }
+
+    // 7b. Last-Stand Props (solid AABBs) — a SOFT landing on the roof mounts
+    // the perch (climb up); every other contact is a solid bounce off.
+    if (!ball.perchState && ball.propCooldown <= 0 && ball.z < 0.15) {
+      for (const prop of this.m.props) {
+        if (prop.tier < minT || prop.tier > maxT) continue;
+        const r = ball.r;
+        if (ball.x < prop.x1 - r || ball.x > prop.x2 + r || ball.y < prop.y1 - r || ball.y > prop.y2 + r) continue;
+        const penTop = (ball.y + r) - prop.y1;
+        const penBot = prop.y2 - (ball.y - r);
+        const penLeft = (ball.x + r) - prop.x1;
+        const penRight = prop.x2 - (ball.x - r);
+        const minPen = Math.min(penTop, penBot, penLeft, penRight);
+        if (minPen === penTop && ball.vy > 0) {
+          // Landing on the roof: soft drop = climb aboard, fast slam = bounce
+          const spd = Math.hypot(ball.vx, ball.vy);
+          if (spd <= 860 && ball.x > prop.x1 + 4 && ball.x < prop.x2 - 4) {
+            this.cb.onPropMount && this.cb.onPropMount(prop, ball);
+            if (ball.perchState) return;
+          }
+          ball.y = prop.y1 - r;
+          if (ball.vy > 0) ball.vy = -ball.vy * 0.42;
+        } else if (minPen === penBot) {
+          ball.y = prop.y2 + r;
+          if (ball.vy < 0) ball.vy = -ball.vy * 0.42;
+        } else if (minPen === penLeft) {
+          ball.x = prop.x1 - r;
+          if (ball.vx > 0) ball.vx = -ball.vx * 0.42;
+        } else {
+          ball.x = prop.x2 + r;
+          if (ball.vx < 0) ball.vx = -ball.vx * 0.42;
+        }
+      }
     }
 
     // 8. One-Way Plunger Exit Gate
@@ -1160,10 +1215,10 @@ export class PhysicsWorld {
   collideBalls() {
     for (let i = 0; i < this.balls.length; i++) {
       const a = this.balls[i];
-      if (Math.abs(a.z) > 0.25 || a.saucerState || a.inPlunger) continue;
+      if (Math.abs(a.z) > 0.25 || a.saucerState || a.inPlunger || a.perchState) continue;
       for (let j = i + 1; j < this.balls.length; j++) {
         const b = this.balls[j];
-        if (Math.abs(b.z) > 0.25 || b.saucerState || b.inPlunger) continue;
+        if (Math.abs(b.z) > 0.25 || b.saucerState || b.inPlunger || b.perchState) continue;
         const dx = b.x - a.x;
         const dy = b.y - a.y;
         const dist = Math.hypot(dx, dy);
