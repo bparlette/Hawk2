@@ -127,7 +127,14 @@
    ring around a perch is 55%+ full (rate scales with fullness and the
    pile; at full pressure the timer is still exactly ruin seconds),
    and even unperched structures besieged by a huge stuck crowd accrue
-   at 0.3x. (2) ENDLESS LEVELS — the 65s dawn clock is now the LEVEL
+   at 0.3x. First free-play proof then exposed the deeper blocker:
+   the hero's auto-weapons kill the horde at range, so in real play
+   the living ring NEVER fills (measured max fill 0.59 / pile 0.07
+   over 3 perched levels). The fix is the game's own fiction: THE
+   PILE IS MADE OF BODIES — every kill at a structure's walls stacks
+   onto its pile (killPile per kind), so a long siege climbs over the
+   corpses no matter how strong the defense, and a maxed pile counts
+   as the surround on its own. (2) ENDLESS LEVELS — the 65s dawn clock is now the LEVEL
    clock: survive it and the next level starts (banner, brief spawn
    breather, shockwave), forever. Difficulty is driven by total run
    time + level (spawn refill, wolf share, enemy HP/speed creep, all
@@ -738,11 +745,11 @@ function spawnEnemy(distMin = 290, atX, atY, pinned) {
 // collapses (rework 5; pressure model in rework 6): van 3 · trailer 5 ·
 // tower 7.
 const PROP_KINDS = {
-  van:     { hw: 46, hd: 22, lift: 25, need: 17, rate: 0.031, ring: 66, ruin: 3, label: 'LAST STAND — HOLD THE VAN ROOF!' },
-  trailer: { hw: 68, hd: 28, lift: 30, need: 24, rate: 0.023, ring: 88, ruin: 5, label: 'TRAILER ROOF — HIGH GROUND!' },
+  van:     { hw: 46, hd: 22, lift: 25, need: 17, rate: 0.031, ring: 66, ruin: 3, killPile: 0.016, label: 'LAST STAND — HOLD THE VAN ROOF!' },
+  trailer: { hw: 68, hd: 28, lift: 30, need: 24, rate: 0.023, ring: 88, ruin: 5, killPile: 0.012, label: 'TRAILER ROOF — HIGH GROUND!' },
   // the water tower: 3x the trailer's lift, a wide base ring for the horde
   // to mass in, and a slow pile — the park's true last stand (~50s pinned)
-  tower:   { hw: 34, hd: 34, lift: 90, need: 30, rate: 0.0115, ring: 104, ruin: 7, label: 'WATER TOWER — THE LAST STAND!' },
+  tower:   { hw: 34, hd: 34, lift: 90, need: 30, rate: 0.0115, ring: 104, ruin: 7, killPile: 0.008, label: 'WATER TOWER — THE LAST STAND!' },
 };
 const CP_MAX = 4; // dynamic props (vans) alive at once; lot trailers are fixed and not counted
 const props = [];
@@ -915,9 +922,13 @@ function updatePiles(dt) {
       // pressure the timer is exactly K.ruin seconds (van 3 · house 5 ·
       // tower 7) — but now pressure also builds during heavy waves under
       // an active defense, and drains at 2x when the ring is cleared, so
-      // thinning the ring still saves the structure.
+      // thinning the ring still saves the structure. The "ring" that
+      // counts is max(live fill, the pile itself): once the bodies are
+      // stacked to the roof, the structure is surrounded by the pile
+      // even if the hero's fire momentarily thins the living ring.
       const fill = crowd / K.need;
-      const press = fill >= 0.55 ? clamp((fill - 0.55) / 0.45, 0, 1) * clamp((p.pile - 0.45) / 0.55, 0, 1) : 0;
+      const siege = Math.max(fill, p.pile);
+      const press = siege >= 0.55 ? clamp((siege - 0.55) / 0.45, 0, 1) * clamp((p.pile - 0.45) / 0.55, 0, 1) : 0;
       if (press > 0) {
         if (p.surround <= 0 && press >= 0.3) { showBanner('⚠ SURROUNDED — IT\'S COMING DOWN!', '#FF3D5E', 1300); Audio8.play('warn'); }
         p.surround = Math.min(K.ruin, p.surround + dt * press);
@@ -949,7 +960,7 @@ function updatePiles(dt) {
         }
         if (p.surround >= K.ruin) { destroyProp(i); continue; }
       } else {
-        p.pile = Math.max(0, p.pile - dt * 0.25);
+        p.pile = Math.max(0, p.pile - dt * 0.08); // corpse piles settle slowly — a fought-over house stays piled
         p.surround = Math.max(0, p.surround - dt * 3);
         p.stress = clamp(p.surround / K.ruin, 0, 1);
       }
@@ -1276,6 +1287,20 @@ function update(dt) {
   for (const e of enemies) {
     if (e.hp <= 0) {
       kills++;
+      // THE PILE IS MADE OF BODIES (rework 6): a kill at a structure's
+      // walls stacks onto its pile. This is the channel that makes
+      // destruction real in free play — the hero's auto-weapons shred
+      // the horde at range, so the living ring rarely fills (measured:
+      // max fill 0.59, pile 0.07 over 3 levels of perched free play),
+      // but every one of those kills lands near the walls and the pile
+      // climbs over the corpses until the climbers reach the roof.
+      for (let pi = 0; pi < props.length; pi++) {
+        const p = props[pi];
+        if (p.dead) continue;
+        const K = PROP_KINDS[p.kind], rr = K.ring + 26;
+        const dx = e.x - p.x, dy = e.y - p.y;
+        if (dx * dx + dy * dy < rr * rr) p.pile = Math.min(1, p.pile + K.killPile);
+      }
       burst(e.x, e.y, BAND_COLORS[e.band], e.band === 'wolf' ? 10 : 6);
       if (e.band === 'wolf') shakeAmp = Math.max(shakeAmp, 2.5);
       if (gems.length < 220) gems.push({ x: e.x, y: e.y, val: e.xp, magnet: false, phase: rand(TAU), px: e.x, py: e.y });
