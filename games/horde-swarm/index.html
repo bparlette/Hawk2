@@ -1294,12 +1294,23 @@ function update(dt) {
       // max fill 0.59, pile 0.07 over 3 levels of perched free play),
       // but every one of those kills lands near the walls and the pile
       // climbs over the corpses until the climbers reach the roof.
+      let inZonePerch = false;
       for (let pi = 0; pi < props.length; pi++) {
         const p = props[pi];
         if (p.dead) continue;
         const K = PROP_KINDS[p.kind], rr = K.ring + 26;
         const dx = e.x - p.x, dy = e.y - p.y;
-        if (dx * dx + dy * dy < rr * rr) p.pile = Math.min(1, p.pile + K.killPile);
+        if (dx * dx + dy * dy < rr * rr) { p.pile = Math.min(1, p.pile + K.killPile); if (pi === perch) inZonePerch = true; }
+      }
+      // …and the assault itself presses in: while the hero HOLDS a perch,
+      // every kill feeds the siege at 0.3x wherever it lands. Without
+      // this, a snowballed hero (max shots/blades) kills everything at
+      // 200px+ and the in-zone channel starves — measured: one van stood
+      // 193s under a level-13 hero while a weaker hero lost one in 14s.
+      // Scaling with the kill rate makes the pressure snowball-proof.
+      if (perch >= 0 && !inZonePerch) {
+        const p = props[perch];
+        if (p && !p.dead) p.pile = Math.min(1, p.pile + PROP_KINDS[p.kind].killPile * 0.3);
       }
       burst(e.x, e.y, BAND_COLORS[e.band], e.band === 'wolf' ? 10 : 6);
       if (e.band === 'wolf') shakeAmp = Math.max(shakeAmp, 2.5);
