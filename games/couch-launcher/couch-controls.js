@@ -30,11 +30,19 @@
   };
 
   function getKeySpec(action) {
-    // On SNES, Y (KeyS, keyCode 83, btn 1) is Attack/Hit/Shoot (TMNT IV, Mega Man X, Contra III)
-    // and B (KeyX, keyCode 88, btn 0) is Jump/Confirm.
+    // Core/game-specific 2-button ergonomics:
+    // - Super Bomberman (SNES): A = Drop Bomb (SNES A, btn 8), B = Detonate/Special (SNES B, btn 0)
+    // - Other SNES action games (TMNT IV, Mega Man X, Contra III, Mario Kart):
+    //   A = Jump/Gas (SNES B, btn 0), B = Attack/Shoot/Brake (SNES Y, btn 1)
     if (window.EJS_core === 'snes') {
-      if (action === 'a') return { key: 'x', code: 'KeyX', keyCode: 88, btn: 0 };
-      if (action === 'b') return { key: 's', code: 'KeyS', keyCode: 83, btn: 1 };
+      const name = String(window.EJS_gameName || '').toLowerCase();
+      if (name.includes('bomberman')) {
+        if (action === 'a') return { key: 'z', code: 'KeyZ', keyCode: 90, btn: 8 };
+        if (action === 'b') return { key: 'x', code: 'KeyX', keyCode: 88, btn: 0 };
+      } else {
+        if (action === 'a') return { key: 'x', code: 'KeyX', keyCode: 88, btn: 0 };
+        if (action === 'b') return { key: 's', code: 'KeyS', keyCode: 83, btn: 1 };
+      }
     }
     const base = BASE_KEY_MAP[action];
     if (!base) return null;
@@ -42,27 +50,42 @@
     return Object.assign({ btn: btnMap[action] }, base);
   }
 
+  let audioUnlocked = false;
+  function resetAudioUnlock() {
+    audioUnlocked = false;
+  }
   function autoResumeEmulator() {
+    if (audioUnlocked) return;
     const emu = window.EJS_emulator;
     if (!emu) return;
     try {
-      if (emu.paused && typeof emu.play === 'function') emu.play();
-      if (emu.Module && typeof emu.Module.resumeMainLoop === 'function') emu.Module.resumeMainLoop();
       const al = emu.Module && emu.Module.AL;
-      if (al && al.currentCtx) {
-        if (al.currentCtx.audioCtx && al.currentCtx.audioCtx.state === 'suspended') {
-          al.currentCtx.audioCtx.resume().catch(() => {});
+      let anySuspended = false;
+      if (al) {
+        const ctxs = new Set();
+        if (al.currentCtx && al.currentCtx.audioCtx) ctxs.add(al.currentCtx.audioCtx);
+        if (al.contexts) {
+          Object.values(al.contexts).forEach((c) => { if (c && c.audioCtx) ctxs.add(c.audioCtx); });
         }
-        if (al.currentCtx.sources) {
-          al.currentCtx.sources.forEach((src) => {
-            try {
-              if (src && src.gain && src.gain.context && src.gain.context.state === 'suspended') {
-                src.gain.context.resume().catch(() => {});
-              }
-            } catch {}
+        if (al.currentCtx && al.currentCtx.sources) {
+          const list = typeof al.currentCtx.sources.forEach === 'function'
+            ? Array.from(al.currentCtx.sources.values ? al.currentCtx.sources.values() : al.currentCtx.sources)
+            : Object.values(al.currentCtx.sources);
+          list.forEach((src) => {
+            if (src && src.gain && src.gain.context) ctxs.add(src.gain.context);
           });
         }
+        ctxs.forEach((ctx) => {
+          try {
+            if (ctx && ctx.state === 'suspended') {
+              anySuspended = true;
+              ctx.resume();
+            }
+          } catch {}
+        });
+        if (ctxs.size > 0 && !anySuspended) audioUnlocked = true;
       }
+      if (emu.paused && typeof emu.play === 'function') emu.play();
       if (emu.frontend && typeof emu.frontend.closePopup === 'function' && emu.frontend.isPopupOpen && emu.frontend.isPopupOpen()) {
         emu.frontend.closePopup();
       }
@@ -115,6 +138,8 @@
   function applyEmulatorJSConfig() {
     window.EJS_defaultOptions = Object.assign({}, window.EJS_defaultOptions || {}, {
       'virtual-gamepad': 'disabled',
+      'shader': 'disabled',
+      'rewind-enabled': 'disabled',
     });
     window.EJS_VirtualGamepadSettings = [];
   }
@@ -144,9 +169,12 @@
     `;
     document.body.appendChild(root);
 
-    // Unlock iOS Safari WebAudio & resume EmulatorJS loop on the very first touch anywhere
-    document.addEventListener('pointerdown', autoResumeEmulator, { capture: true, passive: true });
+    // Unlock iOS Safari & Chrome WebAudio + resume EmulatorJS loop on the very first touch anywhere
+    document.addEventListener('touchstart', autoResumeEmulator, { capture: true, passive: true });
     document.addEventListener('touchend', autoResumeEmulator, { capture: true, passive: true });
+    document.addEventListener('pointerdown', autoResumeEmulator, { capture: true, passive: true });
+    document.addEventListener('pointerup', autoResumeEmulator, { capture: true, passive: true });
+    document.addEventListener('click', autoResumeEmulator, { capture: true, passive: true });
 
     // Block iOS Safari pinch-zoom & double-tap zoom gestures on overlay
     const blockGesture = (e) => e.preventDefault();
@@ -269,5 +297,5 @@
     };
   }
 
-  window.CouchControls = { mount, applyEmulatorJSConfig, isTouchDevice, KEY_MAP: BASE_KEY_MAP };
+  window.CouchControls = { mount, applyEmulatorJSConfig, isTouchDevice, resetAudioUnlock, autoResumeEmulator, KEY_MAP: BASE_KEY_MAP };
 })();
