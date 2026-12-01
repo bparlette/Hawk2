@@ -963,7 +963,9 @@ function updatePiles(dt) {
       // away until the pile itself settles below 0.95.
       const fill = crowd / K.need;
       if (p.pile >= 0.95 && crowd >= K.need * 0.5) {
-        p.surround = Math.min(K.ruin, p.surround + dt * 0.3);
+        // the fuse burns faster the thicker the crowd around the walls:
+        // 0.3x at half a ring, full rate at 1.5 rings deep
+        p.surround = Math.min(K.ruin, p.surround + dt * (0.3 + 0.7 * clamp(fill - 0.5, 0, 1)));
         p.stress = clamp(p.surround / K.ruin, 0, 1);
         if (Math.random() < dt * (3 + p.stress * 10)) {
           burst(p.x + rand(-K.hw, K.hw), p.y + K.hd * rand(0.2, 1), '#8A7A5C', 2);
@@ -979,9 +981,13 @@ function updatePiles(dt) {
         if (p.surround >= K.ruin) { destroyProp(i); continue; }
       } else {
         // the pile settles only when the crowd around it is genuinely
-        // thin — half a ring or more of horde tramples it back up
+        // thin — half a ring or more of horde tramples it back up. And
+        // while the pile is at the roof, the tearing doesn't un-happen
+        // just because the hero stepped away: the timer drains at 0.5/s
+        // instead of 3/s until the pile itself drops (first siege test:
+        // full 3/s forgiveness let a bail-lap bot hold a house forever)
         if (crowd < K.need * 0.5) p.pile = Math.max(0, p.pile - dt * 0.08);
-        p.surround = Math.max(0, p.surround - dt * 3);
+        p.surround = Math.max(0, p.surround - dt * (p.pile >= 0.95 ? 0.5 : 3));
         p.stress = clamp(p.surround / K.ruin, 0, 1);
       }
     }
