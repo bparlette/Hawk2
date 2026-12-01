@@ -279,6 +279,7 @@
 
     let orderedGames = [];
     let currentIndex = -1;
+    let swapsInTab = 0;
     let currentGame = null;
     let switching = false;
     let soundOn = true;
@@ -286,12 +287,28 @@
     let medleyRem = 45;
     let medleyIv = null;
 
-    function nextInOrder() {
+    function nextInOrder(explicitIdx) {
       if (!orderedGames.length) return null;
-      currentIndex = (currentIndex + 1) % orderedGames.length;
+      if (typeof explicitIdx === 'number' && !Number.isNaN(explicitIdx)) {
+        currentIndex = ((explicitIdx % orderedGames.length) + orderedGames.length) % orderedGames.length;
+      } else {
+        currentIndex = (currentIndex + 1) % orderedGames.length;
+      }
       const lbl = document.getElementById('next-label');
       if (lbl) lbl.textContent = `${currentIndex + 1}/${orderedGames.length} · NEXT`;
       return orderedGames[currentIndex];
+    }
+
+    function prefetchAhead() {
+      if (!orderedGames.length) return;
+      // Only prefetch the next 2 games in order (prevents iOS Safari memory spikes!)
+      for (let off = 1; off <= 2; off++) {
+        const g = orderedGames[(currentIndex + off) % orderedGames.length];
+        if (!g) continue;
+        const im = new Image();
+        im.src = `/thumbs/${encodeURIComponent(g.slug)}.jpg?v=2`;
+        fetch(buildRomUrl(g.sys, g.slug, g.file)).catch(() => {});
+      }
     }
 
     function showSplash(g, idx, total) {
@@ -305,7 +322,7 @@
       document.getElementById('deck-title').textContent = meta.name;
       document.getElementById('deck-hint').textContent = meta.hint;
       art.style.animation = 'none';
-      art.src = `/thumbs/${encodeURIComponent(g.slug)}.jpg`;
+      art.src = `/thumbs/${encodeURIComponent(g.slug)}.jpg?v=2`;
       void art.offsetWidth;
       art.style.animation = '';
       sp.classList.remove('hidden');
@@ -444,16 +461,25 @@
     }
 
     // Header button handlers
-    document.getElementById('btn-next').addEventListener('click', () => {
-      userActivated = true;
+    function advanceNext() {
+      swapsInTab++;
+      const targetIdx = (currentIndex + 1) % orderedGames.length;
+      // Flush WASM heap cleanly every 4 swaps so iOS Safari NEVER hits its Jetsam OOM browser crash!
+      if (swapsInTab >= 4) {
+        location.replace(`./quick.html?idx=${targetIdx}&v=17`);
+        return;
+      }
       CouchControls.autoResumeEmulator();
       try {
         const AC = window.AudioContext || window.webkitAudioContext;
         if (AC) { const c = new AC(); c.resume().then(() => c.close()).catch(() => {}); }
       } catch {}
       switching = false;
-      launchGame(nextInOrder());
-    });
+      launchGame(nextInOrder(targetIdx));
+      setTimeout(prefetchAhead, 1200);
+    }
+
+    document.getElementById('btn-next').addEventListener('click', advanceNext);
 
     document.getElementById('btn-sound').addEventListener('click', () => {
       soundOn = !soundOn;
@@ -486,8 +512,7 @@
         if (medleyRem <= 0) {
           medleyRem = 45;
           timerBtn.classList.remove('warn');
-          switching = false;
-          launchGame(nextInOrder());
+          advanceNext();
         }
       }, 1000);
     });
@@ -519,22 +544,11 @@
       const list = await (await fetch('./api/roms')).json();
       orderedGames = ORDERED_20_SLUGS.map((s) => list.find((g) => g.slug === s)).filter(Boolean);
       if (orderedGames.length < 2) orderedGames = list.filter((g) => g.hasState).slice(0, 10);
-      const first = nextInOrder();
+      const startIdx = p.has('idx') ? parseInt(p.get('idx'), 10) : 0;
+      const first = nextInOrder(Number.isNaN(startIdx) ? 0 : startIdx);
       if (first) launchGame(first);
 
-      setTimeout(() => {
-        [
-          DATA_PATH + 'cores/snes9x-wasm.data',
-          DATA_PATH + 'cores/genesis_plus_gx-wasm.data',
-          DATA_PATH + 'cores/gambatte-wasm.data',
-        ].forEach((u) => fetch(u, { mode: 'cors' }).catch(() => {}));
-        orderedGames.forEach((g) => {
-          const im = new Image(); im.src = `/thumbs/${encodeURIComponent(g.slug)}.jpg`;
-          if (!currentGame || g.slug !== currentGame.slug) {
-            fetch(buildRomUrl(g.sys, g.slug, g.file)).catch(() => {});
-          }
-        });
-      }, 1500);
+      setTimeout(prefetchAhead, 1500);
     })();
   </script>
 </body>
