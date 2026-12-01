@@ -1,0 +1,548 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="icon" href="data:," />
+  <title>Quick Play</title>
+  <link rel="stylesheet" href="./couch-controls.css?v=13" />
+  <style>
+    :root {
+      --top-h: 50px;
+      --safe-t: env(safe-area-inset-top, 0px);
+      --safe-b: env(safe-area-inset-bottom, 0px);
+    }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100dvh; overflow: hidden;
+      background: #0a0f1c;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+      -webkit-user-select: none; user-select: none; touch-action: none;
+    }
+
+    /* Clean top header bar — NEVER overlaps the game's HUD/hearts/score */
+    .hdr {
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      height: calc(var(--top-h) + var(--safe-t));
+      padding: var(--safe-t) 10px 0;
+      z-index: 99999;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      background: linear-gradient(180deg, #11192e 0%, #0a0f1c 100%);
+      border-bottom: 1px solid rgba(92, 224, 246, 0.22);
+      box-sizing: border-box;
+    }
+    .hdr-left { display: flex; align-items: center; gap: 5px; }
+    .icon-btn {
+      height: 34px; padding: 0 9px; border-radius: 999px;
+      border: 1px solid rgba(160, 210, 255, 0.3);
+      background: rgba(18, 26, 44, 0.92); color: #dcecff;
+      font-size: 12px; font-weight: 800; cursor: pointer; touch-action: manipulation;
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .icon-btn.on {
+      border-color: #5ce0f6; color: #8ff0ff; background: rgba(24, 58, 82, 0.92);
+    }
+    .icon-btn.saved { border-color: #48f078; color: #b8ffcb; }
+    .icon-btn.warn { border-color: #ff6b6b; color: #ff9c9c; }
+
+    .next-btn {
+      height: 36px; padding: 0 13px; border-radius: 999px;
+      border: 1.5px solid rgba(255, 206, 86, 0.92);
+      background: linear-gradient(135deg, #1a243b, #362812);
+      color: #fff6d6;
+      font-size: 13px; font-weight: 800; letter-spacing: 0.03em;
+      box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45);
+      cursor: pointer; touch-action: manipulation;
+      display: inline-flex; align-items: center; gap: 7px;
+      transition: transform 90ms ease;
+    }
+    .next-btn:active { transform: scale(0.95); }
+    .next-btn .arrow {
+      display: inline-grid; place-items: center;
+      width: 20px; height: 20px; border-radius: 50%;
+      background: #ffbe3b; color: #12151e; font-size: 11px; font-weight: 900;
+    }
+
+    /* Maximized vertical game viewport below header, cleanly framed above control deck */
+    .viewport-wrap {
+      position: fixed;
+      top: calc(var(--top-h) + var(--safe-t));
+      left: 0; right: 0;
+      height: calc(100dvh - var(--top-h) - var(--safe-t) - 252px - var(--safe-b));
+      min-height: 240px;
+      background: #000;
+      overflow: hidden;
+      border-bottom: 1.5px solid rgba(92, 224, 246, 0.25);
+    }
+    #game {
+      width: 100%; height: 100%;
+      transition: transform 180ms ease;
+      transform-origin: center center;
+    }
+    .viewport-wrap.zoomed #game {
+      transform: scale(1.22);
+    }
+
+    /* Handheld console deck strip right below the screen (eliminates dead black middle!) */
+    .deck-strip {
+      position: fixed;
+      left: 0; right: 0;
+      top: calc(100dvh - 252px - var(--safe-b));
+      padding: 10px 14px 6px;
+      display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      background: linear-gradient(180deg, #10182b 0%, #0a0f1c 100%);
+      pointer-events: none;
+      z-index: 900;
+    }
+    .deck-title {
+      color: #f0f6ff; font-size: 13px; font-weight: 900;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .deck-hint {
+      flex-shrink: 0;
+      padding: 3px 9px; border-radius: 999px;
+      background: rgba(72, 240, 120, 0.12); border: 1px solid rgba(72, 240, 120, 0.35);
+      color: #9effba; font-size: 11px; font-weight: 800; letter-spacing: 0.03em;
+    }
+
+    .ejs_popup_container, .ejs_popup_box, .ejs_context_menu { display: none !important; }
+
+    /* Full-bleed Arcade Transition Splash Screen */
+    .splash {
+      position: fixed;
+      top: calc(var(--top-h) + var(--safe-t)); left: 0; right: 0; bottom: 0;
+      z-index: 50000;
+      background: #070a12;
+      overflow: hidden;
+      opacity: 1; pointer-events: auto;
+      transition: opacity 220ms ease;
+    }
+    .splash.hidden { opacity: 0; pointer-events: none; }
+    .splash-art {
+      position: absolute; inset: 0;
+      width: 100%; height: 100%;
+      object-fit: cover; object-position: center top;
+      image-rendering: pixelated;
+      animation: splashZoom 3.5s ease-out forwards;
+    }
+    @keyframes splashZoom {
+      from { transform: scale(1.0); }
+      to   { transform: scale(1.07); }
+    }
+    .splash-scrim {
+      position: absolute; inset: 0;
+      background: linear-gradient(180deg, rgba(6, 9, 18, 0.35) 0%, rgba(6, 9, 18, 0.12) 45%, rgba(6, 9, 18, 0.92) 82%, #070a12 100%);
+    }
+    .splash-badges {
+      position: absolute; top: 14px; left: 14px; right: 14px;
+      display: flex; justify-content: space-between; align-items: center;
+      z-index: 2;
+    }
+    .splash-pill {
+      padding: 5px 12px; border-radius: 999px; font-size: 11px; font-weight: 800; letter-spacing: 0.08em;
+      background: rgba(8, 12, 22, 0.88); color: #7ce8ff; border: 1px solid rgba(124, 232, 255, 0.5);
+    }
+    .splash-pill.num { color: #ffda75; border-color: rgba(255, 218, 117, 0.55); }
+    .splash-body {
+      position: absolute; left: 0; right: 0; bottom: calc(36px + var(--safe-b));
+      padding: 0 20px; text-align: center; z-index: 2;
+    }
+    .splash-title {
+      margin: 0 0 10px; color: #ffffff; font-size: 26px; font-weight: 900;
+      text-shadow: 0 3px 16px rgba(0, 0, 0, 0.9);
+    }
+    .splash-hint {
+      display: inline-block; padding: 6px 14px; border-radius: 999px;
+      background: rgba(12, 28, 20, 0.9); border: 1px solid rgba(72, 240, 120, 0.55);
+      color: #a6ffc0; font-size: 13px; font-weight: 800; letter-spacing: 0.04em;
+    }
+    .splash-bar { margin: 16px auto 0; max-width: 280px; height: 5px; border-radius: 999px; overflow: hidden; background: rgba(255, 255, 255, 0.16); }
+    .splash-bar-fill {
+      width: 45%; height: 100%; border-radius: 999px;
+      background: linear-gradient(90deg, #5ce0f6, #ffbe3b);
+      animation: splashSlide 1.1s ease-in-out infinite;
+    }
+    @keyframes splashSlide {
+      0%   { transform: translateX(-100%); }
+      100% { transform: translateX(260%); }
+    }
+  </style>
+</head>
+<body>
+  <header class="hdr">
+    <div class="hdr-left">
+      <button id="btn-sound" class="icon-btn on" type="button" title="Toggle Sound">🔊</button>
+      <button id="btn-zoom" class="icon-btn" type="button" title="Zoom screen to fill">🔍</button>
+      <button id="btn-timer" class="icon-btn" type="button" title="45s Auto-Advance Medley">⏱</button>
+      <button id="btn-pin" class="icon-btn" type="button" title="Save this moment as Start">📌</button>
+    </div>
+    <button id="btn-next" class="next-btn" type="button">
+      <span id="next-label">1/20 · NEXT</span>
+      <span class="arrow">⏭</span>
+    </button>
+  </header>
+
+  <div id="viewport-wrap" class="viewport-wrap">
+    <div id="game"></div>
+  </div>
+
+  <div class="deck-strip">
+    <div id="deck-title" class="deck-title">Quick Play</div>
+    <div id="deck-hint" class="deck-hint">STICK + A / B</div>
+  </div>
+
+  <div id="splash" class="splash">
+    <img id="splash-art" class="splash-art" alt="" />
+    <div class="splash-scrim"></div>
+    <div class="splash-badges">
+      <span id="splash-sys" class="splash-pill">SNES</span>
+      <span id="splash-num" class="splash-pill num">1 OF 20</span>
+    </div>
+    <div class="splash-body">
+      <h1 id="splash-title" class="splash-title">Loading...</h1>
+      <div id="splash-hint" class="splash-hint">READY PLAYER ONE</div>
+      <div id="splash-bar" class="splash-bar"><div class="splash-bar-fill"></div></div>
+    </div>
+  </div>
+
+  <script src="./couch-controls.js?v=13"></script>
+  <script>
+    const DATA_PATH = 'https://cdn.emulatorjs.org/stable/data/';
+    const ORDERED_20_SLUGS = [
+      'sonic-the-hedgehog-2',
+      'teenage-mutant-ninja-turtles-iv-turtles-in-time-usa',
+      'super-mario-kart-usa',
+      'mega-man-x-usa-rev-1',
+      'contra-iii-the-alien-wars-usa',
+      'super-bomberman-usa',
+      'streets-of-rage-2',
+      'gunstar-heroes',
+      'golden-axe',
+      'kirby-s-dream-land-usa-europe',
+      'donkey-kong-country-usa-rev-2',
+      'super-mario-all-stars-super-mario-world-usa',
+      'f-zero-usa',
+      'nba-jam-usa-rev-1',
+      'super-castlevania-iv-usa',
+      'super-punch-out-usa',
+      'earthworm-jim-usa',
+      'kirby-super-star-usa',
+      'super-ghouls-n-ghosts-usa',
+      'u-n-squadron-usa',
+    ];
+
+    const GAME_META = {
+      'sonic-the-hedgehog-2': { name: 'Sonic the Hedgehog 2', sys: 'SEGA GENESIS', hint: 'A/B: JUMP' },
+      'teenage-mutant-ninja-turtles-iv-turtles-in-time-usa': { name: 'TMNT IV: Turtles in Time', sys: 'SNES', hint: 'A: JUMP · B: SLASH' },
+      'super-mario-kart-usa': { name: 'Super Mario Kart', sys: 'SNES', hint: 'A: GAS · B: BRAKE' },
+      'mega-man-x-usa-rev-1': { name: 'Mega Man X', sys: 'SNES', hint: 'A: JUMP · B: SHOOT' },
+      'contra-iii-the-alien-wars-usa': { name: 'Contra III', sys: 'SNES', hint: 'A: JUMP · B: FIRE' },
+      'super-bomberman-usa': { name: 'Super Bomberman', sys: 'SNES', hint: 'A: BOMB · B: DETONATE' },
+      'streets-of-rage-2': { name: 'Streets of Rage 2', sys: 'SEGA GENESIS', hint: 'A: JUMP · B: PUNCH' },
+      'gunstar-heroes': { name: 'Gunstar Heroes', sys: 'SEGA GENESIS', hint: 'A: JUMP · B: SHOOT' },
+      'golden-axe': { name: 'Golden Axe', sys: 'SEGA GENESIS', hint: 'A: JUMP · B: SLASH' },
+      'kirby-s-dream-land-usa-europe': { name: "Kirby's Dream Land", sys: 'GAME BOY', hint: 'A: FLY · B: INHALE' },
+      'donkey-kong-country-usa-rev-2': { name: 'Donkey Kong Country', sys: 'SNES', hint: 'A: JUMP · B: ROLL / RUN' },
+      'super-mario-all-stars-super-mario-world-usa': { name: 'Super Mario World', sys: 'SNES', hint: 'A: JUMP · B: RUN' },
+      'f-zero-usa': { name: 'F-Zero', sys: 'SNES', hint: 'A: GAS · B: BRAKE' },
+      'nba-jam-usa-rev-1': { name: 'NBA Jam', sys: 'SNES', hint: 'A: PASS/STEAL · B: SHOOT' },
+      'super-castlevania-iv-usa': { name: 'Super Castlevania IV', sys: 'SNES', hint: 'A: JUMP · B: WHIP' },
+      'super-punch-out-usa': { name: 'Super Punch-Out!!', sys: 'SNES', hint: 'A: RIGHT · B: LEFT PUNCH' },
+      'earthworm-jim-usa': { name: 'Earthworm Jim', sys: 'SNES', hint: 'A: JUMP · B: BLASTER' },
+      'kirby-super-star-usa': { name: 'Kirby Super Star', sys: 'SNES', hint: 'A: JUMP · B: INHALE' },
+      'super-ghouls-n-ghosts-usa': { name: "Super Ghouls 'N Ghosts", sys: 'SNES', hint: 'A: JUMP · B: THROW' },
+      'u-n-squadron-usa': { name: 'U.N. Squadron', sys: 'SNES', hint: 'A: SPECIAL · B: FIRE' },
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
+    function buildRomUrl(s, sl, f) {
+      const ext = { snes: '.sfc', genesis: '.md', gb: '.gb', sega32x: '.32x' }[s] || '';
+      if (ext && f.toLowerCase().endsWith('.zip')) {
+        return `/rom-raw/${encodeURIComponent(s)}/${encodeURIComponent(sl || 'game')}${ext}?file=${encodeURIComponent(f)}`;
+      }
+      return `/rom/${encodeURIComponent(s)}/${encodeURIComponent(f)}`;
+    }
+
+    const p = new URLSearchParams(location.search);
+    window.__CC = CouchControls.mount({ force: p.get('touch') === '1' });
+
+    let orderedGames = [];
+    let currentIndex = -1;
+    let currentGame = null;
+    let ejsBootedOnce = false;
+    let switching = false;
+    let userActivated = false;
+    let soundOn = true;
+    let medleyOn = false;
+    let medleyRem = 45;
+    let medleyIv = null;
+
+    function nextInOrder() {
+      if (!orderedGames.length) return null;
+      currentIndex = (currentIndex + 1) % orderedGames.length;
+      const lbl = document.getElementById('next-label');
+      if (lbl) lbl.textContent = `${currentIndex + 1}/${orderedGames.length} · NEXT`;
+      return orderedGames[currentIndex];
+    }
+
+    function showSplash(g, idx, total) {
+      const sp = document.getElementById('splash');
+      const art = document.getElementById('splash-art');
+      const meta = GAME_META[g.slug] || { name: g.title, sys: g.sys.toUpperCase(), hint: 'STICK + A / B' };
+      document.getElementById('splash-title').textContent = meta.name;
+      document.getElementById('splash-sys').textContent = meta.sys;
+      document.getElementById('splash-num').textContent = `${idx + 1} OF ${total}`;
+      document.getElementById('splash-hint').textContent = meta.hint;
+      document.getElementById('deck-title').textContent = meta.name;
+      document.getElementById('deck-hint').textContent = meta.hint;
+      art.style.animation = 'none';
+      art.src = `/thumbs/${encodeURIComponent(g.slug)}.jpg`;
+      void art.offsetWidth;
+      art.style.animation = '';
+      sp.classList.remove('hidden');
+    }
+
+    function hideSplash() {
+      const sp = document.getElementById('splash');
+      if (sp) sp.classList.add('hidden');
+    }
+
+    function applySoundState() {
+      const emu = window.EJS_emulator;
+      const btn = document.getElementById('btn-sound');
+      btn.textContent = soundOn ? '🔊' : '🔇';
+      btn.classList.toggle('on', soundOn);
+      if (!emu) return;
+      try { if (typeof emu.setVolume === 'function') emu.setVolume(soundOn ? 0.85 : 0); } catch {}
+      if (soundOn) CouchControls.autoResumeEmulator();
+    }
+
+    function teardownCurrent() {
+      const emu = window.EJS_emulator;
+      if (emu) {
+        try { if (typeof emu.pause === 'function') emu.pause(true); } catch {}
+        try { if (typeof emu.exit === 'function') emu.exit(); } catch {}
+      }
+      try {
+        document.querySelectorAll('#game canvas').forEach((cv) => {
+          const gl = cv.getContext('webgl2') || cv.getContext('webgl');
+          if (gl) {
+            const ext = gl.getExtension('WEBGL_lose_context');
+            if (ext) ext.loseContext();
+          }
+        });
+      } catch {}
+      window.EJS_emulator = null;
+      const host = document.getElementById('game');
+      if (host) host.innerHTML = '';
+    }
+
+    function buildOnStart(stateUrl) {
+      return async function () {
+        const emu = window.EJS_emulator;
+        const bar = document.querySelector('.ejs_menu_bar');
+        if (bar) bar.classList.add('ejs_menu_bar_hidden');
+        if (emu && emu.frontend) {
+          emu.frontend.showResumePrompt = () => null;
+          if (typeof emu.frontend.closePopup === 'function') emu.frontend.closePopup();
+        }
+        if (stateUrl && emu && emu.gameManager && typeof emu.gameManager.loadState === 'function') {
+          try {
+            const resp = await fetch(stateUrl, { cache: 'no-store' });
+            if (resp.ok) {
+              const buf = new Uint8Array(await resp.arrayBuffer());
+              if (buf.length > 100) emu.gameManager.loadState(buf);
+            }
+          } catch {}
+        }
+        setTimeout(() => {
+          const bar2 = document.querySelector('.ejs_menu_bar');
+          if (bar2) bar2.classList.add('ejs_menu_bar_hidden');
+          if (emu && emu.frontend && typeof emu.frontend.closePopup === 'function') emu.frontend.closePopup();
+          applySoundState();
+          if (emu && emu.paused && typeof emu.play === 'function') emu.play();
+          hideSplash();
+          if (medleyOn) medleyRem = 45;
+        }, 90);
+      };
+    }
+
+    function launchGame(g) {
+      if (!g || switching) return;
+      switching = true;
+      currentGame = g;
+      document.title = g.title || 'Quick Play';
+      showSplash(g, currentIndex, orderedGames.length);
+      CouchControls.resetAudioUnlock();
+
+      const stateUrl = g.hasState
+        ? `/state/${encodeURIComponent(g.sys)}/${encodeURIComponent(g.slug)}.state?v=${Date.now()}`
+        : undefined;
+      const romUrl = buildRomUrl(g.sys, g.slug, g.file);
+      const onStart = buildOnStart(stateUrl);
+
+      CouchControls.applyEmulatorJSConfig();
+      window.EJS_core = g.core || 'snes';
+      window.EJS_gameName = g.title;
+
+      if (!ejsBootedOnce || typeof window.EmulatorJS !== 'function') {
+        ejsBootedOnce = true;
+        window.EJS_player = '#game';
+        window.EJS_gameUrl = romUrl;
+        window.EJS_loadStateURL = stateUrl;
+        window.EJS_pathtodata = DATA_PATH;
+        window.EJS_color = '#5ce0f6';
+        window.EJS_threads = false;
+        window.EJS_disableDatabases = true;
+        window.EJS_startOnLoaded = true;
+        window.EJS_onGameStart = onStart;
+
+        const s = document.createElement('script');
+        s.src = DATA_PATH + 'loader.js';
+        document.body.appendChild(s);
+      } else {
+        teardownCurrent();
+        setTimeout(() => {
+          const cfg = {
+            gameUrl: romUrl,
+            dataPath: DATA_PATH,
+            system: g.core || 'snes',
+            gameName: g.title,
+            color: '#5ce0f6',
+            threads: false,
+            disableDatabases: true,
+            startOnLoaded: true,
+            loadStateURL: stateUrl,
+            virtualGamepadSettings: [],
+            defaultOptions: {
+              'virtual-gamepad': 'disabled',
+              'shader': 'disabled',
+              'rewind-enabled': 'disabled',
+            },
+          };
+          window.EJS_emulator = new window.EmulatorJS('#game', cfg);
+          window.EJS_emulator.on('start', onStart);
+        }, 120);
+      }
+
+      let ticks = 0;
+      const t = setInterval(() => {
+        ticks++;
+        const startBtn = document.querySelector('.ejs_start_button');
+        if (startBtn) startBtn.click();
+        const emu = window.EJS_emulator;
+        if (emu && emu.frontend) {
+          emu.frontend.showResumePrompt = () => null;
+          if (typeof emu.frontend.closePopup === 'function') emu.frontend.closePopup();
+          if (emu.started) {
+            switching = false;
+            clearInterval(t);
+          }
+        }
+        if (ticks > 200) {
+          switching = false;
+          clearInterval(t);
+        }
+      }, 40);
+    }
+
+    // Header button handlers
+    document.getElementById('btn-next').addEventListener('click', () => {
+      userActivated = true;
+      CouchControls.autoResumeEmulator();
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) { const c = new AC(); c.resume().then(() => c.close()).catch(() => {}); }
+      } catch {}
+      switching = false;
+      launchGame(nextInOrder());
+    });
+
+    document.getElementById('btn-sound').addEventListener('click', () => {
+      soundOn = !soundOn;
+      applySoundState();
+    });
+
+    document.getElementById('btn-zoom').addEventListener('click', () => {
+      const wrap = document.getElementById('viewport-wrap');
+      const on = wrap.classList.toggle('zoomed');
+      document.getElementById('btn-zoom').classList.toggle('on', on);
+    });
+
+    const timerBtn = document.getElementById('btn-timer');
+    timerBtn.addEventListener('click', () => {
+      medleyOn = !medleyOn;
+      timerBtn.classList.toggle('on', medleyOn);
+      timerBtn.classList.remove('warn');
+      if (medleyIv) { clearInterval(medleyIv); medleyIv = null; }
+      if (!medleyOn) {
+        timerBtn.textContent = '⏱';
+        return;
+      }
+      medleyRem = 45;
+      timerBtn.textContent = `⏱ ${medleyRem}s`;
+      medleyIv = setInterval(() => {
+        if (!medleyOn || switching) return;
+        medleyRem--;
+        timerBtn.textContent = `⏱ ${medleyRem}s`;
+        timerBtn.classList.toggle('warn', medleyRem <= 5);
+        if (medleyRem <= 0) {
+          medleyRem = 45;
+          timerBtn.classList.remove('warn');
+          switching = false;
+          launchGame(nextInOrder());
+        }
+      }, 1000);
+    });
+
+    const pinBtn = document.getElementById('btn-pin');
+    pinBtn.addEventListener('click', async () => {
+      const emu = window.EJS_emulator;
+      if (!emu || !emu.gameManager || !currentGame) return;
+      pinBtn.textContent = '⏳';
+      try {
+        const raw = emu.gameManager.getState();
+        const res = await fetch(`/api/save-state?sys=${encodeURIComponent(currentGame.sys)}&slug=${encodeURIComponent(currentGame.slug)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: raw,
+        });
+        pinBtn.textContent = res.ok ? '✅' : '❌';
+        pinBtn.classList.toggle('saved', res.ok);
+      } catch {
+        pinBtn.textContent = '❌';
+      }
+      setTimeout(() => {
+        pinBtn.textContent = '📌';
+        pinBtn.classList.remove('saved');
+      }, 1500);
+    });
+
+    (async function init() {
+      const list = await (await fetch('./api/roms')).json();
+      orderedGames = ORDERED_20_SLUGS.map((s) => list.find((g) => g.slug === s)).filter(Boolean);
+      if (orderedGames.length < 2) orderedGames = list.filter((g) => g.hasState).slice(0, 10);
+      const first = nextInOrder();
+      if (first) launchGame(first);
+
+      setTimeout(() => {
+        [
+          DATA_PATH + 'cores/snes9x-wasm.data',
+          DATA_PATH + 'cores/genesis_plus_gx-wasm.data',
+          DATA_PATH + 'cores/gambatte-wasm.data',
+        ].forEach((u) => fetch(u, { mode: 'cors' }).catch(() => {}));
+        orderedGames.forEach((g) => {
+          const im = new Image(); im.src = `/thumbs/${encodeURIComponent(g.slug)}.jpg`;
+          if (!currentGame || g.slug !== currentGame.slug) {
+            fetch(buildRomUrl(g.sys, g.slug, g.file)).catch(() => {});
+          }
+        });
+      }, 1500);
+    })();
+  </script>
+</body>
+</html>
