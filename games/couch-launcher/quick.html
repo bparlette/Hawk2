@@ -6,7 +6,8 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <link rel="icon" href="data:," />
   <title>Quick Play</title>
-  <link rel="stylesheet" href="./couch-controls.css?v=13" />
+  <link rel="stylesheet" href="https://cdn.emulatorjs.org/stable/data/emulator.min.css" />
+  <link rel="stylesheet" href="./couch-controls.css?v=16" />
   <style>
     :root {
       --top-h: 50px;
@@ -206,7 +207,8 @@
     </div>
   </div>
 
-  <script src="./couch-controls.js?v=13"></script>
+  <script src="https://cdn.emulatorjs.org/stable/data/emulator.min.js"></script>
+  <script src="./couch-controls.js?v=16"></script>
   <script>
     const DATA_PATH = 'https://cdn.emulatorjs.org/stable/data/';
     const ORDERED_20_SLUGS = [
@@ -270,12 +272,15 @@
     const p = new URLSearchParams(location.search);
     window.__CC = CouchControls.mount({ force: p.get('touch') === '1' });
 
+    // Kill EmulatorJS's Safari checkStarted() resume-prompt loop at the prototype level BEFORE Game #1 ever boots!
+    if (window.EmulatorJS && window.EmulatorJS.prototype) {
+      window.EmulatorJS.prototype.checkStarted = function () {};
+    }
+
     let orderedGames = [];
     let currentIndex = -1;
     let currentGame = null;
-    let ejsBootedOnce = false;
     let switching = false;
-    let userActivated = false;
     let soundOn = true;
     let medleyOn = false;
     let medleyRem = 45;
@@ -389,45 +394,33 @@
       window.EJS_core = g.core || 'snes';
       window.EJS_gameName = g.title;
 
-      if (!ejsBootedOnce || typeof window.EmulatorJS !== 'function') {
-        ejsBootedOnce = true;
-        window.EJS_player = '#game';
-        window.EJS_gameUrl = romUrl;
-        window.EJS_loadStateURL = stateUrl;
-        window.EJS_pathtodata = DATA_PATH;
-        window.EJS_color = '#5ce0f6';
-        window.EJS_threads = false;
-        window.EJS_disableDatabases = true;
-        window.EJS_startOnLoaded = true;
-        window.EJS_onGameStart = onStart;
-
-        const s = document.createElement('script');
-        s.src = DATA_PATH + 'loader.js';
-        document.body.appendChild(s);
-      } else {
-        teardownCurrent();
-        setTimeout(() => {
-          const cfg = {
-            gameUrl: romUrl,
-            dataPath: DATA_PATH,
-            system: g.core || 'snes',
-            gameName: g.title,
-            color: '#5ce0f6',
-            threads: false,
-            disableDatabases: true,
-            startOnLoaded: true,
-            loadStateURL: stateUrl,
-            virtualGamepadSettings: [],
-            defaultOptions: {
-              'virtual-gamepad': 'disabled',
-              'shader': 'disabled',
-              'rewind-enabled': 'disabled',
-            },
-          };
-          window.EJS_emulator = new window.EmulatorJS('#game', cfg);
-          window.EJS_emulator.on('start', onStart);
-        }, 120);
-      }
+      // EXACT SAME code path for Game #1 AND every NEXT tap (zero loader.js mismatch!)
+      const hadPrev = Boolean(window.EJS_emulator);
+      if (hadPrev) teardownCurrent();
+      setTimeout(() => {
+        const cfg = {
+          gameUrl: romUrl,
+          dataPath: DATA_PATH,
+          system: g.core || 'snes',
+          gameName: g.title,
+          color: '#5ce0f6',
+          threads: false,
+          disableDatabases: true,
+          startOnLoaded: true,
+          loadStateURL: stateUrl,
+          virtualGamepadSettings: [],
+          defaultOptions: {
+            'virtual-gamepad': 'disabled',
+            'shader': 'disabled',
+            'rewind-enabled': 'disabled',
+          },
+        };
+        window.EJS_emulator = new window.EmulatorJS('#game', cfg);
+        if (window.EJS_emulator.frontend) {
+          window.EJS_emulator.frontend.showResumePrompt = () => null;
+        }
+        window.EJS_emulator.on('start', onStart);
+      }, hadPrev ? 120 : 10);
 
       let ticks = 0;
       const t = setInterval(() => {
