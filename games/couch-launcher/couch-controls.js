@@ -51,10 +51,28 @@
   }
 
   let audioUnlocked = false;
+  let iosSilentBypassDone = false;
+  const SILENT_WAV = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA';
+
+  function unlockIOSSilentSwitch() {
+    if (iosSilentBypassDone) return;
+    iosSilentBypassDone = true;
+    try {
+      const a = document.createElement('audio');
+      a.setAttribute('playsinline', '');
+      a.setAttribute('webkit-playsinline', '');
+      a.src = SILENT_WAV;
+      a.volume = 0.01;
+      const p = a.play();
+      if (p && p.catch) p.catch(() => { iosSilentBypassDone = false; });
+    } catch { iosSilentBypassDone = false; }
+  }
+
   function resetAudioUnlock() {
     audioUnlocked = false;
   }
   function autoResumeEmulator() {
+    unlockIOSSilentSwitch();
     if (audioUnlocked) return;
     const emu = window.EJS_emulator;
     if (!emu) return;
