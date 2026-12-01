@@ -187,7 +187,6 @@ export function buildMachine() {
   const oneWayGates = [];
   const kickbacks = [];
   const saverPosts = [];
-  const props = [];
 
   function addPolyWalls(pts, opts = {}) {
     for (let i = 0; i < pts.length - 1; i++) {
@@ -1177,56 +1176,6 @@ export function buildMachine() {
     }
   }
 
-  // ---- LAST-STAND PROPS (cars / fences / trailer homes) ----
-  // One shared climb system: drop softly onto a roof and the ball perches —
-  // safe from the floor while it bowls roof-climbers off, but the zombie pile
-  // keeps climbing the sides until it reaches the top. Height = time-to-swarmed:
-  // fence is a quick hop-up, car the classic last stand, trailer roof the long
-  // refuge (and rare). Placement pockets are hand-checked against every
-  // fixture on each tier (bumpers, saucers, tunnels, ramp entries, banks).
-  const PROP_KINDS = {
-    car:     { w: 124, d: 56, roofH: 26, roofZ: 0.34, pileRate: 1 / 13 },
-    fence:   { w: 170, d: 18, roofH: 16, roofZ: 0.10, pileRate: 1 / 6.5 },
-    trailer: { w: 200, d: 64, roofH: 38, roofZ: 0.62, pileRate: 1 / 24 },
-  };
-  const PROP_PLACEMENT = [
-    { kind: 'car',     tier: 1, cx: 168, dy: 602, color: '#b8433a' },
-    { kind: 'trailer', tier: 1, cx: 390, dy: 590, color: '#3f7fbf' },
-    { kind: 'car',     tier: 2, cx: 155, dy: 595, color: '#3a6ea5' },
-    { kind: 'car',     tier: 3, cx: 420, dy: 608, color: '#c9862b' },
-    { kind: 'fence',   tier: 4, cx: 286, dy: 598, color: '#8a6b45' },
-    { kind: 'fence',   tier: 5, cx: 300, dy: 638, color: '#8a6b45' },
-    { kind: 'trailer', tier: 6, cx: 286, dy: 622, color: '#7a4fa3' },
-    { kind: 'car',     tier: 7, cx: 200, dy: 470, color: '#4d7c59' },
-    { kind: 'car',     tier: 8, cx: 415, dy: 618, color: '#7456a8' },
-    { kind: 'fence',   tier: 9, cx: 175, dy: 605, color: '#8a6b45' },
-  ];
-  for (const spec of PROP_PLACEMENT) {
-    const k = PROP_KINDS[spec.kind];
-    const cy = tierTopY(spec.tier) + spec.dy;
-    props.push({
-      id: `prop_${spec.kind}_${spec.tier}`,
-      kind: spec.kind,
-      tier: spec.tier,
-      cx: spec.cx,
-      cy,
-      w: k.w,
-      d: k.d,
-      x1: spec.cx - k.w / 2,
-      x2: spec.cx + k.w / 2,
-      y1: cy - k.d / 2,
-      y2: cy + k.d / 2,
-      roofH: k.roofH,
-      roofZ: k.roofZ,
-      pileRate: k.pileRate,
-      color: spec.color,
-      // runtime state (reset with every new machine)
-      pile: 0,
-      warned70: false,
-      warned90: false,
-    });
-  }
-
   return {
     width: WORLD_W,
     tierH: TIER_H,
@@ -1237,7 +1186,6 @@ export function buildMachine() {
     plunger: { x: 561, restY: TOTAL_H - 72, laneXMin: 544, laneXMax: 578 },
     drainY: TOTAL_H - 12,
     themes: TIER_THEMES,
-    props,
     walls,
     flippers,
     bumpers,

@@ -411,13 +411,11 @@ export class Renderer {
       inserts: [],
       oneWayGates: [],
       sunbeams: [],
-      props: [],
     };
 
     this.labelTexCache = new Map();
     this._buildCabinetAndDecks();
     this._buildTierMechanisms();
-    this._buildProps();
     this._buildVfxPools();
     this._buildZombies();
 
@@ -2119,11 +2117,7 @@ export class Renderer {
         const b = balls[i];
         slot.mesh.visible = true;
         let elevY;
-        if (b.perchState) {
-          elevY = 12 + Math.max(0, b.z) * BALL_ELEV_SCALE;
-          slot.mat.emissive.setHex(0xf59e0b);
-          slot.mat.emissiveIntensity = 0.4;
-        } else if (b.tunnelState || b.z < -0.4) {
+        if (b.tunnelState || b.z < -0.4) {
           elevY = 3.2;
           slot.mat.emissive.setHex(0xf59e0b);
           slot.mat.emissiveIntensity = 0.55;
@@ -2158,7 +2152,7 @@ export class Renderer {
         }
 
         // Subtle sunlit ground ring for rapid high-altitude height readability
-        slot.halo.visible = !b.tunnelState && !b.saucerState && !b.perchState;
+        slot.halo.visible = !b.tunnelState && !b.saucerState;
         slot.halo.position.set(to3X(b.x), 1.4, b.y);
         slot.halo.material.color.setHex(b.z > 0.35 ? 0x38bdf8 : 0xfde047);
         slot.halo.material.opacity = b.z > 0.35 ? 0.55 : 0.35;
@@ -2250,122 +2244,6 @@ export class Renderer {
 
 
   // ---- ZOMBIES layer (Moth entry): pooled shamblers, horde mass, rescue heli ----
-  // ---- LAST-STAND PROPS: cars, fences, trailer homes + the zombie pile ----
-  _buildProps() {
-    const glassMat = new THREE.MeshStandardMaterial({ color: 0x1c2733, metalness: 0.7, roughness: 0.22 });
-    const tyreMat = new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.95, metalness: 0.02 });
-    const woodMat = new THREE.MeshStandardMaterial({ color: 0x8a6b45, roughness: 0.9, metalness: 0.02 });
-    const creamMat = new THREE.MeshStandardMaterial({ color: 0xd8d3c3, roughness: 0.62, metalness: 0.08 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0xb9b2a0, roughness: 0.7, metalness: 0.1 });
-
-    for (const prop of this.m.props) {
-      const grp = new THREE.Group();
-      grp.position.set(to3X(prop.cx), 0, prop.cy);
-      const bodyMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(prop.color), roughness: 0.42, metalness: 0.35 });
-
-      if (prop.kind === 'car') {
-        const body = new THREE.Mesh(new THREE.BoxGeometry(prop.w, 13, prop.d), bodyMat);
-        body.position.y = 11;
-        body.castShadow = true;
-        const cabin = new THREE.Mesh(new THREE.BoxGeometry(prop.w * 0.5, 11, prop.d * 0.84), glassMat);
-        cabin.position.set(-prop.w * 0.04, 22, 0);
-        cabin.castShadow = true;
-        grp.add(body, cabin);
-        const wheelGeo = new THREE.CylinderGeometry(6.5, 6.5, 6, 12);
-        for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
-          const wheel = new THREE.Mesh(wheelGeo, tyreMat);
-          wheel.rotation.x = Math.PI / 2;
-          wheel.position.set(sx * prop.w * 0.33, 6.5, sz * (prop.d / 2 + 1));
-          grp.add(wheel);
-        }
-        const lightMat = new THREE.MeshStandardMaterial({ color: 0xfef08a, emissive: 0xfde047, emissiveIntensity: 0.9 });
-        for (const sz of [-1, 1]) {
-          const lamp = new THREE.Mesh(new THREE.BoxGeometry(3, 4, 9), lightMat);
-          lamp.position.set(prop.w / 2 + 0.5, 12, sz * prop.d * 0.28);
-          grp.add(lamp);
-        }
-      } else if (prop.kind === 'fence') {
-        const postGeo = new THREE.BoxGeometry(4.5, 17, 4.5);
-        const nPosts = 6;
-        for (let i = 0; i < nPosts; i++) {
-          const post = new THREE.Mesh(postGeo, woodMat);
-          post.position.set(-prop.w / 2 + (i / (nPosts - 1)) * prop.w, 8.5, 0);
-          post.castShadow = true;
-          grp.add(post);
-        }
-        for (const ry of [6, 13.5]) {
-          const rail = new THREE.Mesh(new THREE.BoxGeometry(prop.w, 3.5, 2.5), woodMat);
-          rail.position.y = ry;
-          grp.add(rail);
-        }
-        const brace = new THREE.Mesh(new THREE.BoxGeometry(prop.w * 0.36, 3, 2), woodMat);
-        brace.position.y = 9.75;
-        brace.rotation.z = 0.42;
-        grp.add(brace);
-      } else {
-        // trailer home
-        const body = new THREE.Mesh(new THREE.BoxGeometry(prop.w, 29, prop.d), creamMat);
-        body.position.y = 18.5;
-        body.castShadow = true;
-        const roof = new THREE.Mesh(new THREE.BoxGeometry(prop.w + 6, 3.5, prop.d + 6), roofMat);
-        roof.position.y = 34.75;
-        roof.castShadow = true;
-        const stripe = new THREE.Mesh(new THREE.BoxGeometry(prop.w + 1, 5, prop.d + 1), bodyMat);
-        stripe.position.y = 12;
-        grp.add(body, roof, stripe);
-        const door = new THREE.Mesh(new THREE.BoxGeometry(16, 21, 2), bodyMat);
-        door.position.set(-prop.w * 0.35, 14.5, prop.d / 2 + 0.6);
-        grp.add(door);
-        const winMat = new THREE.MeshStandardMaterial({ color: 0x9fc4d8, emissive: 0x8ab6d6, emissiveIntensity: 0.35, roughness: 0.25, metalness: 0.3 });
-        for (const wx of [-0.1, 0.18, 0.38]) {
-          const win = new THREE.Mesh(new THREE.BoxGeometry(18, 9, 2), winMat);
-          win.position.set(wx * prop.w, 22, prop.d / 2 + 0.6);
-          grp.add(win);
-        }
-        const wheelGeo = new THREE.CylinderGeometry(7, 7, 6, 12);
-        for (const sx of [-1, 1]) {
-          const wheel = new THREE.Mesh(wheelGeo, tyreMat);
-          wheel.rotation.x = Math.PI / 2;
-          wheel.position.set(sx * prop.w * 0.28, 7, 0);
-          grp.add(wheel);
-        }
-      }
-
-      // The pile: a rubble mound of bodies that grows up the prop's sides
-      // with prop.pile (its material pulses red once the swarm is close)
-      const moundMat = new THREE.MeshStandardMaterial({
-        color: 0x27351d, roughness: 1, metalness: 0,
-        emissive: 0xef4444, emissiveIntensity: 0.04,
-      });
-      const mound = new THREE.Mesh(new THREE.BoxGeometry(prop.w + 38, 1, prop.d + 38), moundMat);
-      mound.position.y = 0.3;
-      mound.visible = false;
-      grp.add(mound);
-
-      this.tierGroups[prop.tier].add(grp);
-      this.dyn.props.push({ grp, mound, moundMat, prop });
-    }
-  }
-
-  _syncProps(t) {
-    for (const item of this.dyn.props) {
-      const prop = item.prop;
-      const pile = prop.pile;
-      // The prop rocks harder the higher the pile climbs — the visible tell
-      const rock = Math.sin(t * 6.5 + prop.cx * 0.1) * 0.028 * pile
-        + (pile > 0.85 ? Math.sin(t * 21) * 0.02 * pile : 0);
-      item.grp.rotation.z = rock;
-      item.grp.position.y = Math.abs(Math.sin(t * 6.5 + prop.cx * 0.1)) * 1.1 * pile;
-      item.mound.visible = pile > 0.02;
-      if (item.mound.visible) {
-        const h = Math.max(0.4, pile * prop.roofH);
-        item.mound.scale.y = h;
-        item.mound.position.y = h / 2;
-        item.moundMat.emissiveIntensity = pile > 0.8 ? 0.3 + 0.16 * Math.sin(t * 10) : 0.04;
-      }
-    }
-  }
-
   _buildZombies() {
     this.zedRef = null;
     this.hordeRef = null;
@@ -2468,13 +2346,6 @@ export class Renderer {
         const s = Math.min(1, z.squashT || 0);
         slot.grp.scale.set(1 + 0.55 * s, Math.max(0.08, 1 - 1.2 * s), 1 + 0.55 * s);
         slot.grp.rotation.z = 0;
-      } else if (z.state === 'pile') {
-        // Climbing the pile: lifted up the prop's side, arms reaching up
-        slot.grp.scale.set(1, 1, 1);
-        slot.grp.rotation.z = 0;
-        slot.grp.position.y = z.lift || 0;
-        slot.armL.rotation.x = -2.35;
-        slot.armR.rotation.x = -2.2;
       } else {
         slot.grp.scale.set(1, 1, 1);
         slot.grp.rotation.z = Math.sin(t * 3.4 + z.phase) * 0.075;
@@ -2575,7 +2446,6 @@ export class Renderer {
     }
 
     this._syncDynamicObjects(t);
-    this._syncProps(t);
     this._syncZombies(t);
     this.renderer.render(this.scene, this.camera);
     this._renderPopupsOverlay();
