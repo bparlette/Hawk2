@@ -46,7 +46,7 @@
   <div id="xpWrap"><div id="xpFill"></div></div>
   <div id="hudRow">
     <div id="hudKills">☠ 0</div>
-    <div id="hudMid">LV 1 · SWARM 0 · 65s</div>
+    <div id="hudMid">LEVEL 1 · SWARM 0 · 65s</div>
     <div id="hudHp">100 HP</div>
   </div>
   <div id="hpWrap"><div id="hpFill"></div></div>
@@ -57,17 +57,16 @@
 <div class="panel" id="startPanel">
   <h1>HORDE SWARM<br>SURVIVOR</h1>
   <h2>500+ monsters. One little green hood.</h2>
-  <p>Left-thumb stick to kite the swarm — your bolts and orbit blades fire on their own. Tap <b>A</b> to dash. Grab XP gems to level up. Survive to dawn (65s).</p>
-  <p>🪜 <b>New:</b> the fight moves to a <b>trailer park</b> — climb <b>vans, trailer homes, even the water tower</b> for a last stand. But if the horde fully <b>surrounds</b> your perch, the whole thing comes <b>DOWN</b> — vans in 3 seconds, houses in 5, the tower in 7. Thin the ring… or bail!</p>
+  <p>Left-thumb stick to kite the swarm — your bolts and orbit blades fire on their own. Tap <b>A</b> to dash. Grab XP gems to power up. The levels never end — they just keep coming, faster and meaner. <b>Can you survive to LEVEL 100?</b></p>
+  <p>🪜 <b>New:</b> the fight moves to a <b>trailer park</b> — climb <b>vans, trailer homes, even the water tower</b> for a last stand. But the longer the horde masses around your perch, the harder it strains — at full pressure a van gives out in <b>3 seconds</b>, a house in <b>5</b>, the tower in <b>7</b>, and the whole thing comes <b>DOWN</b>. Thin the ring… or bail!</p>
   <button class="btn" id="startBtn">TAP TO START</button>
 </div>
 
 <div class="panel hidden" id="endPanel">
-  <h1 id="endTitle">DAWN SURVIVED</h1>
+  <h1 id="endTitle">💀 THE SWARM GOT YOU</h1>
   <div class="big" id="endStats"></div>
   <p id="endSub"></p>
-  <button class="btn" id="nextBtn">NEXT DAWN</button>
-  <button class="btn alt" id="retryBtn">RETRY</button>
+  <button class="btn alt" id="retryBtn">RUN IT AGAIN</button>
 </div>
 
 <div class="panel hidden" id="pausePanel">
@@ -121,6 +120,20 @@
    ground unhurt; the wreck stays as dead rubble for the rest of the
    run. The old pile-tops-out contact damage is gone: the timer is
    the consequence now.
+   Dec 1 rework 6 (Cherie, from phone play): two fixes. (1) "I'm not
+   seeing any things getting destroyed" — rework 5's trigger (pile
+   maxed AND ring full) never fired under a defending hero's fire, so
+   the surround became a PRESSURE model: pressure accrues whenever the
+   ring around a perch is 55%+ full (rate scales with fullness and the
+   pile; at full pressure the timer is still exactly ruin seconds),
+   and even unperched structures besieged by a huge stuck crowd accrue
+   at 0.3x. (2) ENDLESS LEVELS — the 65s dawn clock is now the LEVEL
+   clock: survive it and the next level starts (banner, brief spawn
+   breather, shockwave), forever. Difficulty is driven by total run
+   time + level (spawn refill, wolf share, enemy HP/speed creep, all
+   inside the 520 cap); only death ends a run, and the end screen
+   reports the LEVEL reached. HUD: run LEVEL is the headline; the XP
+   level moved to the kills readout ("XP n").
    ============================================================================ */
 
 // ---------- tiny utils ----------
@@ -684,6 +697,7 @@ let enemies = [], bullets = [], gems = [], particles = [];
 const player = { x: 0, y: 0, r: 13, hp: 100, maxHp: 100, xp: 0, nextXp: 25, lvl: 1, fireCd: 0, orbitAngle: 0, invuln: 0, z: 0, dashT: 0, dashCd: 0 };
 let kills = 0, totalKills = 0, elapsed = 0, spawnAcc = 0, ended = false, started = false, paused = false;
 let level = 1, shakeAmp = 0, timeNow = 0;
+let runTime = 0, breatherT = 0; // rework 6: endless run — total run clock + the spawn pause between levels
 let camBiasY = 0; // eased downward camera bias while perched on the water tower (sells the drop)
 let renderFrame = 0; // per-render counter: marks enemies drawn in the behind-props pre-pass
 const targetDuration = 65;
@@ -691,8 +705,11 @@ const debug = { weapons: true, god: false, pin: 0, started: false, slowClimb: fa
 
 function spawnEnemy(distMin = 290, atX, atY, pinned) {
   if (enemies.length >= 520) return null;
-  const strong = elapsed > 20 && Math.random() < 0.22;
-  const hp = strong ? 3 + Math.floor(elapsed / 18) : 1 + Math.floor(elapsed / 28);
+  // rework 6: difficulty is driven by TOTAL run time (diffT), not the
+  // per-level clock — level after level the horde gets tougher forever
+  const diffT = (level - 1) * targetDuration + elapsed;
+  const strong = diffT > 20 && Math.random() < Math.min(0.55, 0.2 + (level - 1) * 0.03);
+  const hp = strong ? 3 + Math.floor(diffT / 60) : 1 + Math.floor(diffT / 240);
   let x, y;
   if (atX !== undefined) { x = atX; y = atY; }
   else {
@@ -703,7 +720,7 @@ function spawnEnemy(distMin = 290, atX, atY, pinned) {
   const e = {
     id: nextId++, x, y, px: x, py: y,
     r: strong ? 11 : 7.5, hp: pinned ? 9999 : hp, maxHp: pinned ? 9999 : hp,
-    speed: strong ? 54 + Math.min(25, elapsed * 0.4) : 68 + Math.min(35, elapsed * 0.55),
+    speed: strong ? 54 + Math.min(25, diffT * 0.04) + Math.min(15, (level - 1) * 0.6) : 68 + Math.min(35, diffT * 0.055) + Math.min(18, (level - 1) * 0.7),
     band: strong ? 'wolf' : ((nextId % 3 === 0) ? 'ghoul' : ((nextId % 2 === 0) ? 'bat' : 'skeleton')),
     xp: strong ? 5 : 2, flash: 0, pinned: !!pinned, wob: rand(TAU), stun: 0,
   };
@@ -717,8 +734,9 @@ function spawnEnemy(distMin = 290, atX, atY, pinned) {
 // weapons killing the crowd around the prop is the counterplay.
 // Pile-rate tuning @ pinned crowd 40 (growth factor capped 1.75):
 // pile 0→1 ≈ van ~18.4s · trailer ~25.2s · tower ~51.3s (measured).
-// ruin = seconds a FULLY SURROUNDED prop (pile maxed + ring full) holds
-// before it collapses (rework 5): van 3 · trailer 5 · tower 7.
+// ruin = seconds a prop holds at FULL destruction pressure before it
+// collapses (rework 5; pressure model in rework 6): van 3 · trailer 5 ·
+// tower 7.
 const PROP_KINDS = {
   van:     { hw: 46, hd: 22, lift: 25, need: 17, rate: 0.031, ring: 66, ruin: 3, label: 'LAST STAND — HOLD THE VAN ROOF!' },
   trailer: { hw: 68, hd: 28, lift: 30, need: 24, rate: 0.023, ring: 88, ruin: 5, label: 'TRAILER ROOF — HIGH GROUND!' },
@@ -884,14 +902,23 @@ function updatePiles(dt) {
       else p.pile = Math.max(0, p.pile - dt * 0.2);
       if (p.pile >= 0.7 && !p.w70) { p.w70 = true; showBanner('THE PILE IS CLIMBING!', '#FF8A3D', 1200); Audio8.play('warn'); shakeAmp = Math.max(shakeAmp, 3); }
       if (p.pile >= 0.92 && !p.w92) { p.w92 = true; showBanner('⚠ SWARM AT THE ROOF — BAIL OUT!', '#FF3D5E', 1400); Audio8.play('warn'); shakeAmp = Math.max(shakeAmp, 4.5); }
-      // ---- SURROUNDED (rework 5): pile maxed AND the ring genuinely full.
-      // Sustained surround runs the collapse timer (K.ruin seconds); break
-      // either condition — kill the ring down or thin the pile — and the
-      // timer drains at 2x while the structure recovers (stress falls).
-      const surrounded = p.pile >= 1 && crowd >= K.need;
-      if (surrounded) {
-        if (p.surround <= 0) { showBanner('⚠ SURROUNDED — IT\'S COMING DOWN!', '#FF3D5E', 1300); Audio8.play('warn'); }
-        p.surround = Math.min(K.ruin, p.surround + dt);
+      // ---- DESTRUCTION PRESSURE (rework 6). Rework 5 demanded pile>=1
+      // AND a full ring before the timer even started — in real free play
+      // a defending hero's fire keeps the ring just thin enough that the
+      // timer NEVER ran and nothing ever fell (Cherie: "I'm not seeing
+      // any things getting destroyed"). Now pressure accrues whenever the
+      // ring is substantially full: fill = crowd/need; past 55% full the
+      // rate ramps 0→1 at a full ring, weighted by the pile (a maxed pile
+      // presses at full weight). At full pressure the timer is exactly
+      // K.ruin seconds (van 3 · house 5 · tower 7), same as rework 5's
+      // schedule — but now it also builds during heavy waves under an
+      // active defense, and drains at 2x when the ring is cleared, so
+      // thinning the ring still saves the structure.
+      const fill = crowd / K.need;
+      const press = fill >= 0.55 ? clamp((fill - 0.55) / 0.45, 0, 1) * (0.3 + 0.7 * p.pile) : 0;
+      if (press > 0) {
+        if (p.surround <= 0 && press >= 0.3) { showBanner('⚠ SURROUNDED — IT\'S COMING DOWN!', '#FF3D5E', 1300); Audio8.play('warn'); }
+        p.surround = Math.min(K.ruin, p.surround + dt * press);
         p.stress = clamp(p.surround / K.ruin, 0, 1);
         // stress feedback in the update: debris sheds off the structure,
         // faster as the timer runs down, and the frame creaks
@@ -906,9 +933,24 @@ function updatePiles(dt) {
         p.stress = clamp(p.surround / K.ruin, 0, 1);
       }
     } else {
-      p.pile = Math.max(0, p.pile - dt * 0.25);
-      p.surround = Math.max(0, p.surround - dt * 3);
-      p.stress = clamp(p.surround / K.ruin, 0, 1);
+      // not perched: a genuinely huge crowd stuck massing at a structure
+      // (ring at 85%+ of need — the horde ringing a house while it chases
+      // the hero past it) still besieges it, at a slower 0.3x pressure —
+      // over a long endless run the park itself takes damage
+      const fill = crowd / K.need;
+      if (fill >= 0.85) {
+        p.pile = Math.min(1, p.pile + dt * K.rate * 0.6 * Math.min(fill, 1.5));
+        p.surround = Math.min(K.ruin, p.surround + dt * 0.3 * clamp((fill - 0.85) / 0.35, 0, 1));
+        p.stress = clamp(p.surround / K.ruin, 0, 1);
+        if (Math.random() < dt * (3 + p.stress * 10)) {
+          burst(p.x + rand(-K.hw, K.hw), p.y + K.hd * rand(0.2, 1), '#8A7A5C', 2);
+        }
+        if (p.surround >= K.ruin) { destroyProp(i); continue; }
+      } else {
+        p.pile = Math.max(0, p.pile - dt * 0.25);
+        p.surround = Math.max(0, p.surround - dt * 3);
+        p.stress = clamp(p.surround / K.ruin, 0, 1);
+      }
     }
   }
 }
@@ -1033,9 +1075,9 @@ function showBanner(text, color, ms) {
   clearTimeout(bannerTimer); bannerTimer = setTimeout(() => bannerEl.classList.remove('show'), ms || 1300);
 }
 function updateHUD() {
-  hudKills.textContent = '☠ ' + kills;
+  hudKills.textContent = '☠ ' + kills + ' · XP ' + player.lvl;
   const rem = Math.max(0, Math.ceil(targetDuration - elapsed));
-  hudMid.textContent = 'LV ' + player.lvl + ' · SWARM ' + enemies.length + ' · ' + rem + 's';
+  hudMid.textContent = 'LEVEL ' + level + ' · SWARM ' + enemies.length + ' · ' + rem + 's';
   hudHp.textContent = Math.ceil(player.hp) + ' HP';
   hudHp.classList.toggle('low', player.hp <= 30);
   xpFill.style.width = (Math.min(1, player.xp / player.nextXp) * 100).toFixed(1) + '%';
@@ -1046,7 +1088,7 @@ function updateHUD() {
 // ---------- run control ----------
 function resetRun(keepLevel) {
   enemies = []; bullets = []; gems = []; particles = []; props.length = 0; perch = -1;
-  nextId = 1; kills = 0; elapsed = 0; spawnAcc = 0; ended = false;
+  nextId = 1; kills = 0; elapsed = 0; spawnAcc = 0; ended = false; runTime = 0; breatherT = 0;
   Object.assign(player, { x: 0, y: 0, hp: 100, xp: 0, nextXp: 25, lvl: 1, fireCd: 0, orbitAngle: 0, invuln: 0, z: 0, dashT: 0, dashCd: 0 });
   toss.t = 1; toss.z0 = 0;
   if (!keepLevel) level = 1;
@@ -1055,22 +1097,40 @@ function resetRun(keepLevel) {
   for (let i = 0; i < 36; i++) spawnEnemy(260);
   updateHUD();
 }
-function endRun(victory) {
+function fmtTime(s) { const m = Math.floor(s / 60), ss = Math.floor(s % 60); return m + ':' + String(ss).padStart(2, '0'); }
+// rework 6: the run is ENDLESS — surviving the 65s clock no longer ends
+// anything. The level ticks up, the horde gets a breath knocked out of
+// it, and it all keeps coming. Wrecks stay wrecked; only death ends a run.
+function advanceLevel() {
+  level++;
+  elapsed = 0; spawnAcc = 0;
+  breatherT = 2.5; // a breath: no fresh spawns while the banner lands
+  showBanner('⚔ LEVEL ' + level + ' ⚔', '#FDE047', 1700);
+  Audio8.play('win');
+  shakeAmp = Math.max(shakeAmp, 3);
+  player.hp = Math.min(player.maxHp, player.hp + 10); // a gulp of air between levels
+  for (const e of enemies) { // the level-break shockwave: close horde is shoved back + stunned
+    const dx = e.x - player.x, dy = e.y - player.y, d = Math.hypot(dx, dy) || 1;
+    if (d < 160) {
+      e.x = clamp(player.x + (dx / d) * 165, -WORLD + 16, WORLD - 16);
+      e.y = clamp(player.y + (dy / d) * 165, -WORLD + 16, WORLD - 16);
+      e.stun = Math.max(e.stun || 0, 0.7);
+    }
+  }
+}
+function endRun() {
   ended = true; totalKills += kills;
-  el('endTitle').textContent = victory ? '🌅 DAWN SURVIVED' : '💀 THE SWARM GOT YOU';
-  el('endTitle').style.color = victory ? '#FDE047' : '#F87171';
-  el('endStats').textContent = kills + ' kills · Lv ' + player.lvl;
-  el('endSub').textContent = victory
-    ? 'Dawn breaks over the trailer park. The horde thins… until tonight. The next dawn is worse.'
-    : 'You lasted ' + Math.floor(elapsed) + 's of the night. The pile remembers.';
-  el('nextBtn').style.display = victory ? '' : 'none';
-  el('nextBtn').textContent = 'NEXT DAWN — LV ' + (level + 1);
+  el('endTitle').textContent = '💀 THE SWARM GOT YOU';
+  el('endTitle').style.color = '#F87171';
+  el('endStats').textContent = 'LEVEL ' + level + ' · ' + kills + ' kills · XP ' + player.lvl + ' · ' + fmtTime(runTime);
+  el('endSub').textContent = level >= 100
+    ? 'LEVEL ' + level + '. A hundred levels deep — the trailer park will tell stories about you.'
+    : 'You survived to LEVEL ' + level + '. The pile remembers.';
   el('endPanel').classList.remove('hidden');
-  Audio8.play(victory ? 'win' : 'lose');
+  Audio8.play('lose');
 }
 el('startBtn').addEventListener('click', () => { Audio8.init(); el('startPanel').classList.add('hidden'); started = true; });
-el('retryBtn').addEventListener('click', () => { Audio8.init(); el('endPanel').classList.add('hidden'); resetRun(true); });
-el('nextBtn').addEventListener('click', () => { Audio8.init(); el('endPanel').classList.add('hidden'); level++; resetRun(true); });
+el('retryBtn').addEventListener('click', () => { Audio8.init(); el('endPanel').classList.add('hidden'); resetRun(false); });
 el('resumeBtn').addEventListener('click', () => { el('pausePanel').classList.add('hidden'); paused = false; });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && started && !ended) { paused = true; el('pausePanel').classList.remove('hidden'); }
@@ -1079,6 +1139,7 @@ document.addEventListener('visibilitychange', () => {
 // ---------- update (ported from the TS frame loop) ----------
 function update(dt) {
   if (!debug.pin) elapsed += dt;
+  runTime += dt; breatherT = Math.max(0, breatherT - dt);
   player.invuln = Math.max(0, player.invuln - dt);
   player.orbitAngle += dt * (2.6 + player.lvl * 0.25);
 
@@ -1125,10 +1186,13 @@ function update(dt) {
   maintainProps();
   maintainPin(dt);
 
-  // dynamic swarm spawning ramps toward the 520 cap
-  const spawnRate = 5 + elapsed * 0.45 + level * 1.5;
-  spawnAcc += spawnRate * dt;
-  while (spawnAcc >= 1) { spawnAcc -= 1; spawnEnemy(340); }
+  // dynamic swarm spawning ramps toward the 520 cap — and the refill
+  // rate climbs with every endless level (rework 6)
+  const spawnRate = 5 + elapsed * 0.45 + (level - 1) * 2.5;
+  if (breatherT <= 0) {
+    spawnAcc += spawnRate * dt;
+    while (spawnAcc >= 1) { spawnAcc -= 1; spawnEnemy(340); }
+  }
 
   grid.clear();
   for (let i = 0; i < enemies.length; i++) grid.insert(enemies[i]);
@@ -1232,7 +1296,7 @@ function update(dt) {
         player.nextXp = Math.round(player.nextXp * 1.45);
         player.hp = Math.min(player.maxHp, player.hp + 15);
         shakeAmp = Math.max(shakeAmp, 3); Audio8.play('win');
-        showBanner('LEVEL ' + player.lvl + '!', '#38BDF8', 900);
+        showBanner('⬆ XP LEVEL ' + player.lvl + '!', '#38BDF8', 900);
       } else Audio8.play('coin');
     } else keptGems.push(g);
   }
@@ -1248,8 +1312,8 @@ function update(dt) {
   particles = keptP;
   shakeAmp *= Math.exp(-5.5 * dt);
 
-  if (player.hp <= 0 && !debug.god) endRun(false);
-  else if (elapsed >= targetDuration) endRun(true);
+  if (player.hp <= 0 && !debug.god) endRun();
+  else if (elapsed >= targetDuration) advanceLevel();
 }
 
 // ---------- render ----------
@@ -1734,9 +1798,9 @@ window.__hs = {
   state() {
     const p = perch >= 0 ? props[perch] : null;
     return { started, ended, paused, level, kills, lvl: player.lvl, hp: Math.round(player.hp), tGame: +tGame.toFixed(2),
-      elapsed: +elapsed.toFixed(1), enemies: enemies.length, gems: gems.length,
+      elapsed: +elapsed.toFixed(1), runTime: +runTime.toFixed(1), enemies: enemies.length, gems: gems.length,
       player: { x: Math.round(player.x), y: Math.round(player.y), z: +player.z.toFixed(1) }, climbT: +climb.t.toFixed(2),
-      perch: p ? { kind: p.kind, pile: +p.pile.toFixed(3), crowd: p.crowd, surround: +p.surround.toFixed(2), stress: +p.stress.toFixed(2), dead: p.dead } : null,
+      perch: p ? { kind: p.kind, pile: +p.pile.toFixed(3), crowd: p.crowd, fill: +(p.crowd / PROP_KINDS[p.kind].need).toFixed(2), surround: +p.surround.toFixed(2), stress: +p.stress.toFixed(2), dead: p.dead } : null,
       dashCd: +player.dashCd.toFixed(2), bands: enemies.reduce((m, e) => (m[e.band] = (m[e.band] || 0) + 1, m), {}),
       props: props.map(p2 => p2.kind),
       propStates: props.map(p2 => ({ kind: p2.kind, pile: +p2.pile.toFixed(2), crowd: p2.crowd, surround: +p2.surround.toFixed(2), stress: +p2.stress.toFixed(2), dead: p2.dead, dieT: +p2.dieT.toFixed(2), x: Math.round(p2.x), y: Math.round(p2.y) })) };
@@ -1754,6 +1818,8 @@ window.__hs = {
       player.x = best.x; player.y = best.y; return { x: best.x, y: best.y };
     },
     setPile(v) { if (perch >= 0) props[perch].pile = clamp(v, 0, 1); },
+    setLevel(n) { level = Math.max(1, n | 0); }, // QA only: sets the run-level counter, nothing else
+    setClock(s) { elapsed = clamp(+s || 0, 0, targetDuration - 0.01); }, // QA only: sets the per-level clock
     setSurround(v) { if (perch >= 0) { const p = props[perch]; p.pile = 1; p.surround = clamp(v, 0, PROP_KINDS[p.kind].ruin); } },
     forceDestroy() { if (perch >= 0) destroyProp(perch); },
     clearPinned() { enemies = enemies.filter(e => !e.pinned); },
