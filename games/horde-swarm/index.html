@@ -58,7 +58,7 @@
   <h1>HORDE SWARM<br>SURVIVOR</h1>
   <h2>500+ monsters. One little green hood.</h2>
   <p>Left-thumb stick to kite the swarm — your bolts and orbit blades fire on their own. Tap <b>A</b> to dash. Grab XP gems to level up. Survive to dawn (65s).</p>
-  <p>🪜 <b>New:</b> the fight moves to a <b>trailer park</b> — climb <b>vans, trailer homes, even the water tower</b> for a last stand. The horde can't reach you up there… until the pile climbs to the roof.</p>
+  <p>🪜 <b>New:</b> the fight moves to a <b>trailer park</b> — climb <b>vans, trailer homes, even the water tower</b> for a last stand. But if the horde fully <b>surrounds</b> your perch, the whole thing comes <b>DOWN</b> — vans in 3 seconds, houses in 5, the tower in 7. Thin the ring… or bail!</p>
   <button class="btn" id="startBtn">TAP TO START</button>
 </div>
 
@@ -111,6 +111,16 @@
    trailer), legs + cross-bracing + ladder + a painted tank with a deck
    the hero stands on. The climb takes ~2.2s up the ladder while the
    horde masses at the base; it's the park's true last stand.
+   Dec 1 rework 5 (Cherie): DESTRUCTION — a perch is no longer safe
+   forever. When the pile maxes AND the ring is genuinely full, the prop
+   is SURROUNDED and a collapse timer runs (van 3s · trailer house 5s ·
+   water tower 7s): the structure shakes, cracks, sheds debris and
+   swarms with climbers while a countdown shows over it. Thin the ring
+   and the timer drains back — the structure recovers. Let it finish
+   and the prop collapses (the tower TOPPLES), dumping the hero to the
+   ground unhurt; the wreck stays as dead rubble for the rest of the
+   run. The old pile-tops-out contact damage is gone: the timer is
+   the consequence now.
    ============================================================================ */
 
 // ---------- tiny utils ----------
@@ -179,6 +189,8 @@ const Audio8 = {
     else if (name === 'lose') tone(300, 55, 0.55, 'sawtooth', 0.12);
     else if (name === 'warn') tone(220, 220, 0.14, 'square', 0.09);
     else if (name === 'pick') tone(660, 990, 0.1, 'triangle', 0.08);
+    else if (name === 'creak') tone(150, 82, 0.11, 'square', 0.05);
+    else if (name === 'crash') tone(110, 28, 0.5, 'sawtooth', 0.16);
   }
 };
 // ---------- pre-rendered sprites (Nov 20 art: tiny monsters, green hood) ----------
@@ -526,6 +538,31 @@ function trailerWallV(tint) { // the short end wall of a vertical-lot trailer
   });
 }
 const SPR_TRAILER_WALLS = TRAILER_TINTS.map(t => ({ hA: trailerWallH(t, false), hB: trailerWallH(t, true), v: trailerWallV(t) }));
+// ---- destruction dressing (rework 5): rubble heap + loose debris chunks ----
+const SPR_RUBBLE = makeSprite(150, 54, (g) => {
+  g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(75, 47, 72, 8, 0, 0, TAU); g.fill();
+  g.fillStyle = '#3E382F'; // mound base
+  g.beginPath(); g.moveTo(6, 50); g.quadraticCurveTo(40, 16, 78, 14); g.quadraticCurveTo(118, 16, 144, 50); g.closePath(); g.fill();
+  const chunks = ['#6B655A', '#7D7668', '#59493A', '#8A6F4D', '#4A443B'];
+  for (let i = 0; i < 16; i++) {
+    const a = hash2(i * 17, 5), b = hash2(3, i * 23);
+    const cxp = 16 + a * 118, cyp = 44 - b * b * 26, s = 6 + a * 9;
+    g.save(); g.translate(cxp, cyp); g.rotate((b - 0.5) * 1.2);
+    g.fillStyle = chunks[i % chunks.length]; g.fillRect(-s / 2, -s / 3, s, s * 0.66);
+    g.fillStyle = 'rgba(255,255,255,.10)'; g.fillRect(-s / 2, -s / 3, s, 2);
+    g.restore();
+  }
+  g.strokeStyle = '#9A7B52'; g.lineWidth = 2; // splintered wood
+  for (const [sx, sy, ex, ey] of [[40, 30, 30, 14], [104, 26, 116, 12], [72, 20, 66, 6]]) { g.beginPath(); g.moveTo(sx, sy); g.lineTo(ex, ey); g.stroke(); }
+  g.fillStyle = '#A8C3CF'; g.fillRect(52, 30, 20, 5); // siding planks in the heap
+  g.fillStyle = '#B3A67F'; g.fillRect(88, 36, 16, 5);
+});
+const SPR_DEBRIS = makeSprite(26, 18, (g) => {
+  g.fillStyle = '#6B655A'; g.beginPath(); g.moveTo(2, 14); g.lineTo(9, 5); g.lineTo(13, 13); g.closePath(); g.fill();
+  g.fillStyle = '#8A6F4D'; g.fillRect(14, 9, 9, 5);
+  g.fillStyle = '#4A443B'; g.beginPath(); g.arc(20, 5, 3, 0, TAU); g.fill();
+  g.fillStyle = '#7D7668'; g.fillRect(5, 15, 7, 3);
+});
 // ---- water tower tank (pre-rendered; legs/bracing/ladder draw per-frame) ----
 // Steel-blue tank, shaded right side, cream name band, and a railed deck on
 // top that the hero stands on. Deck centre is at sprite (75, 20).
@@ -650,7 +687,7 @@ let level = 1, shakeAmp = 0, timeNow = 0;
 let camBiasY = 0; // eased downward camera bias while perched on the water tower (sells the drop)
 let renderFrame = 0; // per-render counter: marks enemies drawn in the behind-props pre-pass
 const targetDuration = 65;
-const debug = { weapons: true, god: false, pin: 0, started: false, slowClimb: false };
+const debug = { weapons: true, god: false, pin: 0, started: false, slowClimb: false, slowDie: false };
 
 function spawnEnemy(distMin = 290, atX, atY, pinned) {
   if (enemies.length >= 520) return null;
@@ -668,7 +705,7 @@ function spawnEnemy(distMin = 290, atX, atY, pinned) {
     r: strong ? 11 : 7.5, hp: pinned ? 9999 : hp, maxHp: pinned ? 9999 : hp,
     speed: strong ? 54 + Math.min(25, elapsed * 0.4) : 68 + Math.min(35, elapsed * 0.55),
     band: strong ? 'wolf' : ((nextId % 3 === 0) ? 'ghoul' : ((nextId % 2 === 0) ? 'bat' : 'skeleton')),
-    xp: strong ? 5 : 2, flash: 0, pinned: !!pinned, wob: rand(TAU),
+    xp: strong ? 5 : 2, flash: 0, pinned: !!pinned, wob: rand(TAU), stun: 0,
   };
   enemies.push(e); return e;
 }
@@ -679,13 +716,15 @@ function spawnEnemy(distMin = 290, atX, atY, pinned) {
 // Fences are gone (Cherie, Dec 1). Pile grows only while you perch; your
 // weapons killing the crowd around the prop is the counterplay.
 // Pile-rate tuning @ pinned crowd 40 (growth factor capped 1.75):
-// van ~18.6s · trailer ~27.8s (measured, unchanged by the park rework).
+// pile 0→1 ≈ van ~18.4s · trailer ~25.2s · tower ~51.3s (measured).
+// ruin = seconds a FULLY SURROUNDED prop (pile maxed + ring full) holds
+// before it collapses (rework 5): van 3 · trailer 5 · tower 7.
 const PROP_KINDS = {
-  van:     { hw: 46, hd: 22, lift: 25, need: 17, rate: 0.031, ring: 66, label: 'LAST STAND — HOLD THE VAN ROOF!' },
-  trailer: { hw: 68, hd: 28, lift: 30, need: 24, rate: 0.023, ring: 88, label: 'TRAILER ROOF — HIGH GROUND!' },
+  van:     { hw: 46, hd: 22, lift: 25, need: 17, rate: 0.031, ring: 66, ruin: 3, label: 'LAST STAND — HOLD THE VAN ROOF!' },
+  trailer: { hw: 68, hd: 28, lift: 30, need: 24, rate: 0.023, ring: 88, ruin: 5, label: 'TRAILER ROOF — HIGH GROUND!' },
   // the water tower: 3x the trailer's lift, a wide base ring for the horde
   // to mass in, and a slow pile — the park's true last stand (~50s pinned)
-  tower:   { hw: 34, hd: 34, lift: 90, need: 30, rate: 0.0115, ring: 104, label: 'WATER TOWER — THE LAST STAND!' },
+  tower:   { hw: 34, hd: 34, lift: 90, need: 30, rate: 0.0115, ring: 104, ruin: 7, label: 'WATER TOWER — THE LAST STAND!' },
 };
 const CP_MAX = 4; // dynamic props (vans) alive at once; lot trailers are fixed and not counted
 const props = [];
@@ -698,7 +737,11 @@ function spawnProp(kind, x, y, yaw) {
   if (kind === 'van') yaw = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2); // axis-aligned: the 2.5D side wall always faces screen-south
   const p = { kind, x: clamp(x, -WORLD + 90, WORLD - 90), y: clamp(y, -WORLD + 90, WORLD - 90), yaw,
     cos: Math.cos(yaw), sin: Math.sin(yaw), pile: 0, crowd: 0, seed: rand(10), w70: false, w92: false,
-    fixed: kind === 'trailer' || kind === 'tower', ci: 0, roofVar: 0, doorRight: false };
+    fixed: kind === 'trailer' || kind === 'tower', ci: 0, roofVar: 0, doorRight: false,
+    // rework 5 (destruction): surround timer + stress, collapse state, and
+    // the seeded fall/tip directions the wreck animations play along
+    surround: 0, stress: 0, creakT: 0, dead: false, dieT: 1, dieDur: 1, impact: false,
+    fallDir: hash2(x * 0.91, y * 1.37) > 0.5 ? 1 : -1, tipDir: hash2(x * 1.53, y * 0.47) > 0.5 ? 1 : -1 };
   if (kind === 'van') p.ci = (Math.random() * SPR_VANS.length) | 0;
   else { // each trailer home gets its own siding color / roof / door side from its lot position
     p.ci = Math.floor(hash2(x * 0.61 + 40, y * 0.83) * TRAILER_TINTS.length) % TRAILER_TINTS.length;
@@ -719,6 +762,7 @@ function maintainProps() {
   let dyn = 0;
   for (let i = props.length - 1; i >= 0; i--) {
     const p = props[i];
+    if (p.dead) continue; // wrecks stay for the run and don't hold a dynamic slot — fresh vans spawn around them
     if (p.fixed) continue; // lot trailers are the neighborhood — they stay
     dyn++;
     if (i === perch) continue;
@@ -738,13 +782,16 @@ function maintainProps() {
 function updatePerch(dt) {
   const prevPerch = perch;
   if (perch >= props.length) perch = -1;
+  if (perch >= 0 && props[perch].dead) perch = -1; // your perch just collapsed (destroyProp also clears this)
   if (perch >= 0) {
     const p = props[perch], K = PROP_KINDS[p.kind], [lx, lz] = propLocal(p, player.x, player.y);
     if (Math.abs(lx) > K.hw + 10 || Math.abs(lz) > K.hd + 10) perch = -1; // stepped off the edge
   }
   if (perch < 0) {
     for (let i = 0; i < props.length; i++) {
-      const p = props[i], K = PROP_KINDS[p.kind], [lx, lz] = propLocal(p, player.x, player.y);
+      const p = props[i], K = PROP_KINDS[p.kind];
+      if (p.dead) continue; // rubble is not a perch
+      const [lx, lz] = propLocal(p, player.x, player.y);
       if (Math.abs(lx) <= K.hw + 2 && Math.abs(lz) <= K.hd + 6) {
         perch = i; p.w70 = p.w92 = false;
         if (!mountSeen[p.kind]) { mountSeen[p.kind] = 1; showBanner(K.label, '#7FF3FF', 1500); Audio8.play('pick'); }
@@ -790,6 +837,24 @@ function updatePerch(dt) {
 function propEnemyRules() {
   for (let i = 0; i < props.length; i++) {
     const p = props[i], K = PROP_KINDS[p.kind];
+    if (p.dead) {
+      // rubble heaps and tipped vans are flat — the horde scrambles over
+      // them. The fallen tower tank is still a wall of steel: keep a
+      // collision box where it came to rest.
+      if (p.kind !== 'tower') continue;
+      const bcx = p.x + p.fallDir * 88, bcy = p.y + 8;
+      if ((bcx - player.x) ** 2 + (bcy - player.y) ** 2 > 240 * 240) continue;
+      const nearT = grid.queryRadius(bcx, bcy, 130);
+      for (let q = 0; q < nearT.length; q++) {
+        const e = nearT[q];
+        let lx = e.x - bcx, lz = e.y - bcy;
+        if (Math.abs(lx) >= 62 + e.r || Math.abs(lz) >= 24 + e.r) continue;
+        const penX = 62 + e.r - Math.abs(lx), penZ = 24 + e.r - Math.abs(lz);
+        if (penX < penZ) lx = (lx >= 0 ? 1 : -1) * (62 + e.r); else lz = (lz >= 0 ? 1 : -1) * (24 + e.r);
+        e.x = bcx + lx; e.y = bcy + lz;
+      }
+      continue;
+    }
     const dx = p.x - player.x, dy = p.y - player.y;
     if (dx * dx + dy * dy > 240 * 240) continue;
     const near = grid.queryRadius(p.x, p.y, K.hw + K.hd + 44);
@@ -807,8 +872,9 @@ function propEnemyRules() {
 function updatePiles(dt) {
   for (let i = 0; i < props.length; i++) {
     const p = props[i], K = PROP_KINDS[p.kind];
+    if (p.dead) { p.crowd = 0; p.stress = 0; continue; }
     const dx = p.x - player.x, dy = p.y - player.y;
-    if (dx * dx + dy * dy > 400 * 400) { p.crowd = 0; p.pile = Math.max(0, p.pile - dt * 0.25); continue; }
+    if (dx * dx + dy * dy > 400 * 400) { p.crowd = 0; p.pile = Math.max(0, p.pile - dt * 0.25); p.surround = Math.max(0, p.surround - dt * 3); p.stress = clamp(p.surround / K.ruin, 0, 1); continue; }
     const rr = K.ring + 16, near = grid.queryRadius(p.x, p.y, rr);
     let crowd = 0;
     for (let q = 0; q < near.length; q++) { const e = near[q], ex = e.x - p.x, ey = e.y - p.y; if (ex * ex + ey * ey < rr * rr) crowd++; }
@@ -818,7 +884,85 @@ function updatePiles(dt) {
       else p.pile = Math.max(0, p.pile - dt * 0.2);
       if (p.pile >= 0.7 && !p.w70) { p.w70 = true; showBanner('THE PILE IS CLIMBING!', '#FF8A3D', 1200); Audio8.play('warn'); shakeAmp = Math.max(shakeAmp, 3); }
       if (p.pile >= 0.92 && !p.w92) { p.w92 = true; showBanner('⚠ SWARM AT THE ROOF — BAIL OUT!', '#FF3D5E', 1400); Audio8.play('warn'); shakeAmp = Math.max(shakeAmp, 4.5); }
-    } else p.pile = Math.max(0, p.pile - dt * 0.25);
+      // ---- SURROUNDED (rework 5): pile maxed AND the ring genuinely full.
+      // Sustained surround runs the collapse timer (K.ruin seconds); break
+      // either condition — kill the ring down or thin the pile — and the
+      // timer drains at 2x while the structure recovers (stress falls).
+      const surrounded = p.pile >= 1 && crowd >= K.need;
+      if (surrounded) {
+        if (p.surround <= 0) { showBanner('⚠ SURROUNDED — IT\'S COMING DOWN!', '#FF3D5E', 1300); Audio8.play('warn'); }
+        p.surround = Math.min(K.ruin, p.surround + dt);
+        p.stress = clamp(p.surround / K.ruin, 0, 1);
+        // stress feedback in the update: debris sheds off the structure,
+        // faster as the timer runs down, and the frame creaks
+        if (Math.random() < dt * (4 + p.stress * 16)) {
+          burst(p.x + rand(-K.hw, K.hw), p.y + K.hd * rand(0.2, 1), Math.random() < 0.5 ? '#8A7A5C' : '#5E5648', 2);
+        }
+        p.creakT -= dt;
+        if (p.creakT <= 0) { p.creakT = 0.42; Audio8.play('creak'); }
+        if (p.surround >= K.ruin) { destroyProp(i); continue; }
+      } else {
+        p.surround = Math.max(0, p.surround - dt * 2);
+        p.stress = clamp(p.surround / K.ruin, 0, 1);
+      }
+    } else {
+      p.pile = Math.max(0, p.pile - dt * 0.25);
+      p.surround = Math.max(0, p.surround - dt * 3);
+      p.stress = clamp(p.surround / K.ruin, 0, 1);
+    }
+  }
+}
+// ---------- destruction (rework 5) ----------
+// The hero's tumble when his perch collapses under him: tossed clear with
+// an arc, NO damage — the punishment is being on the ground in a crowd.
+const toss = { t: 1, dur: 0.6, vx: 0, vy: 0, z0: 0, spin: 1 };
+function dumpPlayer(p, K) {
+  let a = Math.atan2(player.y - p.y, player.x - p.x);
+  if (player.x === p.x && player.y === p.y) a = rand(TAU);
+  toss.t = 0; toss.dur = 0.6; toss.z0 = K.lift;
+  toss.vx = Math.cos(a) * 175; toss.vy = Math.sin(a) * 175 + 30;
+  toss.spin = toss.vx >= 0 ? 1 : -1;
+  perch = -1; climb.t = 1;
+  player.z = K.lift;
+  player.invuln = Math.max(player.invuln, 0.9); // landing mercy — the fall itself never hurts
+}
+function destroyProp(i) {
+  const p = props[i];
+  if (!p || p.dead) return;
+  const K = PROP_KINDS[p.kind];
+  p.dead = true; p.dieT = 0; p.impact = false;
+  p.dieDur = p.kind === 'van' ? 0.7 : p.kind === 'trailer' ? 1.1 : 1.6;
+  p.pile = 0; p.surround = 0; p.stress = 0;
+  burst(p.x, p.y + K.hd * 0.6, '#C9B18A', 16); // dust burst at the base
+  burst(p.x, p.y, '#6E675C', 10); // darker debris
+  shakeAmp = Math.max(shakeAmp, p.kind === 'tower' ? 5 : 4.5);
+  Audio8.play('crash');
+  // the ring scatters: everything massed at the walls is knocked back + stunned
+  const near = grid.queryRadius(p.x, p.y, K.ring + 34);
+  for (let q = 0; q < near.length; q++) {
+    const e = near[q], ex = e.x - p.x, ey = e.y - p.y, d = Math.hypot(ex, ey) || 1, push = rand(26, 54);
+    e.x = clamp(e.x + (ex / d) * push, -WORLD + 16, WORLD - 16);
+    e.y = clamp(e.y + (ey / d) * push, -WORLD + 16, WORLD - 16);
+    e.stun = Math.max(e.stun || 0, rand(0.4, 0.9));
+  }
+  if (perch === i) dumpPlayer(p, K);
+  showBanner(p.kind === 'van' ? 'THE VAN IS WRECKED!' : p.kind === 'trailer' ? 'THE HOUSE CAME DOWN!' : '⚠ THE TOWER IS DOWN!', '#FF3D5E', 1500);
+}
+// collapse animations tick here: dust keeps puffing while a structure
+// folds, and the tower's tank hitting the ground is its own event
+function updateDestruction(dt) {
+  for (const p of props) {
+    if (!p.dead || p.dieT >= 1) continue;
+    const K = PROP_KINDS[p.kind];
+    p.dieT = Math.min(1, p.dieT + dt / (p.dieDur * (debug.slowDie ? 4 : 1)));
+    if (Math.random() < dt * 15) burst(p.x + rand(-K.hw, K.hw), p.y + rand(0, K.hd), '#B49B72', 2);
+    if (p.kind === 'tower' && !p.impact && p.dieT >= 0.78) {
+      p.impact = true;
+      shakeAmp = Math.max(shakeAmp, 9.5); // the money shot lands HARD
+      Audio8.play('crash');
+      burst(p.x + p.fallDir * 92, p.y + 18, '#C9B18A', 18);
+      burst(p.x + p.fallDir * 92, p.y + 10, '#6E675C', 10);
+    }
   }
 }
 // QA crowd maintainer: pin exactly n live enemies in the perch prop's ring
@@ -837,7 +981,7 @@ function maintainPin(dt) {
   }
   if (total < debug.pin) {
     for (let i = 0; i < debug.pin - total; i++) {
-      const a = rand(TAU), d = K.ring + rand(24);
+      const a = rand(TAU), d = K.ring * 0.75 + rand(18); // massed AT the walls, so the pinned crowd reads as a genuine surround
       spawnEnemy(290, anchor.x + Math.cos(a) * d, anchor.y + Math.sin(a) * d, true);
     }
   } else if (total > debug.pin + 8) {
@@ -904,6 +1048,7 @@ function resetRun(keepLevel) {
   enemies = []; bullets = []; gems = []; particles = []; props.length = 0; perch = -1;
   nextId = 1; kills = 0; elapsed = 0; spawnAcc = 0; ended = false;
   Object.assign(player, { x: 0, y: 0, hp: 100, xp: 0, nextXp: 25, lvl: 1, fireCd: 0, orbitAngle: 0, invuln: 0, z: 0, dashT: 0, dashCd: 0 });
+  toss.t = 1; toss.z0 = 0;
   if (!keepLevel) level = 1;
   for (const k in mountSeen) delete mountSeen[k];
   seedProps();
@@ -956,10 +1101,21 @@ function update(dt) {
     Audio8.play('pick');
   }
   const mLen = Math.hypot(mx, my);
-  if (mLen > 0.01) {
+  if (mLen > 0.01 && toss.t >= toss.dur) { // no steering mid-tumble — the collapse owns him until he lands
     const spd = (168 + player.lvl * 4) * Math.min(1, mLen) * (player.dashT > 0 ? 2.7 : 1);
     player.x = clamp(player.x + (mx / mLen) * spd * dt, -WORLD + 20, WORLD - 20);
     player.y = clamp(player.y + (my / mLen) * spd * dt, -WORLD + 20, WORLD - 20);
+  }
+  // the collapse toss: ballistic drift + a gravity-curved fall from the
+  // perch height, ending in a dust puff at the landing
+  if (toss.t < toss.dur) {
+    toss.t = Math.min(toss.dur, toss.t + dt);
+    const u = toss.t / toss.dur;
+    player.x = clamp(player.x + toss.vx * dt, -WORLD + 20, WORLD - 20);
+    player.y = clamp(player.y + toss.vy * dt, -WORLD + 20, WORLD - 20);
+    toss.vx *= Math.exp(-2.2 * dt); toss.vy *= Math.exp(-2.2 * dt);
+    player.z = toss.z0 * (1 - u * u);
+    if (toss.t >= toss.dur) { player.z = 0; burst(player.x, player.y + 10, '#C9B18A', 7); shakeAmp = Math.max(shakeAmp, 2.2); }
   }
   updatePerch(dt);
   // on the water tower, ease the camera down a touch so the base + horde
@@ -981,6 +1137,7 @@ function update(dt) {
   for (let i = 0; i < enemies.length; i++) {
     const e = enemies[i];
     e.px = e.x; e.py = e.y; e.flash = Math.max(0, e.flash - dt);
+    if (e.stun > 0) { e.stun -= dt; continue; } // knocked senseless by a collapse — no steering, no biting
     const dx = player.x - e.x, dy = player.y - e.y, d = Math.hypot(dx, dy) || 1;
     let vx = (dx / d) * e.speed, vy = (dy / d) * e.speed;
     const nearby = grid.queryRadius(e.x, e.y, e.r * 1.7);
@@ -991,20 +1148,18 @@ function update(dt) {
       if (sd < e.r + o.r) { vx += (sx / sd) * 42; vy += (sy / sd) * 42; }
     }
     e.x += vx * dt; e.y += vy * dt;
-    // contact damage — a perch keeps the ground horde off you until the pile tops out
-    const perchedSafe = perch >= 0 && props[perch].pile < 1;
+    // contact damage — a perch keeps the ground horde off you entirely
+    // now (rework 5): the threat up there is the SURROUND TIMER bringing
+    // the structure down, not teeth through the roof
+    const perchedSafe = perch >= 0;
     if (!perchedSafe && d < player.r + e.r && player.invuln <= 0 && !debug.god) {
       player.hp = Math.max(0, player.hp - 12); player.invuln = 0.35;
       shakeAmp = Math.max(shakeAmp, 5); Audio8.play('hit');
     }
   }
-  // fully swarmed on a roof: the ring is on you — contact damage resumes at the normal cadence
-  if (perch >= 0 && props[perch].pile >= 1 && props[perch].crowd > 0 && player.invuln <= 0 && !debug.god) {
-    player.hp = Math.max(0, player.hp - 12); player.invuln = 0.35;
-    shakeAmp = Math.max(shakeAmp, 5); Audio8.play('hit');
-  }
   propEnemyRules();
   updatePiles(dt);
+  updateDestruction(dt);
 
   // orbiting blades
   if (debug.weapons) {
@@ -1099,14 +1254,124 @@ function update(dt) {
 
 // ---------- render ----------
 function groundShadow(sx, sy, w, h) { ctx.drawImage(SPR_SHADOW, sx - w / 2, sy - h / 2, w, h); }
+// stress dressing (rework 5): jagged cracks crawling over a wall band and
+// a shattered-glass star — alpha/depth driven by the surround stress
+function drawCracks(x0, y0, w, h, seed, stress) {
+  ctx.strokeStyle = 'rgba(22,16,26,' + (0.25 + stress * 0.55).toFixed(2) + ')';
+  ctx.lineWidth = 1.4;
+  const n = stress > 0.6 ? 3 : 2;
+  for (let i = 0; i < n; i++) {
+    let px = x0 + w * (0.2 + 0.3 * i) + (hash2(seed * 13 + i, 7) - 0.5) * 10;
+    ctx.beginPath(); ctx.moveTo(px, y0);
+    for (let s = 1; s <= 4; s++) {
+      px += (hash2(seed * 29 + i * 7, s * 3) - 0.5) * 12;
+      ctx.lineTo(px, y0 + (h * s) / 4);
+    }
+    ctx.stroke();
+  }
+}
+function drawShatter(x, y, r) {
+  ctx.strokeStyle = 'rgba(240,248,255,.75)'; ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU + 0.4; ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
+  ctx.stroke();
+  ctx.beginPath(); ctx.arc(x, y, r * 0.45, 0, TAU); ctx.stroke();
+}
+// the surround countdown, big and pulsing over the doomed structure
+function drawCountdown(cx, ty, remain, stress) {
+  ctx.font = '900 17px ui-rounded, "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const label = '⚠ ' + Math.max(0, remain).toFixed(1);
+  ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(10,6,16,.8)';
+  ctx.strokeText(label, cx, ty);
+  ctx.fillStyle = stress > 0.66 ? '#FF3D5E' : '#FFB03D';
+  ctx.fillText(label, cx, ty);
+}
+function drawDebris(p, cx, cy, bodyHW, bodyHH) {
+  for (let i = 0; i < 4; i++) {
+    const a = hash2(p.seed * 31 + i * 7, i * 13);
+    drawSprite(SPR_DEBRIS, cx + (a - 0.5) * (bodyHW * 2 + 30), cy + bodyHH - 4 + hash2(i * 3, p.seed) * 14, 0.8 + a * 0.5, a * 2.4);
+  }
+}
+// wrecks (rework 5): the collapse animation + the settled rubble, per kind
+function drawWreck(p, cx, cy) {
+  const K = PROP_KINDS[p.kind], u = p.dieT, f = u * u * (3 - 2 * u); // smoothstep
+  const vert = Math.abs(p.sin) > 0.5;
+  if (p.kind === 'tower') { drawTowerWreck(p, cx, cy, f); return; }
+  const bodyHW = p.kind === 'van' ? (vert ? 22 : 54) : (vert ? 28 : 70);
+  const bodyHH = p.kind === 'van' ? (vert ? 54 : 22) : (vert ? 70 : 28);
+  ctx.fillStyle = 'rgba(0,0,0,.35)';
+  ctx.beginPath(); ctx.ellipse(cx, cy + bodyHH - 1, bodyHW + 11, 12, 0, 0, TAU); ctx.fill();
+  if (p.kind === 'van') {
+    // crumples and tips onto its side, then lies there scorched
+    const spr = vert ? SPR_VANS_V[p.ci] : SPR_VANS[p.ci];
+    const baseRot = vert ? p.yaw - Math.PI / 2 : p.yaw;
+    drawSprite(spr, cx + p.tipDir * 7 * f, cy - K.lift + (K.lift - 5) * f, 1, baseRot + p.tipDir * 1.18 * f);
+    if (u >= 1) {
+      ctx.save(); ctx.translate(cx + p.tipDir * 7, cy - 5); ctx.rotate(baseRot + p.tipDir * 1.18);
+      ctx.fillStyle = 'rgba(12,9,16,.30)'; rr(ctx, -54, -22, 108, 44, 9); ctx.fill(); ctx.restore();
+      drawDebris(p, cx, cy, bodyHW, bodyHH);
+    }
+    return;
+  }
+  // trailer house: walls buckle + roof caves in, then a rubble heap
+  const walls = SPR_TRAILER_WALLS[p.ci];
+  const wall = vert ? walls.v : (p.doorRight ? walls.hB : walls.hA);
+  const baseRot = vert ? p.yaw - Math.PI / 2 : p.yaw;
+  if (u < 1) {
+    const squash = 1 - f * 0.55, bulge = 1 + f * 0.07, wh = wall._h * squash;
+    ctx.drawImage(wall, cx - wall._w * bulge / 2, cy + bodyHH - wh, wall._w * bulge, wh);
+    drawSprite(vert ? SPR_TRAILER_ROOFS_V[p.roofVar] : SPR_TRAILER_ROOFS[p.roofVar], cx, cy - K.lift + (K.lift - 9) * f, 1, baseRot + p.tipDir * 0.15 * f);
+  } else {
+    ctx.save(); ctx.translate(cx - bodyHW * 0.38, cy + bodyHH - 12); ctx.rotate(-0.16); // a wall fragment leaning in the heap
+    ctx.drawImage(wall, -wall._w / 2, -wall._h, wall._w, wall._h); ctx.restore();
+    drawSprite(vert ? SPR_TRAILER_ROOFS_V[p.roofVar] : SPR_TRAILER_ROOFS[p.roofVar], cx + bodyHW * 0.3, cy + 4, 1, baseRot + 0.24);
+    drawSprite(SPR_RUBBLE, cx, cy + bodyHH - 12, 1, 0);
+    drawDebris(p, cx, cy, bodyHW, bodyHH);
+  }
+}
+// the toppled water tower: legs crumple, the tank swings down along its
+// fall direction and ends lying tilted on the grass
+function drawTowerWreck(p, cx, cy, f) {
+  const fd = p.fallDir;
+  const tcx = cx + fd * 92 * f, tcy = cy - 70 + 64 * f; // tank centre: upright → resting low
+  ctx.fillStyle = 'rgba(0,0,0,.4)';
+  ctx.beginPath(); ctx.ellipse(tcx, cy + 32, 40 + 44 * f, 13, 0, 0, TAU); ctx.fill();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#394047'; ctx.lineWidth = 5; // legs buckle: tops sink toward the fall, feet splay
+  const sink = f * 34, splay = f * 16, drag = fd * f * 22;
+  ctx.beginPath();
+  ctx.moveTo(cx - 30 + drag, cy - 50 + sink); ctx.lineTo(cx - 43 - splay, cy + 16);
+  ctx.moveTo(cx + 30 + drag, cy - 50 + sink); ctx.lineTo(cx + 43 + splay, cy + 16);
+  ctx.moveTo(cx - 36 + drag, cy - 48 + sink); ctx.lineTo(cx - 54 - splay, cy + 30);
+  ctx.moveTo(cx + 36 + drag, cy - 48 + sink); ctx.lineTo(cx + 54 + splay, cy + 30);
+  ctx.stroke();
+  if (f >= 1) { // fallen bracing lying in the grass + a scorch under the tank
+    ctx.strokeStyle = '#2B3138'; ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(cx - 40, cy + 34); ctx.lineTo(cx + fd * 60, cy + 22);
+    ctx.moveTo(cx - 12, cy + 38); ctx.lineTo(cx + fd * 84, cy + 30);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(10,8,12,.25)';
+    ctx.beginPath(); ctx.ellipse(tcx, tcy + 30, 74, 12, 0, 0, TAU); ctx.fill();
+  }
+  ctx.save();
+  ctx.translate(tcx, tcy); ctx.rotate(fd * 0.42 * f);
+  ctx.drawImage(SPR_TOWER_TANK, -75, -38, 150, 76);
+  ctx.restore();
+}
 // The water tower, drawn in pieces: ground shadow, legs + cross-bracing +
 // ladder (dark steel), pile climbers scaling the legs, then the tank with
 // its deck 90px above the ground. Reads instantly as a water tower.
 function drawTowerProp(p, cx, cy, camX, camY, jy) {
   const K = PROP_KINDS.tower, H = K.lift;
+  const stress = p.stress || 0;
+  // surrounded, the whole tower LEANS toward its fall side and shudders —
+  // the top of the structure drifts while the feet stay planted
+  const topX = cx + p.fallDir * stress * 6 + (stress > 0 ? Math.sin(timeNow * 43 + p.seed * 21) * 2.4 * stress : 0);
   const climbers = [];
   if (p.pile > 0.3) {
-    const nc = Math.round(p.pile * 6);
+    const nc = Math.round(p.pile * 6) + Math.round(stress * 5); // the countdown sends MORE of them up, higher
     for (let i = 0; i < nc; i++) {
       const a = p.seed + (i / Math.max(1, nc)) * TAU + 0.4;
       climbers.push([Math.cos(a) * (K.hw + 7), Math.sin(a) * (K.hd + 7), i]);
@@ -1116,42 +1381,44 @@ function drawTowerProp(p, cx, cy, camX, camY, jy) {
   for (const c of climbers) { // far side: behind the legs
     if (onSouth(c)) continue;
     const w = propWorld(p, c[0], c[1]);
-    drawSprite(SPR_CLIMBER, w[0] - camX, w[1] - camY - p.pile * H * 0.45, 0.85);
+    drawSprite(SPR_CLIMBER, w[0] - camX, w[1] - camY - p.pile * H * (0.45 + stress * 0.2), 0.85);
   }
   ctx.fillStyle = 'rgba(0,0,0,.4)'; // ground shadow under the legs
   ctx.beginPath(); ctx.ellipse(cx, cy + 30, 76, 15, 0, 0, TAU); ctx.fill();
   ctx.lineCap = 'round';
   ctx.strokeStyle = '#272C31'; ctx.lineWidth = 5; // north legs (dimmer, behind)
   ctx.beginPath();
-  ctx.moveTo(cx - 30, cy - 50); ctx.lineTo(cx - 43, cy + 16);
-  ctx.moveTo(cx + 30, cy - 50); ctx.lineTo(cx + 43, cy + 16);
+  ctx.moveTo(topX - 30, cy - 50); ctx.lineTo(cx - 43, cy + 16);
+  ctx.moveTo(topX + 30, cy - 50); ctx.lineTo(cx + 43, cy + 16);
   ctx.stroke();
   ctx.strokeStyle = '#394047'; // south legs
   ctx.beginPath();
-  ctx.moveTo(cx - 36, cy - 48); ctx.lineTo(cx - 54, cy + 30);
-  ctx.moveTo(cx + 36, cy - 48); ctx.lineTo(cx + 54, cy + 30);
+  ctx.moveTo(topX - 36, cy - 48); ctx.lineTo(cx - 54, cy + 30);
+  ctx.moveTo(topX + 36, cy - 48); ctx.lineTo(cx + 54, cy + 30);
   ctx.stroke();
   ctx.strokeStyle = '#2B3138'; ctx.lineWidth = 2.5; // cross-bracing X + mid brace
   ctx.beginPath();
-  ctx.moveTo(cx - 54, cy + 28); ctx.lineTo(cx + 36, cy - 46);
-  ctx.moveTo(cx + 54, cy + 28); ctx.lineTo(cx - 36, cy - 46);
-  ctx.moveTo(cx - 45, cy - 8); ctx.lineTo(cx + 45, cy - 8);
+  ctx.moveTo(cx - 54, cy + 28); ctx.lineTo(topX + 36, cy - 46);
+  ctx.moveTo(cx + 54, cy + 28); ctx.lineTo(topX - 36, cy - 46);
+  ctx.moveTo(cx - 45 + (topX - cx) * 0.5, cy - 8); ctx.lineTo(cx + 45 + (topX - cx) * 0.5, cy - 8);
   ctx.stroke();
   ctx.strokeStyle = '#1E2226'; ctx.lineWidth = 2.5; // the ladder up the south face
   ctx.beginPath();
-  ctx.moveTo(cx - 6, cy + 30); ctx.lineTo(cx - 6, cy - 52);
-  ctx.moveTo(cx + 6, cy + 30); ctx.lineTo(cx + 6, cy - 52);
+  ctx.moveTo(cx - 6, cy + 30); ctx.lineTo(topX - 6, cy - 52);
+  ctx.moveTo(cx + 6, cy + 30); ctx.lineTo(topX + 6, cy - 52);
   ctx.stroke();
   ctx.lineWidth = 2;
   ctx.beginPath();
-  for (let y = cy + 24; y > cy - 50; y -= 9) { ctx.moveTo(cx - 6, y); ctx.lineTo(cx + 6, y); }
+  for (let y = cy + 24; y > cy - 50; y -= 9) { const lx2 = cx + (topX - cx) * (cy + 30 - y) / 82; ctx.moveTo(lx2 - 6, y); ctx.lineTo(lx2 + 6, y); }
   ctx.stroke();
   for (const c of climbers) { // south side: scaling the legs toward the tank
     if (!onSouth(c)) continue;
     const w = propWorld(p, c[0], c[1]);
-    drawSprite(SPR_CLIMBER, w[0] - camX, cy + 28 - p.pile * 76 - (c[2] % 3) * 5, 0.85);
+    drawSprite(SPR_CLIMBER, w[0] - camX, cy + 28 - p.pile * (76 + stress * 22) - (c[2] % 3) * 5, 0.85);
   }
-  ctx.drawImage(SPR_TOWER_TANK, cx - 75, cy - 108 + jy, 150, 76); // deck centre lands at cy-88
+  ctx.drawImage(SPR_TOWER_TANK, topX - 75, cy - 108 + jy, 150, 76); // deck centre lands at cy-88
+  if (stress > 0.25) drawCracks(topX - 52, cy - 100, 104, 40, p.seed, stress); // the tank skin splits as it strains
+  if (p.stress >= 0.05) drawCountdown(cx, cy - 152 + Math.sin(timeNow * 10) * 1.5, K.ruin - p.surround, stress);
 }
 function drawSprite(spr, sx, sy, scale = 1, rot = 0) {
   const w = spr._w * scale, h = spr._h * scale;
@@ -1304,7 +1571,7 @@ function render() {
   // the raised roof/tank paints over them instead of them floating on it
   renderFrame++;
   const nearProps = [];
-  for (const p of props) if (Math.abs(p.x - player.x) < VW / 2 + 280 && Math.abs(p.y - player.y) < VH / 2 + 340) nearProps.push(p);
+  for (const p of props) if (!p.dead && Math.abs(p.x - player.x) < VW / 2 + 280 && Math.abs(p.y - player.y) < VH / 2 + 340) nearProps.push(p);
   for (const e of enemies) {
     const sx = e.x - camX, sy = e.y - camY;
     if (sx < -30 || sx > VW + 30 || sy < -30 || sy > VH + 30) continue;
@@ -1326,15 +1593,21 @@ function render() {
     const K = PROP_KINDS[p.kind];
     const cx = p.x - camX, cy = p.y - camY;
     if (cx < -230 || cx > VW + 230 || cy < -280 || cy > VH + 230) continue;
+    if (p.dead) { drawWreck(p, cx, cy); continue; } // collapse anim / settled rubble
     const vert = Math.abs(p.sin) > 0.5;
     const H = K.lift;
     const bodyHW = p.kind === 'van' ? (vert ? 22 : 54) : (vert ? 28 : 70); // painted body half-extents
     const bodyHH = p.kind === 'van' ? (vert ? 54 : 22) : (vert ? 70 : 28);
     const jy = p.pile > 0.04 ? Math.sin(timeNow * 12 + p.seed * 7) * 1.4 * p.pile : 0; // the pile shoves the prop
     if (p.kind === 'tower') { drawTowerProp(p, cx, cy, camX, camY, jy); continue; }
+    // surrounded stress (rework 5): the structure shudders on its footprint
+    // — the ground shadow stays planted, the body shakes harder and faster
+    const stress = p.stress || 0;
+    const ox = cx + (stress > 0 ? Math.sin(timeNow * 47 + p.seed * 31) * 2.6 * stress + (Math.random() - 0.5) * 1.6 * stress : 0);
+    const oy = cy + (stress > 0 ? Math.cos(timeNow * 39 + p.seed * 17) * 1.8 * stress : 0);
     const climbers = [];
     if (p.pile > 0.3) {
-      const nc = Math.round(p.pile * 6);
+      const nc = Math.round(p.pile * 6) + Math.round(stress * 5); // the countdown sends MORE of them up, higher
       for (let i = 0; i < nc; i++) {
         const a = p.seed + (i / Math.max(1, nc)) * TAU + 0.4;
         climbers.push([Math.cos(a) * (K.hw + 7), Math.sin(a) * (K.hd + 7), i]);
@@ -1344,7 +1617,7 @@ function render() {
     for (const c of climbers) { // far side: behind the prop, rising with the pile
       if (onSouthFace(c)) continue;
       const w = propWorld(p, c[0], c[1]);
-      drawSprite(SPR_CLIMBER, w[0] - camX, w[1] - camY - p.pile * H * 0.45, 0.85);
+      drawSprite(SPR_CLIMBER, w[0] - camX, w[1] - camY - p.pile * H * (0.45 + stress * 0.2), 0.85);
     }
     ctx.fillStyle = 'rgba(0,0,0,.35)'; // drop shadow at the ground footprint, nudged south
     ctx.beginPath(); ctx.ellipse(cx, cy + bodyHH - 1, bodyHW + 11, 12, 0, 0, TAU); ctx.fill();
@@ -1354,21 +1627,28 @@ function render() {
         const w = propWorld(p, wx, wy); rr(ctx, w[0] - camX - 6, w[1] - camY - 4, 12, 8, 3); ctx.fill();
       }
     }
+    const roofTilt = stress > 0 ? Math.sin(timeNow * 23 + p.seed * 11) * 0.045 * stress : 0; // the roof rattles on its frame
     if (p.kind === 'van') {
       const wall = vert ? SPR_VAN_WALLS[p.ci].v : SPR_VAN_WALLS[p.ci].h;
-      ctx.drawImage(wall, cx - wall._w / 2, cy + bodyHH - H + jy, wall._w, wall._h);
-      drawSprite(vert ? SPR_VANS_V[p.ci] : SPR_VANS[p.ci], cx, cy - H + jy, 1, vert ? p.yaw - Math.PI / 2 : p.yaw);
+      ctx.drawImage(wall, ox - wall._w / 2, oy + bodyHH - H + jy, wall._w, wall._h);
+      drawSprite(vert ? SPR_VANS_V[p.ci] : SPR_VANS[p.ci], ox, oy - H + jy, 1, (vert ? p.yaw - Math.PI / 2 : p.yaw) + roofTilt);
     } else {
       const walls = SPR_TRAILER_WALLS[p.ci];
       const wall = vert ? walls.v : (p.doorRight ? walls.hB : walls.hA);
-      ctx.drawImage(wall, cx - wall._w / 2, cy + bodyHH - H + jy, wall._w, wall._h);
-      drawSprite(vert ? SPR_TRAILER_ROOFS_V[p.roofVar] : SPR_TRAILER_ROOFS[p.roofVar], cx, cy - H + jy, 1, vert ? p.yaw - Math.PI / 2 : p.yaw);
+      ctx.drawImage(wall, ox - wall._w / 2, oy + bodyHH - H + jy, wall._w, wall._h);
+      drawSprite(vert ? SPR_TRAILER_ROOFS_V[p.roofVar] : SPR_TRAILER_ROOFS[p.roofVar], ox, oy - H + jy, 1, (vert ? p.yaw - Math.PI / 2 : p.yaw) + roofTilt);
+    }
+    if (stress > 0.08) { // cracks crawl the wall band; glass goes as the timer deepens
+      drawCracks(ox - bodyHW + 6, oy + bodyHH - H + 3, bodyHW * 2 - 12, H - 6, p.seed, stress);
+      if (stress > 0.45) drawShatter(ox - bodyHW * 0.38, oy + bodyHH - H * 0.45, 6);
+      if (stress > 0.75) drawShatter(ox + bodyHW * 0.4, oy + bodyHH - H * 0.5, 5);
     }
     for (const c of climbers) { // south side: ON the wall face, rising toward the roof edge
       if (!onSouthFace(c)) continue;
       const w = propWorld(p, c[0], c[1]);
-      drawSprite(SPR_CLIMBER, w[0] - camX, cy + bodyHH - p.pile * H * 0.85 - (c[2] % 3) * 5 + jy, 0.85);
+      drawSprite(SPR_CLIMBER, w[0] - camX + (ox - cx), oy + bodyHH - p.pile * H * (0.85 + stress * 0.15) - (c[2] % 3) * 5 + jy, 0.85);
     }
+    if (p.stress >= 0.05) drawCountdown(cx, cy - H - 30 + Math.sin(timeNow * 10) * 1.5, K.ruin - p.surround, stress); // only while the timer meaningfully runs — a drained timer shows nothing
   }
 
   // enemies — the main pass (the behind-props ones already drew above)
@@ -1405,7 +1685,8 @@ function render() {
   else { gshY = pcy + 12; gshRx = 11; gshA = 0.45; }
   const climbing = perch >= 0 && climb.t < 1; // scramble wobble + lean while he climbs
   const wob = climbing ? Math.sin(timeNow * 38) * 1.7 * (1 - climb.t) : 0;
-  const tilt = climbing ? Math.sin(timeNow * 30) * 0.09 * (1 - climb.t) : 0;
+  let tilt = climbing ? Math.sin(timeNow * 30) * 0.09 * (1 - climb.t) : 0;
+  if (toss.t < toss.dur) tilt += Math.sin((toss.t / toss.dur) * Math.PI) * 0.55 * toss.spin; // the collapse tumble
   let drX = pcx + wob, drY = pcy - player.z - 4, shX2 = pcx, shY2 = gshY;
   if (perch >= 0 && climb.t >= 1 && props[perch].kind === 'tower') {
     // keep his feet ON the tank deck: clamp the render position (sprite +
@@ -1455,9 +1736,10 @@ window.__hs = {
     return { started, ended, paused, level, kills, lvl: player.lvl, hp: Math.round(player.hp), tGame: +tGame.toFixed(2),
       elapsed: +elapsed.toFixed(1), enemies: enemies.length, gems: gems.length,
       player: { x: Math.round(player.x), y: Math.round(player.y), z: +player.z.toFixed(1) }, climbT: +climb.t.toFixed(2),
-      perch: p ? { kind: p.kind, pile: +p.pile.toFixed(3), crowd: p.crowd } : null,
+      perch: p ? { kind: p.kind, pile: +p.pile.toFixed(3), crowd: p.crowd, surround: +p.surround.toFixed(2), stress: +p.stress.toFixed(2), dead: p.dead } : null,
       dashCd: +player.dashCd.toFixed(2), bands: enemies.reduce((m, e) => (m[e.band] = (m[e.band] || 0) + 1, m), {}),
-      props: props.map(p2 => p2.kind) };
+      props: props.map(p2 => p2.kind),
+      propStates: props.map(p2 => ({ kind: p2.kind, pile: +p2.pile.toFixed(2), crowd: p2.crowd, surround: +p2.surround.toFixed(2), stress: +p2.stress.toFixed(2), dead: p2.dead, dieT: +p2.dieT.toFixed(2), x: Math.round(p2.x), y: Math.round(p2.y) })) };
   },
   debug: {
     start() { el('startPanel').classList.add('hidden'); started = true; },
@@ -1472,6 +1754,11 @@ window.__hs = {
       player.x = best.x; player.y = best.y; return { x: best.x, y: best.y };
     },
     setPile(v) { if (perch >= 0) props[perch].pile = clamp(v, 0, 1); },
+    setSurround(v) { if (perch >= 0) { const p = props[perch]; p.pile = 1; p.surround = clamp(v, 0, PROP_KINDS[p.kind].ruin); } },
+    forceDestroy() { if (perch >= 0) destroyProp(perch); },
+    clearPinned() { enemies = enemies.filter(e => !e.pinned); },
+    clearRing() { if (perch >= 0) { const p = props[perch]; enemies = enemies.filter(e => Math.hypot(e.x - p.x, e.y - p.y) > 170); } },
+    slowDie(b) { debug.slowDie = !!b; },
     slowClimb(b) { debug.slowClimb = !!b; },
     moveTo(x, y) { player.x = x; player.y = y; },
   },
