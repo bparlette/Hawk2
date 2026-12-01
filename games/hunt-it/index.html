@@ -1,0 +1,980 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>HUNT IT! — Be the Monster</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; }
+  html, body { width:100%; height:100%; overflow:hidden; background:#1a1405; }
+  body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; touch-action:none; overscroll-behavior:none;
+         -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent; }
+  #game { position:fixed; inset:0; width:100%; height:100%; display:block; }
+
+  /* ---------- HUD ---------- */
+  #hud { position:fixed; top:0; left:0; right:0; z-index:1150; pointer-events:none;
+         display:flex; align-items:flex-start; justify-content:space-between;
+         padding: calc(env(safe-area-inset-top, 0px) + 8px) 12px 0 12px; }
+  .hud-chip { background:rgba(20,16,2,.72); color:#ffe95e; border:2px solid rgba(255,233,94,.55);
+              border-radius:999px; padding:5px 13px; font-weight:800; letter-spacing:.06em;
+              font-size:15px; text-shadow:0 1px 0 #000; backdrop-filter: blur(2px); }
+  #timer { font-size:24px; padding:3px 18px; font-variant-numeric: tabular-nums; }
+  #timer.low { color:#ff5d4d; border-color:#ff5d4d; animation:pulse .5s infinite alternate; }
+  @keyframes pulse { from { transform:scale(1); } to { transform:scale(1.13); } }
+  #faces { font-size:17px; letter-spacing:2px; }
+  #faces .gone { opacity:.28; filter:grayscale(1); }
+
+  #banner { position:fixed; top:16%; left:0; right:0; z-index:1160; pointer-events:none; text-align:center;
+            color:#fff; font-weight:900; font-size:26px; letter-spacing:.03em;
+            text-shadow:0 2px 0 #7a4d00, 0 4px 14px rgba(0,0,0,.6); opacity:0; transition:opacity .18s; }
+  #banner.pop { opacity:1; }
+
+  /* ---------- Overlays ---------- */
+  .overlay { position:fixed; inset:0; z-index:1400; display:flex; flex-direction:column; align-items:center;
+             justify-content:center; text-align:center; padding:24px 20px;
+             background:radial-gradient(ellipse at 50% 35%, rgba(60,48,4,.88), rgba(16,12,1,.96));
+             color:#fff8d6; }
+  .overlay.hidden { display:none; }
+  .title-big { font-size:56px; font-weight:900; letter-spacing:.02em; color:#ffe95e;
+               text-shadow:0 3px 0 #b8860b, 0 7px 22px rgba(0,0,0,.7); line-height:1.02; }
+  .title-sub { font-size:19px; font-weight:800; color:#ffb52e; margin-top:6px; letter-spacing:.14em; }
+  .howto { margin:20px 0 6px; font-size:16.5px; line-height:1.55; color:#fff3c4; max-width:340px; }
+  .howto b { color:#ffe95e; }
+  .bigbtn { margin-top:22px; background:linear-gradient(180deg,#ffd83d,#f5a623); color:#3a2703;
+            border:none; border-radius:999px; padding:16px 42px; font-size:21px; font-weight:900;
+            letter-spacing:.05em; box-shadow:0 6px 0 #9c6b06, 0 12px 26px rgba(0,0,0,.5); cursor:pointer; }
+  .bigbtn:active { transform:translateY(4px); box-shadow:0 2px 0 #9c6b06; }
+  .moments-head { font-size:30px; font-weight:900; color:#ffe95e; letter-spacing:.05em;
+                  text-shadow:0 2px 0 #b8860b, 0 5px 16px rgba(0,0,0,.7); }
+  .moments-sub { font-size:15px; color:#ffcf6e; font-weight:700; margin:4px 0 14px; }
+  #momentsList { list-style:none; width:100%; max-width:360px; }
+  #momentsList li { background:rgba(255,233,94,.10); border:1.5px solid rgba(255,233,94,.35);
+                    border-radius:14px; padding:10px 14px; margin:8px 0; font-size:16px; font-weight:700;
+                    text-align:left; opacity:0; transform:translateY(10px) scale(.96); transition:all .3s; }
+  #momentsList li.show { opacity:1; transform:none; }
+  #momentsList li .rank { color:#ffb52e; font-weight:900; margin-right:8px; }
+  #momentsList li.top1 { background:rgba(255,233,94,.28); border-color:#ffe95e; font-size:17.5px; }
+  .score-line { font-size:20px; font-weight:800; color:#fff3c4; margin-top:10px; }
+  .score-big { font-size:44px; font-weight:900; color:#ffe95e; text-shadow:0 3px 0 #b8860b; }
+  .tiny { margin-top:16px; font-size:12.5px; color:rgba(255,243,196,.55); }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div id="hud" class="hidden" style="display:none">
+  <div class="hud-chip" id="phaseChip">👹 HUNT</div>
+  <div class="hud-chip" id="timer">1:00</div>
+  <div class="hud-chip" id="faces">🐵🐵🐵🐵🐵</div>
+</div>
+<div id="banner"></div>
+
+<div class="overlay" id="titleCard">
+  <div class="title-big">HUNT IT!</div>
+  <div class="title-sub">BE THE MONSTER 👹</div>
+  <div class="howto">
+    <b>HUNT (60s):</b> you're the monster in the yellow maze. Corner the 5 monkeys —
+    <b>joystick</b> to chase, <b>A</b> to LUNGE. Every bonk = +3s.<br><br>
+    <b>ESCAPE (60s):</b> now you're one little monkey. Don't be lunch.
+  </div>
+  <button class="bigbtn" id="startBtn">START HUNT ▶</button>
+  <div class="tiny">Slapstick only. Bonked monkeys become giggling ghosts. 👻</div>
+</div>
+
+<div class="overlay hidden" id="momentsCard">
+  <div class="moments-head">🏆 RANKED MOMENTS</div>
+  <div class="moments-sub" id="momentsSub">the countdown #5 → #1</div>
+  <ul id="momentsList"></ul>
+  <button class="bigbtn" id="momentsBtn">NEXT ▶</button>
+</div>
+
+<div class="overlay hidden" id="finalCard">
+  <div class="moments-head">THAT'S THE HUNT!</div>
+  <div class="score-line" id="finalLines"></div>
+  <div class="score-big" id="finalScore"></div>
+  <button class="bigbtn" id="againBtn">PLAY AGAIN ↻</button>
+  <div class="tiny">The ghosts are still giggling. 👻</div>
+</div>
+
+<script type="module">
+import { TouchController, isTouchDevice } from './gptouch.js';
+
+/* ================= WORLD ================= */
+const CELL = 50, COLS = 9, ROWS = 17, WW = COLS*CELL, WH = ROWS*CELL;
+const MAP = [
+  "#########",
+  "#...#...#",
+  "#.#.#...#",
+  "#.#..##.#",
+  "#.#.###.#",
+  "##..#...#",
+  "###.#.###",
+  "#...#...#",
+  "#.#####.#",
+  "#...#...#",
+  "###.#.###",
+  "#...#...#",
+  "#.###.#.#",
+  "#.#...#.#",
+  "#.#.#.###",
+  "#...#...#",
+  "#########",
+];
+const isWall = (cx, cy) => cx < 0 || cy < 0 || cx >= COLS || cy >= ROWS || MAP[cy][cx] === '#';
+const cellC = (cx, cy) => ({ x: cx*CELL + CELL/2, y: cy*CELL + CELL/2 });
+const cellOf = (x, y) => ({ cx: Math.floor(x/CELL), cy: Math.floor(y/CELL) });
+
+const QP = new URLSearchParams(location.search);
+const PHASE_LEN = Math.max(8, parseFloat(QP.get('time') || '60'));
+const START_PHASE = QP.get('phase') === 'escape' ? 'escape' : 'hunt';
+
+/* ================= CANVAS ================= */
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+let VW = 0, VH = 0, SX = 1, SY = 1;
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  VW = window.innerWidth; VH = window.innerHeight;
+  cv.width = Math.round(VW * dpr); cv.height = Math.round(VH * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  SX = VW / WW; SY = VH / WH;
+}
+window.addEventListener('resize', resize);
+
+/* floor prerender: mustard carpet + speckle + light pools */
+const floorCv = document.createElement('canvas'); floorCv.width = WW; floorCv.height = WH;
+(function paintFloor() {
+  const f = floorCv.getContext('2d');
+  f.fillStyle = '#bd960f'; f.fillRect(0, 0, WW, WH);
+  for (let i = 0; i < 5200; i++) {
+    f.fillStyle = Math.random() < .5 ? 'rgba(90,64,0,.16)' : 'rgba(255,230,120,.13)';
+    f.fillRect(Math.random()*WW, Math.random()*WH, 2.2, 2.2);
+  }
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    if ((x + y) % 2) { f.fillStyle = 'rgba(0,0,0,.045)'; f.fillRect(x*CELL, y*CELL, CELL, CELL); }
+  }
+  const lights = [[2,2],[6,2],[4,5],[2,8],[6,8],[4,11],[2,14],[6,14],[4,8]];
+  for (const [lx, ly] of lights) {
+    const p = cellC(lx, ly);
+    const g = f.createRadialGradient(p.x, p.y, 6, p.x, p.y, 118);
+    g.addColorStop(0, 'rgba(255,252,205,.34)'); g.addColorStop(1, 'rgba(255,252,205,0)');
+    f.fillStyle = g; f.beginPath(); f.arc(p.x, p.y, 118, 0, 7); f.fill();
+    f.fillStyle = 'rgba(255,255,235,.75)';
+    f.fillRect(p.x - 26, p.y - 5, 52, 10);
+    f.strokeStyle = 'rgba(120,96,20,.6)'; f.strokeRect(p.x - 26, p.y - 5, 52, 10);
+  }
+})();
+/* vignette prerender */
+const vigCv = document.createElement('canvas'); vigCv.width = WW; vigCv.height = WH;
+(function paintVig() {
+  const v = vigCv.getContext('2d');
+  const g = v.createRadialGradient(WW/2, WH/2, WH*0.34, WW/2, WH/2, WH*0.78);
+  g.addColorStop(0, 'rgba(30,20,0,0)'); g.addColorStop(1, 'rgba(30,20,0,.42)');
+  v.fillStyle = g; v.fillRect(0, 0, WW, WH);
+})();
+
+/* ================= AUDIO (procedural, iOS rules) ================= */
+let AC = null, humOn = false;
+function audioInit() {
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    if (!AC) {
+      AC = new (window.AudioContext || window.webkitAudioContext)();
+      const buf = AC.createBuffer(1, 1, AC.sampleRate);
+      const src = AC.createBufferSource(); src.buffer = buf; src.connect(AC.destination); src.start();
+    }
+    if (AC.state === 'suspended') AC.resume();
+    if (AC && !humOn) {
+      humOn = true;
+      const g = AC.createGain(); g.gain.value = 0.012; g.connect(AC.destination);
+      const o1 = AC.createOscillator(); o1.frequency.value = 59; o1.type = 'sawtooth';
+      const o2 = AC.createOscillator(); o2.frequency.value = 118; o2.type = 'sine';
+      const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 300;
+      o1.connect(f); o2.connect(f); f.connect(g); o1.start(); o2.start();
+    }
+  } catch (e) { /* silent */ }
+}
+window.addEventListener('pointerdown', audioInit);
+window.addEventListener('touchend', audioInit);
+window.addEventListener('keydown', audioInit);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) audioInit(); });
+
+function tone(freqA, freqB, dur, type, vol, when = 0) {
+  if (!AC) return;
+  const t = AC.currentTime + when;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(freqA, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(30, freqB), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + dur + .02);
+}
+function noiseBurst(dur, vol, freq, when = 0) {
+  if (!AC) return;
+  const t = AC.currentTime + when;
+  const len = Math.max(1, (dur * AC.sampleRate) | 0);
+  const buf = AC.createBuffer(1, len, AC.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random()*2 - 1) * (1 - i/len);
+  const src = AC.createBufferSource(); src.buffer = buf;
+  const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = .8;
+  const g = AC.createGain(); g.gain.value = vol;
+  src.connect(f); f.connect(g); g.connect(AC.destination); src.start(t);
+}
+const sfx = {
+  squeak() { tone(1150 + Math.random()*300, 1750, .09, 'square', .05); },
+  dash() { noiseBurst(.12, .05, 2400); },
+  lunge() { noiseBurst(.18, .10, 900); tone(300, 90, .16, 'sawtooth', .05); },
+  bonk() { tone(210, 55, .16, 'sine', .30); noiseBurst(.08, .16, 500); },
+  poof() { noiseBurst(.22, .10, 700); },
+  giggle() { [660, 830, 990].forEach((fr, i) => tone(fr, fr*1.1, .07, 'sine', .07, i*.07)); },
+  roar() { tone(120, 48, .42, 'sawtooth', .20); noiseBurst(.35, .10, 300); },
+  tick() { tone(1250, 1250, .04, 'square', .045); },
+  win() { [523, 659, 784, 1047].forEach((fr, i) => tone(fr, fr, .14, 'triangle', .12, i*.1)); },
+  lose() { [392, 330, 262].forEach((fr, i) => tone(fr, fr*.94, .18, 'triangle', .12, i*.13)); },
+  caught() { tone(700, 140, .3, 'sawtooth', .14); noiseBurst(.2, .1, 400); },
+};
+
+/* ================= INPUT ================= */
+let TC = null;
+try {
+  TC = isTouchDevice() ? new TouchController({
+    buttons: [ { id: 'a', label: 'A' }, { id: 'b', label: 'B' } ],
+    zIndex: 1200,
+  }) : null;
+} catch (e) { TC = null; }
+const keys = {};
+window.addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+});
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+let spacePrev = false, bPrev = false;
+function readInput() {
+  let x = 0, y = 0, lunge = false, taunt = false;
+  if (TC) {
+    const ti = TC.getInput();
+    if (ti) {
+      if (Math.hypot(ti.x, ti.y) > 0.12) { x = ti.x; y = ti.y; }
+      if (ti.aPressed) lunge = true;
+      if (ti.bPressed) taunt = true;
+    }
+  }
+  if (keys.ArrowLeft || keys.KeyA) x -= 1;
+  if (keys.ArrowRight || keys.KeyD) x += 1;
+  if (keys.ArrowUp || keys.KeyW) y -= 1;
+  if (keys.ArrowDown || keys.KeyS) y += 1;
+  const m = Math.hypot(x, y);
+  if (m > 1) { x /= m; y /= m; }
+  const sp = !!keys.Space;
+  if (sp && !spacePrev) lunge = true;
+  spacePrev = sp;
+  const bb = !!keys.KeyB;
+  if (bb && !bPrev) taunt = true;
+  bPrev = bb;
+  return { x, y, lunge, taunt };
+}
+/* gesture guards */
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+
+/* ================= GAME STATE ================= */
+const G = {
+  state: 'title',           // title | hunt | moments1 | escape | moments2 | final
+  phase: 'hunt',
+  time: 0, timeLeft: 0,
+  shake: 0, flicker: 0, flickT: 3,
+  score: 0,
+  monster: null, monkeys: [], ghosts: [], parts: [], texts: [],
+  stats: null,
+  lastTickSec: -1,
+};
+const hud = document.getElementById('hud');
+const timerEl = document.getElementById('timer');
+const facesEl = document.getElementById('faces');
+const phaseChip = document.getElementById('phaseChip');
+const bannerEl = document.getElementById('banner');
+let bannerT = null;
+function banner(msg, ms = 1400) {
+  bannerEl.textContent = msg; bannerEl.classList.add('pop');
+  clearTimeout(bannerT);
+  bannerT = setTimeout(() => bannerEl.classList.remove('pop'), ms);
+}
+
+function mkMonster(x, y, isPlayer) {
+  return { kind: 'monster', x, y, vx: 0, vy: 0, r: 17, face: 0, isPlayer,
+    lungeT: 0, lungeCd: 0, lungeDx: 0, lungeDy: 0, recoverT: 0, windupT: 0,
+    squash: 0, roarT: 0, path: [], pathT: 0, target: null, celebrateT: 0, runDist: 0 };
+}
+function mkMonkey(x, y, isPlayer, id) {
+  return { kind: 'monkey', x, y, vx: 0, vy: 0, r: 13, face: 0, isPlayer, id,
+    wp: null, thinkT: Math.random()*.15, smart: .78 + Math.random()*.17,
+    dashCd: 0, dashT: 0, dashDx: 0, dashDy: 0, panic: 0, caught: false, bob: Math.random()*7 };
+}
+function freshStats() {
+  return { catches: 0, catchTimes: [], lunges: 0, whiffs: [], wallsHit: 0,
+    panicDashes: 0, nearMissMin: 999, nearMisses: 0, closeT: 0,
+    minGap: 999, dodges: 0, friendsLost: 0, taunts: 0, survived: 0, runDist: 0,
+    firstCatchAt: -1, fastestGap: 999, chaseMax: 0 };
+}
+
+function collide(e, nx, ny) {
+  // circle vs wall cells, axis separated by caller
+  const { cx, cy } = cellOf(nx, ny);
+  for (let y = cy - 1; y <= cy + 1; y++) for (let x = cx - 1; x <= cx + 1; x++) {
+    if (!isWall(x, y)) continue;
+    const rx = x*CELL, ry = y*CELL;
+    const px = Math.max(rx, Math.min(nx, rx + CELL));
+    const py = Math.max(ry, Math.min(ny, ry + CELL));
+    const d2 = (nx - px)*(nx - px) + (ny - py)*(ny - py);
+    if (d2 < e.r * e.r) return true;
+  }
+  return false;
+}
+function moveEntity(e, dx, dy) {
+  if (!collide(e, e.x + dx, e.y)) e.x += dx; else if (e.kind === 'monster' && e.lungeT > 0) e.wallBonk = true;
+  if (!collide(e, e.x, e.y + dy)) e.y += dy; else if (e.kind === 'monster' && e.lungeT > 0) e.wallBonk = true;
+}
+
+function burst(x, y, n, colors) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random()*Math.PI*2, s = 40 + Math.random()*130;
+    G.parts.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s - 40, life: .5 + Math.random()*.3,
+      t: 0, color: colors[i % colors.length], star: Math.random() < .6, r: 3 + Math.random()*3.5 });
+  }
+}
+function floatText(x, y, txt, color = '#ffe95e') {
+  G.texts.push({ x, y, txt, color, t: 0, life: 1.0 });
+}
+
+/* ---------- monkey flee AI ---------- */
+function monkeyThink(mk, threat) {
+  const { cx, cy } = cellOf(mk.x, mk.y);
+  const dirs = [[1,0],[-1,0],[0,1],[0,-1]];
+  const opts = [];
+  for (const [dx, dy] of dirs) {
+    if (isWall(cx + dx, cy + dy)) continue;
+    if (mk.lastCx === cx + dx && mk.lastCy === cy + dy && opts.length) continue;
+    const p = cellC(cx + dx, cy + dy);
+    const d = Math.hypot(p.x - threat.x, p.y - threat.y);
+    opts.push({ p, d, cx: cx + dx, cy: cy + dy });
+  }
+  if (!opts.length) { // dead end: only way back
+    for (const [dx, dy] of dirs) {
+      if (isWall(cx + dx, cy + dy)) continue;
+      const p = cellC(cx + dx, cy + dy);
+      opts.push({ p, d: 0, cx: cx + dx, cy: cy + dy });
+    }
+  }
+  if (!opts.length) return;
+  let pick;
+  if (Math.random() < mk.smart) { opts.sort((a, b) => b.d - a.d); pick = opts[0]; }
+  else pick = opts[(Math.random()*opts.length) | 0];
+  mk.lastCx = cx; mk.lastCy = cy;
+  mk.wp = pick.p;
+}
+function updateMonkey(mk, dt, threat, speedBase) {
+  if (mk.caught) return;
+  const dThreat = Math.hypot(mk.x - threat.x, mk.y - threat.y);
+  mk.panic = Math.max(0, 1 - dThreat / 190);
+  if (dThreat < 46 && G.stats) {
+    if (mk.gapMin === undefined || dThreat < mk.gapMin) mk.gapMin = dThreat;
+    mk.wasClose = true;
+  } else if (mk.wasClose && dThreat > 100) {
+    mk.wasClose = false;
+    if (G.stats && mk.gapMin !== undefined) {
+      G.stats.nearMisses++;
+      if (mk.gapMin < G.stats.nearMissMin) G.stats.nearMissMin = mk.gapMin;
+      if (G.phase === 'escape' && mk.isPlayer && mk.gapMin < G.stats.minGap) G.stats.minGap = mk.gapMin;
+    }
+    mk.gapMin = undefined;
+  }
+  // panic dash: perpendicular burst when the threat lunges nearby
+  mk.dashCd -= dt;
+  if (threat.lungeT > 0 && dThreat < 120 && mk.dashCd <= 0) {
+    const px = -(threat.y - mk.y), py = (threat.x - mk.x);
+    const s = Math.random() < .5 ? 1 : -1;
+    const l = Math.hypot(px, py) || 1;
+    mk.dashDx = px/l*s; mk.dashDy = py/l*s; mk.dashT = .22; mk.dashCd = .9;
+    if (G.stats) G.stats.panicDashes++;
+    sfx.dash();
+  }
+  if (!mk.wp || Math.hypot(mk.x - mk.wp.x, mk.y - mk.wp.y) < 7) monkeyThink(mk, threat);
+  mk.thinkT -= dt;
+  if (mk.thinkT <= 0) { mk.thinkT = .16; if (Math.random() < .35) monkeyThink(mk, threat); }
+  let sp = speedBase * (1 + mk.panic * .17);
+  let mx = 0, my = 0;
+  if (mk.wp) { const l = Math.hypot(mk.wp.x - mk.x, mk.wp.y - mk.y) || 1; mx = (mk.wp.x - mk.x)/l; my = (mk.wp.y - mk.y)/l; }
+  if (mk.dashT > 0) { mk.dashT -= dt; mx = mk.dashDx; my = mk.dashDy; sp = 330; }
+  mk.vx = mx * sp; mk.vy = my * sp;
+  if (mx || my) mk.face = Math.atan2(my, mx);
+  moveEntity(mk, mk.vx * dt, mk.vy * dt);
+}
+
+/* ---------- monster AI (escape phase) ---------- */
+function bfsPath(sx, sy, tx, ty) {
+  const key = (x, y) => y * COLS + x;
+  const prev = new Map(), q = [[sx, sy]];
+  prev.set(key(sx, sy), null);
+  while (q.length) {
+    const [x, y] = q.shift();
+    if (x === tx && y === ty) break;
+    for (const [dx, dy] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (isWall(nx, ny) || prev.has(key(nx, ny))) continue;
+      prev.set(key(nx, ny), [x, y]); q.push([nx, ny]);
+    }
+  }
+  if (!prev.has(key(tx, ty))) return [];
+  const path = [];
+  let cur = [tx, ty];
+  while (cur) { path.unshift(cur); cur = prev.get(key(cur[0], cur[1])); }
+  return path.slice(1).map(([x, y]) => cellC(x, y));
+}
+function updateMonsterAI(m, dt) {
+  const S = G.stats;
+  m.pathT -= dt; m.lungeCd -= dt;
+  // pick nearest living monkey (player counts double-distance so friends die too)
+  let best = null, bd = 1e9;
+  for (const mk of G.monkeys) {
+    if (mk.caught) continue;
+    const d = Math.hypot(mk.x - m.x, mk.y - m.y) * (mk.isPlayer ? 1.35 : 1);
+    if (d < bd) { bd = d; best = mk; }
+  }
+  m.target = best;
+  if (!best) return;
+  const dist = Math.hypot(best.x - m.x, best.y - m.y);
+  if (m.celebrateT > 0) { m.celebrateT -= dt; m.vx = m.vy = 0; return; }
+  if (m.windupT > 0) {
+    m.windupT -= dt; m.vx = m.vy = 0;
+    if (m.windupT <= 0) {
+      const l = dist || 1;
+      m.lungeDx = (best.x - m.x)/l; m.lungeDy = (best.y - m.y)/l;
+      m.lungeT = .2; m.lungeCd = 2.3; sfx.lunge();
+    }
+    return;
+  }
+  if (m.lungeT > 0) {
+    m.lungeT -= dt;
+    m.vx = m.lungeDx * 505; m.vy = m.lungeDy * 505;
+    moveEntity(m, m.vx * dt, m.vy * dt);
+    if (best.isPlayer && dist > 120 && m.lungeT <= 0.02 && S) S.dodges++;
+    return;
+  }
+  if (dist < 148 && m.lungeCd <= 0) { m.windupT = .34; sfx.roar(); return; }
+  if (m.pathT <= 0) {
+    m.pathT = .28;
+    const a = cellOf(m.x, m.y), b = cellOf(best.x, best.y);
+    m.path = bfsPath(a.cx, a.cy, b.cx, b.cy);
+  }
+  let tx = best.x, ty = best.y;
+  if (m.path && m.path.length) {
+    const p = m.path[0];
+    if (Math.hypot(p.x - m.x, p.y - m.y) < 8) m.path.shift();
+    else { tx = p.x; ty = p.y; }
+  }
+  const l = Math.hypot(tx - m.x, ty - m.y) || 1;
+  const sp = 233;
+  m.vx += ((tx - m.x)/l * sp - m.vx) * Math.min(1, dt * 7);
+  m.vy += ((ty - m.y)/l * sp - m.vy) * Math.min(1, dt * 7);
+  m.face = Math.atan2(m.vy, m.vx);
+  moveEntity(m, m.vx * dt, m.vy * dt);
+  S.runDist += Math.hypot(m.vx, m.vy) * dt;
+}
+
+/* ---------- catches ---------- */
+function catchMonkey(mk, byPlayerMonster) {
+  mk.caught = true;
+  const S = G.stats;
+  S.catches++;
+  G.ghosts.push({ x: mk.x, y: mk.y, t: 0, id: mk.id });
+  burst(mk.x, mk.y, 16, ['#ffe95e', '#ffb52e', '#ffffff', '#8a5a2b']);
+  floatText(mk.x, mk.y - 24, 'BONK!', '#ffe95e');
+  sfx.bonk(); setTimeout(() => { sfx.poof(); sfx.giggle(); }, 90);
+  G.shake = Math.max(G.shake, 6);
+  if (G.phase === 'hunt') {
+    G.timeLeft = Math.min(G.timeLeft + 3, PHASE_LEN + 15);
+    floatText(mk.x, mk.y - 44, '+3s', '#7dff6a');
+    if (S.firstCatchAt < 0) S.firstCatchAt = G.phaseT;
+    if (S.catchTimes.length) {
+      const gap = G.phaseT - S.catchTimes[S.catchTimes.length - 1];
+      if (gap < S.fastestGap) S.fastestGap = gap;
+    }
+    S.catchTimes.push(G.phaseT);
+    const left = G.monkeys.filter(m => !m.caught).length;
+    banner(left ? `BONKED! ${left} to go 🐵` : 'CLEAN SWEEP! 🎉', 1100);
+    if (!left) endPhase();
+  } else {
+    if (mk.isPlayer) {
+      sfx.caught();
+      banner('CAUGHT! The monster got you! 👹', 1600);
+      endPhase();
+    } else {
+      S.friendsLost++;
+      banner('A friend got bonked! 👻', 1200);
+      G.monster.celebrateT = .45;
+    }
+  }
+  updateFaces();
+}
+function updateFaces() {
+  if (G.phase === 'hunt') {
+    facesEl.innerHTML = G.monkeys.map(m => m.caught ? '<span class="gone">👻</span>' : '🐵').join('');
+  } else {
+    const alive = G.monkeys.filter(m => !m.caught).length;
+    facesEl.innerHTML = '🐵×' + alive + ' left';
+  }
+}
+
+/* ---------- phases ---------- */
+function startPhase(phase) {
+  G.phase = phase; G.state = phase;
+  G.timeLeft = PHASE_LEN; G.phaseT = 0; G.lastTickSec = -1;
+  G.ghosts = []; G.parts = []; G.texts = [];
+  G.stats = freshStats();
+  hud.style.display = 'flex';
+  if (phase === 'hunt') {
+    phaseChip.textContent = '👹 HUNT';
+    const sp = cellC(3, 9);
+    G.monster = mkMonster(sp.x, sp.y, true);
+    const spawns = [[1,1],[6,1],[7,5],[1,15],[5,15]];
+    G.monkeys = spawns.map(([cx, cy], i) => { const p = cellC(cx, cy); return mkMonkey(p.x, p.y, false, i + 1); });
+    banner('HUNT! Bonk all 5 monkeys! 👹', 1500);
+  } else {
+    phaseChip.textContent = '🐵 ESCAPE';
+    const mp = cellC(7, 9);
+    G.monster = mkMonster(mp.x, mp.y, false);
+    const pp = cellC(3, 7);
+    const player = mkMonkey(pp.x, pp.y, true, 0);
+    const friends = [[5,5],[5,11],[3,13],[7,4]].map(([cx, cy], i) => { const p = cellC(cx, cy); return mkMonkey(p.x, p.y, false, i + 1); });
+    G.monkeys = [player, ...friends];
+    banner('ESCAPE! Survive the monster! 🐵', 1500);
+  }
+  updateFaces();
+}
+function endPhase() {
+  if (G.phase === 'escape' && G.stats) G.stats.survived = G.phaseT;
+  if (G.phase === 'hunt') huntScore = phaseScore();
+  G.state = G.phase === 'hunt' ? 'moments1' : 'moments2';
+  if (G.phase === 'hunt') {
+    if (G.stats.catches === 5) sfx.win(); else sfx.lose();
+  } else {
+    const player = G.monkeys[0];
+    if (player && !player.caught) sfx.win(); else sfx.lose();
+  }
+  showMoments();
+}
+
+/* ---------- ranked moments ---------- */
+function fmtT(s) { const t = Math.max(0, Math.ceil(s)); return Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); }
+function buildMoments() {
+  const S = G.stats, out = [];
+  if (G.phase === 'hunt') {
+    if (S.catches === 5) out.push({ v: 100, t: `👑 CLEAN SWEEP — all 5 bonked with ${fmtT(G.timeLeft)} to spare` });
+    if (S.firstCatchAt >= 0) out.push({ v: 60 - S.firstCatchAt, t: `⚡ First bonk at ${fmtT(S.firstCatchAt)} — Monkey #${1} never saw it coming` });
+    if (S.fastestGap < 900) out.push({ v: 55 - S.fastestGap * 2, t: `🔥 Fastest double-bonk: two monkeys ${S.fastestGap.toFixed(1)}s apart` });
+    if (S.whiffs.length) {
+      const w = Math.max(...S.whiffs);
+      out.push({ v: 30 + w / 12, t: `💨 Biggest whiff: a ${Math.round(w)}px lunge into absolutely nothing` });
+    }
+    if (S.nearMisses) out.push({ v: 40, t: `😱 Closest call: a monkey escaped by ${Math.max(2, Math.round(S.nearMissMin))}px — TWICE the drama` });
+    if (S.panicDashes >= 3) out.push({ v: 25 + S.panicDashes, t: `🙀 Panic party: ${S.panicDashes} desperate monkey dashes` });
+    out.push({ v: 20, t: `👟 You covered ${Math.round(S.runDist)}px of carpet in those socks` });
+    out.push({ v: 15, t: `🎯 ${S.lunges} lunges thrown, ${S.catches} bonks landed` });
+    if (!S.catches) out.push({ v: 90, t: `🦗 Zero bonks. The monkeys are telling this story tonight.` });
+  } else {
+    const player = G.monkeys[0];
+    if (player && !player.caught) out.push({ v: 100, t: `👑 YOU SURVIVED — the monster is still dizzy` });
+    else out.push({ v: 85, t: `👹 Caught at ${fmtT(S.survived)} — so close to dawn` });
+    if (S.minGap < 900) out.push({ v: 60 - S.minGap / 3, t: `😱 Closest shave: monster breath at ${Math.max(2, Math.round(S.minGap))}px` });
+    if (S.dodges) out.push({ v: 45 + S.dodges * 3, t: `💃 Dodged ${S.dodges} full-speed monster lunges` });
+    if (S.friendsLost) out.push({ v: 40, t: `👻 ${S.friendsLost} friend${S.friendsLost > 1 ? 's' : ''} became giggling ghosts (they're fine)` });
+    else out.push({ v: 55, t: `🛡️ Every single friend survived. Bodyguard energy.` });
+    if (S.taunts) out.push({ v: 30 + S.taunts * 2, t: `😜 You taunted the monster ${S.taunts} time${S.taunts > 1 ? 's' : ''}. Bold.` });
+    out.push({ v: 20, t: `👟 ${Math.round(S.playerDist || 0)}px run in pure panic` });
+  }
+  out.sort((a, b) => a.v - b.v);
+  return out.slice(-5);
+}
+let momentsTimer = null;
+function showMoments() {
+  const card = document.getElementById('momentsCard');
+  const list = document.getElementById('momentsList');
+  const sub = document.getElementById('momentsSub');
+  const btn = document.getElementById('momentsBtn');
+  const items = buildMoments();
+  sub.textContent = G.phase === 'hunt'
+    ? `HUNT over — ${G.stats.catches}/5 bonked · the countdown #5 → #1`
+    : `ESCAPE over — ${G.monkeys[0] && !G.monkeys[0].caught ? 'you survived!' : 'you got bonked'} · the countdown #5 → #1`;
+  list.innerHTML = items.map((m, i) =>
+    `<li class="${i === items.length - 1 ? 'top1' : ''}"><span class="rank">#${items.length - i}</span>${m.t}</li>`).join('');
+  btn.textContent = G.phase === 'hunt' ? 'NOW ESCAPE ▶' : 'RESULTS ▶';
+  card.classList.remove('hidden');
+  hud.style.display = 'none';
+  const lis = list.querySelectorAll('li');
+  lis.forEach((li, i) => { momentsTimer = setTimeout(() => li.classList.add('show'), 250 + i * 620); });
+}
+document.getElementById('momentsBtn').addEventListener('click', () => {
+  audioInit();
+  document.getElementById('momentsCard').classList.add('hidden');
+  if (G.state === 'moments1') startPhase('escape');
+  else showFinal();
+});
+function phaseScore() {
+  const S = G.stats;
+  if (G.phase === 'hunt') return S.catches * 100 + (S.catches === 5 ? Math.round(G.timeLeft) * 5 : 0);
+  return 0;
+}
+let huntScore = 0;
+function showFinal() {
+  const esc = G.stats;
+  const player = G.monkeys[0];
+  const escScore = (player && !player.caught ? 300 : Math.round(esc.survived) * 2)
+    + G.monkeys.filter(m => !m.caught).length * 50;
+  const total = huntScore + escScore;
+  document.getElementById('finalLines').innerHTML =
+    `Hunt: <b>${huntScore}</b> pts &nbsp;·&nbsp; Escape: <b>${escScore}</b> pts`;
+  document.getElementById('finalScore').textContent = total + ' PTS';
+  document.getElementById('finalCard').classList.remove('hidden');
+  G.state = 'final';
+}
+document.getElementById('startBtn').addEventListener('click', () => {
+  audioInit();
+  document.getElementById('titleCard').classList.add('hidden');
+  huntScore = 0;
+  startPhase(START_PHASE);
+  if (START_PHASE === 'escape') huntScore = 0;
+});
+document.getElementById('againBtn').addEventListener('click', () => {
+  audioInit();
+  document.getElementById('finalCard').classList.add('hidden');
+  huntScore = 0;
+  startPhase('hunt');
+});
+
+/* ================= UPDATE ================= */
+function updatePlayerMonster(m, dt, inp) {
+  const S = G.stats;
+  m.lungeCd -= dt;
+  if (inp.taunt && m.roarT <= 0) {
+    m.roarT = .5; S.taunts++; sfx.roar();
+    for (const mk of G.monkeys) {
+      if (!mk.caught && Math.hypot(mk.x - m.x, mk.y - m.y) < 130) { mk.dashCd = 0; mk.thinkT = 0; }
+    }
+  }
+  if (m.roarT > 0) m.roarT -= dt;
+  const mag = Math.hypot(inp.x, inp.y);
+  if (mag > 0.12) m.face = Math.atan2(inp.y, inp.x);
+  if (inp.lunge && m.lungeCd <= 0 && m.lungeT <= 0) {
+    const l = mag > 0.12 ? mag : 1;
+    m.lungeDx = mag > 0.12 ? inp.x / l : Math.cos(m.face);
+    m.lungeDy = mag > 0.12 ? inp.y / l : Math.sin(m.face);
+    m.lungeT = .22; m.lungeCd = .95; m.lungeDist = 0; m.wallBonk = false;
+    S.lunges++; sfx.lunge();
+  }
+  let sp;
+  if (m.lungeT > 0) {
+    m.lungeT -= dt;
+    sp = 545;
+    m.vx = m.lungeDx * sp; m.vy = m.lungeDy * sp;
+    m.lungeDist += sp * dt;
+    if (m.wallBonk) { S.wallsHit++; m.wallBonk = false; G.shake = Math.max(G.shake, 3); }
+    if (m.lungeT <= 0) {
+      m.recoverT = .36;
+      // whiff = lunge ended and no catch happened during it
+      if (!m.lungeHit) S.whiffs.push(m.lungeDist);
+      m.lungeHit = false;
+    }
+  } else if (m.recoverT > 0) {
+    m.recoverT -= dt;
+    sp = 235 * .35;
+    m.vx += (inp.x * sp - m.vx) * Math.min(1, dt * 10);
+    m.vy += (inp.y * sp - m.vy) * Math.min(1, dt * 10);
+  } else {
+    sp = 238;
+    // steering with inertia: monkeys out-corner you
+    m.vx += (inp.x * sp - m.vx) * Math.min(1, dt * 9);
+    m.vy += (inp.y * sp - m.vy) * Math.min(1, dt * 9);
+  }
+  if (m.lungeT > 0) moveEntity(m, m.vx * dt, m.vy * dt);
+  else moveEntity(m, m.vx * dt, m.vy * dt);
+  m.runDist += Math.hypot(m.vx, m.vy) * dt;
+  S.runDist = m.runDist;
+  m.squash = m.lungeT > 0 ? Math.sin((0.22 - m.lungeT) / 0.22 * Math.PI) * .35 : Math.max(0, m.squash - dt * 3);
+}
+
+function updatePlayerMonkey(p, dt, inp) {
+  const S = G.stats;
+  if (inp.taunt) {
+    if (!p.tauntCd || p.tauntCd <= 0) { S.taunts++; p.tauntCd = 1.2; sfx.squeak(); p.squash = .4; }
+  }
+  if (p.tauntCd) p.tauntCd -= dt;
+  const sp = 247;
+  p.vx = inp.x * sp; p.vy = inp.y * sp;
+  if (inp.x || inp.y) p.face = Math.atan2(inp.y, inp.x);
+  moveEntity(p, p.vx * dt, p.vy * dt);
+  S.playerDist = (S.playerDist || 0) + Math.hypot(p.vx, p.vy) * dt;
+  const d = Math.hypot(p.x - G.monster.x, p.y - G.monster.y);
+  if (d < S.minGap) S.minGap = d;
+  p.squash = Math.max(0, (p.squash || 0) - dt * 3);
+}
+
+function update(dt) {
+  // particles / ghosts / texts always animate
+  for (const gh of G.ghosts) gh.t += dt;
+  G.ghosts = G.ghosts.filter(g => g.t < 2.6);
+  for (const p of G.parts) { p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; }
+  G.parts = G.parts.filter(p => p.t < p.life);
+  for (const t of G.texts) { t.t += dt; t.y -= 34 * dt; }
+  G.texts = G.texts.filter(t => t.t < t.life);
+  G.shake = Math.max(0, G.shake - dt * 16);
+  G.flickT -= dt;
+  if (G.flickT <= 0) { G.flicker = .09; G.flickT = 2.5 + Math.random() * 4.5; }
+  if (G.flicker > 0) G.flicker -= dt;
+
+  if (G.state !== 'hunt' && G.state !== 'escape') return;
+  G.phaseT += dt;
+  G.timeLeft -= dt;
+  const sec = Math.ceil(G.timeLeft);
+  if (sec !== G.lastTickSec) {
+    G.lastTickSec = sec;
+    timerEl.textContent = fmtT(G.timeLeft);
+    timerEl.classList.toggle('low', G.timeLeft <= 10.5);
+    if (G.timeLeft <= 10.5 && G.timeLeft > 0) sfx.tick();
+  }
+  if (G.timeLeft <= 0) { G.timeLeft = 0; endPhase(); return; }
+
+  const inp = readInput();
+  const S = G.stats;
+  if (G.phase === 'hunt') {
+    updatePlayerMonster(G.monster, dt, inp);
+    const speedUp = 1 + (S.catches * .045);
+    for (const mk of G.monkeys) updateMonkey(mk, dt, G.monster, 203 * speedUp);
+    // close-quarters chase tracking
+    let anyClose = false;
+    for (const mk of G.monkeys) {
+      if (mk.caught) continue;
+      const d = Math.hypot(mk.x - G.monster.x, mk.y - G.monster.y);
+      if (d < 60) anyClose = true;
+      if (d < G.monster.r + mk.r - 4) {
+        if (G.monster.lungeT > 0) G.monster.lungeHit = true;
+        catchMonkey(mk, true);
+        if (G.state !== 'hunt') return;
+      }
+    }
+    if (anyClose) { S.closeT += dt; if (S.closeT > S.chaseMax) S.chaseMax = S.closeT; }
+    else S.closeT = 0;
+  } else {
+    const player = G.monkeys[0];
+    updatePlayerMonkey(player, dt, inp);
+    updateMonsterAI(G.monster, dt);
+    for (let i = 1; i < G.monkeys.length; i++) updateMonkey(G.monkeys[i], dt, G.monster, 206);
+    for (const mk of G.monkeys) {
+      if (mk.caught) continue;
+      const d = Math.hypot(mk.x - G.monster.x, mk.y - G.monster.y);
+      if (d < G.monster.r + mk.r - 4) {
+        catchMonkey(mk, false);
+        if (G.state !== 'escape') return;
+      }
+    }
+  }
+}
+
+/* ================= RENDER ================= */
+function drawWalls() {
+  // shadows
+  ctx.fillStyle = 'rgba(60,40,0,.28)';
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++)
+    if (isWall(x, y)) ctx.fillRect(x*CELL + 4, y*CELL + 6, CELL, CELL);
+  for (let y = 0; y < ROWS; y++) for (let x = 0; x < COLS; x++) {
+    if (!isWall(x, y)) continue;
+    const px = x*CELL, py = y*CELL;
+    ctx.fillStyle = '#e3c93f';
+    ctx.fillRect(px, py, CELL, CELL);
+    ctx.fillStyle = '#f2dd68';
+    ctx.fillRect(px, py, CELL, 7);
+    ctx.fillStyle = 'rgba(120,90,10,.35)';
+    ctx.fillRect(px, py + CELL - 5, CELL, 5);
+    if (!isWall(x, y - 1)) { ctx.fillStyle = 'rgba(255,248,190,.8)'; ctx.fillRect(px, py, CELL, 3); }
+    if (!isWall(x - 1, y)) { ctx.fillStyle = 'rgba(110,82,8,.30)'; ctx.fillRect(px, py, 4, CELL); }
+  }
+}
+function drawMonster(m) {
+  const sq = m.squash || 0;
+  ctx.save();
+  ctx.translate(m.x, m.y);
+  ctx.fillStyle = 'rgba(40,20,0,.30)';
+  ctx.beginPath(); ctx.ellipse(0, m.r * .92, m.r * .95, m.r * .4, 0, 0, 7); ctx.fill();
+  const stretch = m.lungeT > 0 ? 1 + sq * .5 : 1;
+  ctx.rotate(Math.atan2(m.vy, m.vx) * 0 + (m.lungeT > 0 ? Math.atan2(m.lungeDy, m.lungeDx) : m.face));
+  ctx.scale(stretch, 1 / Math.sqrt(stretch));
+  ctx.rotate(-(m.lungeT > 0 ? Math.atan2(m.lungeDy, m.lungeDx) : m.face));
+  // horns
+  ctx.fillStyle = '#ffb52e';
+  ctx.beginPath(); ctx.moveTo(-11, -12); ctx.lineTo(-17, -24); ctx.lineTo(-5, -17); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(11, -12); ctx.lineTo(17, -24); ctx.lineTo(5, -17); ctx.closePath(); ctx.fill();
+  // body
+  const grad = ctx.createRadialGradient(-5, -6, 4, 0, 0, m.r + 3);
+  grad.addColorStop(0, '#8b5cf6'); grad.addColorStop(1, '#5b21b6');
+  ctx.fillStyle = m.windupT > 0 ? '#a855f7' : grad;
+  ctx.beginPath(); ctx.arc(0, 0, m.r, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.22)';
+  ctx.beginPath(); ctx.ellipse(0, 7, 9, 6.5, 0, 0, 7); ctx.fill();
+  // googly eyes, pupils track facing
+  const ex = Math.cos(m.face) * 2.6, ey = Math.sin(m.face) * 2.6;
+  for (const s of [-1, 1]) {
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(s * 6.5, -5, 5.4, 0, 7); ctx.fill();
+    ctx.fillStyle = m.windupT > 0 ? '#e11d48' : '#1f2937';
+    ctx.beginPath(); ctx.arc(s * 6.5 + ex, -5 + ey, 2.7, 0, 7); ctx.fill();
+  }
+  // jagged grin
+  ctx.strokeStyle = '#2e1065'; ctx.lineWidth = 2; ctx.beginPath();
+  ctx.moveTo(-8, 6);
+  for (let i = 0; i < 4; i++) { ctx.lineTo(-8 + (i + .5) * 4, 9.5); ctx.lineTo(-8 + (i + 1) * 4, 6); }
+  ctx.stroke();
+  ctx.restore();
+  if (m.roarT > 0) {
+    ctx.save(); ctx.translate(m.x, m.y - 30);
+    ctx.font = '900 15px system-ui'; ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff'; ctx.fillText('ROAR!', 0, 0);
+    ctx.restore();
+  }
+}
+function drawMonkey(mk) {
+  ctx.save();
+  ctx.translate(mk.x, mk.y + Math.sin(performance.now() / 130 + mk.bob) * 1.6);
+  ctx.fillStyle = 'rgba(40,20,0,.28)';
+  ctx.beginPath(); ctx.ellipse(0, mk.r * .95 - Math.sin(performance.now() / 130 + mk.bob) * 1.6, mk.r * .9, mk.r * .36, 0, 0, 7); ctx.fill();
+  // tail
+  ctx.strokeStyle = '#6d4420'; ctx.lineWidth = 3.4; ctx.beginPath();
+  const tw = Math.sin(performance.now() / 200 + mk.bob) * 4;
+  ctx.moveTo(-Math.cos(mk.face) * 9, -Math.sin(mk.face) * 9 + 4);
+  ctx.quadraticCurveTo(-Math.cos(mk.face) * 18, -Math.sin(mk.face) * 18 + 10 + tw, -Math.cos(mk.face) * 15, -Math.sin(mk.face) * 15 + 20 + tw);
+  ctx.stroke();
+  // ears
+  ctx.fillStyle = '#8a5a2b';
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(s * (mk.r - 1), -3, 5.6, 0, 7); ctx.fill(); }
+  ctx.fillStyle = '#e8b07d';
+  for (const s of [-1, 1]) { ctx.beginPath(); ctx.arc(s * (mk.r - 1), -3, 2.8, 0, 7); ctx.fill(); }
+  // body
+  const g = ctx.createRadialGradient(-4, -5, 3, 0, 0, mk.r + 2);
+  g.addColorStop(0, '#a9713a'); g.addColorStop(1, '#7c4c1e');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(0, 0, mk.r, 0, 7); ctx.fill();
+  // face
+  ctx.fillStyle = '#f3cd9d';
+  ctx.beginPath(); ctx.ellipse(0, 1.5, 8.4, 7, 0, 0, 7); ctx.fill();
+  const panic = mk.panic > .45;
+  const ex = Math.cos(mk.face) * 1.8, ey = Math.sin(mk.face) * 1.8;
+  for (const s of [-1, 1]) {
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(s * 4.2, -2.5, panic ? 3.6 : 3, 0, 7); ctx.fill();
+    ctx.fillStyle = '#26200f';
+    ctx.beginPath(); ctx.arc(s * 4.2 + ex, -2.5 + ey, 1.7, 0, 7); ctx.fill();
+  }
+  ctx.strokeStyle = '#7c4c1e'; ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  if (panic) { ctx.arc(0, 6.4, 2.6, 0, 7); ctx.stroke(); }
+  else ctx.arc(0, 4.4, 3.6, .15 * Math.PI, .85 * Math.PI), ctx.stroke();
+  if (mk.isPlayer) {
+    // red cap marks the player monkey
+    ctx.fillStyle = '#e11d48';
+    ctx.beginPath(); ctx.arc(0, -6.5, 8.6, Math.PI, 0); ctx.fill();
+    ctx.fillRect(-2, -8.6, 13, 3.4);
+  }
+  ctx.restore();
+  if (mk.panic > .55 && !mk.caught) {
+    ctx.save(); ctx.translate(mk.x, mk.y - 24);
+    ctx.font = '900 14px system-ui'; ctx.textAlign = 'center';
+    ctx.fillStyle = '#fff'; ctx.fillText('!', 0, 0); ctx.restore();
+  }
+}
+function drawGhost(gh) {
+  const a = Math.max(0, 1 - gh.t / 2.6);
+  ctx.save();
+  ctx.translate(gh.x, gh.y - gh.t * 26);
+  ctx.globalAlpha = a * .92;
+  ctx.fillStyle = '#f8fafc';
+  ctx.beginPath();
+  ctx.arc(0, -4, 11, Math.PI, 0);
+  ctx.lineTo(11, 8);
+  for (let i = 0; i < 3; i++) {
+    ctx.quadraticCurveTo(11 - i * 7 - 3.5, 13 + Math.sin(gh.t * 9 + i) * 2, 11 - (i + 1) * 7, 8);
+  }
+  ctx.lineTo(-11, -4); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#334155'; ctx.lineWidth = 1.7;
+  ctx.beginPath(); ctx.arc(-4, -4, 2.1, .1 * Math.PI, .9 * Math.PI, true); ctx.stroke();
+  ctx.beginPath(); ctx.arc(4, -4, 2.1, .1 * Math.PI, .9 * Math.PI, true); ctx.stroke();
+  ctx.beginPath(); ctx.arc(0, 2.5, 2.6, .15 * Math.PI, .85 * Math.PI); ctx.stroke();
+  ctx.restore();
+}
+function render() {
+  ctx.clearRect(0, 0, VW, VH);
+  ctx.fillStyle = '#171106'; ctx.fillRect(0, 0, VW, VH);
+  ctx.save();
+  const shx = (Math.random() - .5) * G.shake, shy = (Math.random() - .5) * G.shake;
+  ctx.translate(shx, shy);
+  ctx.scale(SX, SY);
+  ctx.drawImage(floorCv, 0, 0);
+  drawWalls();
+  for (const gh of G.ghosts) drawGhost(gh);
+  const ents = [];
+  if (G.monster) ents.push(G.monster);
+  for (const mk of G.monkeys) if (!mk.caught) ents.push(mk);
+  ents.sort((a, b) => a.y - b.y);
+  for (const e of ents) { if (e.kind === 'monster') drawMonster(e); else drawMonkey(e); }
+  for (const p of G.parts) {
+    ctx.globalAlpha = 1 - p.t / p.life;
+    ctx.fillStyle = p.color;
+    if (p.star) {
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.t * 6);
+      ctx.beginPath();
+      for (let i = 0; i < 5; i++) {
+        const a = i * (Math.PI * 2 / 5) - Math.PI / 2;
+        const a2 = a + Math.PI / 5;
+        ctx.lineTo(Math.cos(a) * p.r, Math.sin(a) * p.r);
+        ctx.lineTo(Math.cos(a2) * p.r * .45, Math.sin(a2) * p.r * .45);
+      }
+      ctx.closePath(); ctx.fill(); ctx.restore();
+    } else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill(); }
+  }
+  ctx.globalAlpha = 1;
+  ctx.font = '900 15px system-ui'; ctx.textAlign = 'center';
+  for (const t of G.texts) {
+    ctx.globalAlpha = 1 - t.t / t.life;
+    ctx.fillStyle = t.color;
+    ctx.fillText(t.txt, t.x, t.y);
+  }
+  ctx.globalAlpha = 1;
+  ctx.drawImage(vigCv, 0, 0);
+  if (G.flicker > 0) { ctx.fillStyle = 'rgba(20,14,0,.16)'; ctx.fillRect(0, 0, WW, WH); }
+  ctx.restore();
+}
+
+/* ================= MAIN LOOP ================= */
+let lastT = performance.now();
+function frame(now) {
+  const dt = Math.min(.033, (now - lastT) / 1000);
+  lastT = now;
+  update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+resize();
+requestAnimationFrame(frame);
+
+/* debug hooks for QA harnesses */
+window.__dbg = {
+  G,
+  start() { document.getElementById('startBtn').click(); },
+  state: () => ({
+    state: G.state, phase: G.phase, timeLeft: +G.timeLeft.toFixed(1),
+    catches: G.stats ? G.stats.catches : 0,
+    monster: G.monster ? { x: +G.monster.x.toFixed(0), y: +G.monster.y.toFixed(0) } : null,
+    monkeys: G.monkeys.map(m => ({ x: +m.x.toFixed(0), y: +m.y.toFixed(0), caught: m.caught, player: m.isPlayer })),
+  }),
+};
+</script>
+</body>
+</html>
