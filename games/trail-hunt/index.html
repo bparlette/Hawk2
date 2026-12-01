@@ -45,7 +45,7 @@
 <div id="hud">
   <div class="hudbox"><small>AMMO</small><span id="h-ammo">40</span></div>
   <div class="hudbox" id="sunbox"><small>SUN</small><span id="h-time">3:00</span><div id="sunbar"><div id="sunfill"></div></div></div>
-  <div class="hudbox"><small>BANKED</small><span id="h-bank">0</span> lb</div>
+  <div class="hudbox"><small>BANKED</small><span id="h-bank">0</span><span id="h-bank-unit"> lb</span></div>
 </div>
 <div id="carry"><small>CARRYING</small> <span id="h-carry">0</span>/200 lb<div id="carrybar"><div id="carryfill"></div></div></div>
 
@@ -53,12 +53,12 @@
   <div class="panel">
     <h1>TRAIL HUNT</h1>
     <div class="sub">an Oregon Trail hunt in the autumn woods</div>
-    <p>Your wagon waits on the path. Take your rifle into the clearing and bring back meat before the sun sets.</p>
+    <p>One long day on the trail — five legs before sundown: <b>the hunt</b>, <b>the river</b>, <b>the wagon run</b>, <b>firewood &amp; the night watch</b>, and <b>fishing</b>. Everything you gather carries through.</p>
     <p>Left thumb to walk &nbsp;·&nbsp; <b>FIRE</b> to shoot<br>
     Walk over game to pick it up — you can carry <b>200 lb</b>.<br>
     Drop it off at the wagon to bank it.</p>
-    <p>Squirrel 1 lb · Rabbit 3 lb · Deer 60 lb<br>Elk 160 lb · Bear 250 lb — <i>mind the bear.</i></p>
-    <button class="btn" id="startbtn">START HUNT</button>
+    <p>Squirrel 1 lb · Rabbit 3 lb · Deer 60 lb<br>Elk 160 lb · Moose 220 lb · Bear 250 lb — <i>mind the bear.</i><br>And the big hairy one is real. 250 lb — <i>if</i> you can drop him.</p>
+    <button class="btn" id="startbtn">START THE JOURNEY</button>
     <div class="fine">Every leaf, shadow and note of music is generated in code —<br>after Peter Dedene's procedural autumn.</div>
   </div>
 </div>
@@ -69,7 +69,7 @@
     <p class="got" id="endgot">You got 0 pounds of food.</p>
     <div class="tally" id="endtally"></div>
     <p class="fine" id="endnote"></p>
-    <button class="btn" id="againbtn">HUNT AGAIN</button>
+    <button class="btn" id="againbtn">JOURNEY AGAIN</button>
   </div>
 </div>
 
@@ -199,6 +199,14 @@ const SFX = {
   growl(){ tone(72,'sawtooth',0.16,0.7,55); tone(58,'sawtooth',0.12,0.7,47,0.05); noiseBurst(0.5,0.05,300,140,0); },
   caught(){ tone(196,'sine',0.3,0.5,49); noiseBurst(0.4,0.3,900,150); },
   click(){ tone(740,'sine',0.06,0.05); },
+  chop(){ noiseBurst(0.07,0.22,900,300); tone(140,'square',0.06,0.12,90); },
+  thud(){ tone(64,'sine',0.28,0.5,38); noiseBurst(0.22,0.2,300,120); },
+  splash(){ noiseBurst(0.3,0.16,1200,300); tone(300,'sine',0.2,0.08,140); },
+  crash(){ noiseBurst(0.25,0.3,700,150); tone(90,'sawtooth',0.2,0.2,50); },
+  plip(){ tone(840,'sine',0.09,0.14,420); },
+  yelp(){ tone(880,'square',0.08,0.12,660); tone(990,'square',0.09,0.12,620,null,0.07); },
+  feed(){ noiseBurst(0.18,0.06,2400,900); tone(180,'triangle',0.12,0.06,120); },
+  snap(){ noiseBurst(0.08,0.25,2600,700); tone(1200,'square',0.05,0.1,300); },
 };
 
 /* ---------------- world ---------------- */
@@ -217,7 +225,23 @@ const G = {
   state:'title', time:0, timeLeft:180, bullets:40, shots:0, hits:0,
   carry:0, banked:0, kills:{}, killCount:0, lostCarry:false,
   spawnT:1.2, shake:0, flash:0, endReason:'',
+  driven:0, fishCaught:0, fishLbs:0, woodTotal:0,
 };
+/* ---- the JOURNEY: five legs in rotation under one sun ----
+   hunt -> river -> wagon -> camp (firewood & night watch) -> fish -> end.
+   Food, kills and the sun clock carry across every leg. */
+const JOURNEY_LEN = 400; // seconds of daylight for the whole journey
+const LEG = { leg:'hunt', t:0, banner:'', bannerSub:'', bannerT:0 };
+let RIV=null, WGN=null, CAMP=null, FISH=null;
+function setBanner(main, sub){ LEG.banner=main; LEG.bannerSub=sub||''; LEG.bannerT=2.6; }
+function loseFood(n, label, x, y){
+  let left = n;
+  const fb = Math.min(G.banked, left); G.banked -= fb; left -= fb;
+  const fc = Math.min(G.carry, left); G.carry -= fc; left -= fc;
+  const lost = n - left;
+  addPopup(x, y, lost>0 ? `-${lost} lb — ${label}` : `${label} — NOTHING TO TAKE`, '#ffb27a');
+  updateHUD();
+}
 const hunter = { x:VW/2, y:0, vx:0, vy:0, face:-Math.PI/2, moving:false, stride:0, cool:0 };
 let trees=[], lamps=[], benches=[], pathPts=[], wagon={x:0,y:0}, bankPt={x:0,y:0};
 let dappleSpots=[]; // warm sun patches through canopy gaps, shimmer subtly
@@ -228,6 +252,7 @@ const dappleSprite=(()=>{ const c=document.createElement('canvas'); c.width=c.he
 let animals=[], bulletsFly=[], meats=[], popups=[], parts=[], leaves=[];
 let groundStages=[]; // 3 prerendered light stages
 
+const PINE_FAM = { name:'pine', shades:['#3d5a34','#46683c','#527a42','#2f4a2a','#5d8a4c'], speck:'#24381f', hi:'#7fae6a' };
 const TREE_FAMS = [
   { name:'gold',  shades:['#caa14a','#bd9038','#dcbc6d','#a87e2c','#e8d189'], speck:'#8a6524', hi:'#f4e3a1' },
   { name:'rust',  shades:['#c4703a','#b25f2c','#d98d52','#9c4e22','#e8a468'], speck:'#7e3d18', hi:'#f2bc85' },
@@ -268,16 +293,18 @@ function genWorld(seed){
     return dx*dx+dy*dy < 1;
   }
   let guard=0;
-  while (trees.length < 30 && guard++ < 1600){
+  while (trees.length < 44 && guard++ < 2400){
     const x=rr(-16,VW+16), y=rr(-16,VH+10);
     if (inClearing(x,y,-6)) continue;
     if (dist2(x,y,wagon.x,wagon.y) < 52*52) continue;
-    if (trees.some(t=>dist2(x,y,t.x,t.y) < 48*48)) continue;
-    trees.push({ x, y, r:rr(25,50), fam:pick(TREE_FAMS), seed:R()*1e9, sway:rr(0,6.28) });
+    if (trees.some(t=>dist2(x,y,t.x,t.y) < 44*44)) continue;
+    const pn = R()<0.35;
+    trees.push({ x, y, r:rr(25,50), fam: pn?PINE_FAM:pick(TREE_FAMS), pine: pn, seed:R()*1e9, sway:rr(0,6.28) });
   }
   // lone shoulder trees (their shadows rake across the grass)
   for (const [fx,fy] of [[0.13,0.30],[0.88,0.42],[0.10,0.62],[0.90,0.74],[0.30,0.70]]){
-    trees.push({ x:VW*fx+rr(-8,8), y:VH*fy+rr(-8,8), r:rr(30,44), fam:pick(TREE_FAMS), seed:R()*1e9, sway:rr(0,6.28) });
+    const pn2 = R()<0.35;
+    trees.push({ x:VW*fx+rr(-8,8), y:VH*fy+rr(-8,8), r:rr(30,44), fam: pn2?PINE_FAM:pick(TREE_FAMS), pine: pn2, seed:R()*1e9, sway:rr(0,6.28) });
   }
   trees.sort((a,b)=>a.y-b.y);
   // dappled light: sun patches on the ground inside each canopy's shadow field,
@@ -320,6 +347,22 @@ function drawCanopyShadow(g,t,lenMul,alpha){
 }
 function drawCanopy(g,t,time){
   const rnd=mulberry(t.seed);
+  if (t.pine){ // conifer: stacked tiers, the target forest's other half
+    g.fillStyle='#5d4026'; g.fillRect(t.x-2, t.y-2, 4, 8);
+    const tiers=[[2.3,0.15],[1.78,-0.42],[1.22,-0.95]];
+    for (let k=0;k<3;k++){
+      const w=t.r*tiers[k][0], yo=t.y + tiers[k][1]*t.r;
+      g.fillStyle=t.fam.shades[k+1];
+      g.beginPath(); g.moveTo(t.x-w/2, yo + t.r*0.34); g.lineTo(t.x, yo - t.r*0.52); g.lineTo(t.x+w/2, yo + t.r*0.34); g.closePath(); g.fill();
+      g.fillStyle=t.fam.speck; g.globalAlpha=0.3;
+      for (let i=0;i<7;i++){ const px=t.x+(rnd()-0.5)*w*0.7, py=yo+(rnd()-0.3)*t.r*0.3; g.fillRect(px,py,2.2,1.8); }
+      g.globalAlpha=1;
+    }
+    g.fillStyle=t.fam.hi; g.globalAlpha=0.65;
+    g.beginPath(); g.arc(t.x - t.r*0.2, t.y - t.r*1.28, 1.7, 0, 6.29); g.fill();
+    g.globalAlpha=1;
+    return;
+  }
   // trunk + root flare
   g.fillStyle='#5d4026';
   g.fillRect(t.x-2, t.y-3, 4, 9);
@@ -427,6 +470,39 @@ function renderGround(stage){ // stage 0..2 (afternoon → golden → dusk)
     g.beginPath(); g.moveTo(x,y); g.lineTo(x-1.6,y-2.6); g.moveTo(x,y); g.lineTo(x+0.4,y-3.1); g.moveTo(x,y); g.lineTo(x+1.8,y-2.2); g.stroke();
   }
   g.globalAlpha=1;
+  // ground decor (target density): fallen logs, stone clusters, bushes —
+  // kept off the gravel so the path still reads
+  const offPath = (x,y,d)=>{ for (const p of pathPts){ if (dist2(x,y,p.x,p.y) < d*d) return false; } return true; };
+  for (let i=0;i<16;i++){
+    const x=rnd()*VW, y=rnd()*VH; if (!offPath(x,y,30)) continue;
+    const a=rnd()*6.283, L=16+rnd()*20;
+    g.save(); g.translate(x,y); g.rotate(a);
+    g.fillStyle='rgba(74,70,102,0.22)'; g.fillRect(-L/2+3,-1,L,5);
+    g.fillStyle='#7d5a33'; g.fillRect(-L/2,-3,L,6);
+    g.fillStyle='#d8b57c'; g.beginPath(); g.ellipse(-L/2,0,3,3,0,0,6.29); g.fill();
+    g.fillStyle='rgba(52,34,14,0.45)'; g.fillRect(-L/2,-0.8,L,1.6);
+    g.restore();
+  }
+  for (let i=0;i<42;i++){
+    const x=rnd()*VW, y=rnd()*VH; if (!offPath(x,y,20)) continue;
+    const n=2+(rnd()*3|0);
+    for (let k=0;k<n;k++){
+      g.fillStyle=pick2(rnd,['#8f8a80','#a09a8e','#7c766c','#b0a894']);
+      g.globalAlpha=0.7+rnd()*0.3;
+      g.beginPath(); g.ellipse(x+(rnd()-0.5)*10, y+(rnd()-0.5)*6, 2+rnd()*3.4, 1.6+rnd()*2.2, rnd()*3, 0, 6.29); g.fill();
+    }
+  }
+  g.globalAlpha=1;
+  for (let i=0;i<26;i++){
+    const x=rnd()*VW, y=rnd()*VH; if (!offPath(x,y,24)) continue;
+    const br=6+rnd()*8;
+    for (let k=0;k<7;k++){
+      g.fillStyle=pick2(rnd,['#6d7038','#7a7d42','#5d6336','#858a4e']);
+      g.globalAlpha=0.55+rnd()*0.35;
+      g.beginPath(); g.arc(x+(rnd()-0.5)*br*1.2, y+(rnd()-0.5)*br*0.7, br*(0.35+rnd()*0.4), 0, 6.29); g.fill();
+    }
+  }
+  g.globalAlpha=1;
   // gravel path (narrower, dustier than a road — broken pale gravel)
   for (const p of pathPts){
     g.fillStyle='#d5c9ab'; g.beginPath(); g.arc(p.x,p.y,12.5,0,6.29); g.fill();
@@ -462,11 +538,15 @@ function buildGrounds(){ groundStages=[0,1,2].map(s=>renderGround(s)); }
 
 /* ---------------- animals ---------------- */
 const SPECIES = {
-  squirrel:{ lbs:1,  hp:1, r:6,  speed:52, flee:118, spook:30, w:0.30 },
-  rabbit:  { lbs:3,  hp:1, r:8,  speed:44, flee:104, spook:38, w:0.30 },
+  squirrel:{ lbs:1,  hp:1, r:6,  speed:52, flee:118, spook:30, w:0.27 },
+  rabbit:  { lbs:3,  hp:1, r:8,  speed:44, flee:104, spook:38, w:0.27 },
   deer:    { lbs:60, hp:2, r:14, speed:40, flee:148, spook:52, w:0.24 },
-  elk:     { lbs:160,hp:3, r:18, speed:34, flee:122, spook:58, w:0.08 },
-  bear:    { lbs:250,hp:5, r:19, speed:30, flee:60,  spook:64, w:0.08 },
+  elk:     { lbs:160,hp:3, r:18, speed:34, flee:122, spook:58, w:0.10 },
+  bear:    { lbs:250,hp:5, r:19, speed:30, flee:60,  spook:64, w:0.07 },
+  moose:   { lbs:220,hp:4, r:20, speed:33, flee:130, spook:56, w:0.05 },
+  // legendary: never in the random picker (w:0 + explicit skip below);
+  // scheduled separately, at most once per hunt, in only some hunts.
+  bigfoot: { lbs:250,hp:8, r:19, speed:46, flee:178, spook:92, w:0 },
 };
 let animalSeq=0;
 function spawnAnimal(forceType){
@@ -476,6 +556,8 @@ function spawnAnimal(forceType){
     for (const k in SPECIES){
       if (k==='elk' && G.time<20) continue;
       if (k==='bear' && (G.time<45 || animals.some(a=>a.type==='bear'))) continue;
+      if (k==='moose' && (G.time<25 || animals.some(a=>a.type==='moose'))) continue;
+      if (k==='bigfoot') continue; // legendary — scheduled, never rolled
       acc+=SPECIES[k].w; if (roll<=acc){ type=k; break; }
     }
   }
@@ -522,7 +604,7 @@ function updateAnimal(a,dt){
     if (a.fleeT<=0 && hd > 130*130) a.state='cross';
   } else if (a.state==='cross'){
     // graze pauses for deer/elk/bear
-    if ((a.type==='deer'||a.type==='elk'||a.type==='bear')){
+    if ((a.type==='deer'||a.type==='elk'||a.type==='bear'||a.type==='moose')){
       a.grazeT-=dt;
       if (a.pauseT>0){ a.pauseT-=dt; sp=0; if (a.pauseT<=0) a.grazeT=rr(1.4,3.4); }
       else if (a.grazeT<=0){ a.pauseT=rr(0.7,1.8); }
@@ -541,6 +623,7 @@ function updateAnimal(a,dt){
   a.y += Math.sin(a.dir)*sp*gate*dt;
   // trunks block: animals walk around trees, never through them
   for (const t of trees){
+    if (t.felled) continue;
     const d2t = dist2(a.x,a.y,t.x,t.y+3);
     if (d2t < 13*13){ const d=Math.sqrt(d2t)||1; a.x += (a.x-t.x)/d*(13-d); a.y += (a.y-(t.y+3))/d*(13-d); }
   }
@@ -617,6 +700,61 @@ function drawAnimal(g,a){
       }
     }
     g.fillStyle='#efe6d2'; g.fillRect(-1.3,L*0.86,2.6,3.4); // tail
+  } else if (a.type==='moose'){
+    legs(g,[[-8.5,-9],[8.5,-9],[-8.5,10],[8.5,10]],ph,2.4,'#463322');
+    g.fillStyle='#5d4630'; g.beginPath(); g.ellipse(0,0,13.5,20,0,0,6.29); g.fill();
+    g.fillStyle='#554329'; g.beginPath(); g.ellipse(0,-6,10,9.5,0,0,6.29); g.fill(); // shoulder hump
+    g.fillStyle='rgba(40,26,14,0.32)'; // flank shade
+    g.beginPath(); g.ellipse(4.5,3,7.5,12,0,0,6.29); g.fill();
+    g.strokeStyle='#463322'; g.lineWidth=5; g.lineCap='round'; // neck
+    g.beginPath(); g.moveTo(0,-13); g.lineTo(0,-19); g.stroke();
+    g.fillStyle='#463322'; g.beginPath(); g.ellipse(1.6,-16.8,1.25,2.7,0.1,0,6.29); g.fill(); // the bell
+    g.fillStyle='#6b543a'; g.beginPath(); g.ellipse(0,-22,4.6,6.2,0,0,6.29); g.fill(); // long head
+    g.fillStyle='#7d6547'; g.beginPath(); g.ellipse(0,-26.4,3.5,3.2,0,0,6.29); g.fill(); // droopy snout
+    g.fillStyle='#3a2a18'; g.fillRect(-2.2,-27.6,1.3,1.3); g.fillRect(1,-27.6,1.3,1.3); // nostrils
+    g.fillStyle='#5d4630'; // ears
+    g.beginPath(); g.ellipse(-5.2,-19.5,2.7,1.5,-0.5,0,6.29); g.fill();
+    g.beginPath(); g.ellipse(5.2,-19.5,2.7,1.5,0.5,0,6.29); g.fill();
+    // palmate antlers — broad flat palms, on most moose
+    if (a.seed%2.9<2.0){
+      g.fillStyle='#8a6f4d';
+      for (const sgn of [-1,1]){
+        g.save(); g.translate(sgn*7.6,-24.5); g.rotate(sgn*0.55);
+        g.beginPath(); g.ellipse(0,0,5.8,3.4,0,0,6.29); g.fill();
+        g.beginPath(); g.arc(-3.4,-2.8,1.7,0,6.29); g.fill();
+        g.beginPath(); g.arc(0.4,-3.6,1.9,0,6.29); g.fill();
+        g.beginPath(); g.arc(4,-2.6,1.6,0,6.29); g.fill();
+        g.restore();
+      }
+    }
+    g.fillStyle='#4c3823'; g.fillRect(-1.2,17.5,2.4,3.6); // tail nub
+  } else if (a.type==='bigfoot'){
+    // upright, shaggy, long-armed — the animals' soft shapes, but a PERSON
+    // shape: big oval body, arms hanging past the hips, head with a brow.
+    const sway = Math.sin(ph*0.5)*0.8, stp = Math.sin(ph)*2.2;
+    g.strokeStyle='#4a3826'; g.lineWidth=4.4; g.lineCap='round';
+    g.beginPath(); g.moveTo(-3.2,1); g.lineTo(-3.5,9+stp); g.stroke();  // leg L
+    g.beginPath(); g.moveTo(3.2,1); g.lineTo(3.5,9-stp); g.stroke();    // leg R
+    g.fillStyle='#38291a'; // big feet
+    g.beginPath(); g.ellipse(-3.5,10.6+stp,2.1,3,0,0,6.29); g.fill();
+    g.beginPath(); g.ellipse(3.5,10.6-stp,2.1,3,0,0,6.29); g.fill();
+    g.strokeStyle='#4a3826'; g.lineWidth=4.6;
+    g.beginPath(); g.moveTo(-7.2,-3.5); g.lineTo(-8.8+sway*0.4,7); g.stroke(); // arm L
+    g.beginPath(); g.moveTo(7.2,-3.5); g.lineTo(8.8-sway*0.4,7); g.stroke();   // arm R
+    g.fillStyle='#38291a';
+    g.beginPath(); g.arc(-8.8+sway*0.4,8,1.9,0,6.29); g.fill();
+    g.beginPath(); g.arc(8.8-sway*0.4,8,1.9,0,6.29); g.fill();
+    g.fillStyle='#543f2a'; g.beginPath(); g.ellipse(0,0,10.5,13.5,0,0,6.29); g.fill(); // shaggy body
+    g.fillStyle='#4a3826'; // shag bumps around the silhouette
+    for (let i=0;i<9;i++){
+      const an = i/9*6.283 + 0.35;
+      g.beginPath(); g.arc(Math.cos(an)*10.1, Math.sin(an)*13.1, 2.3, 0, 6.29); g.fill();
+    }
+    g.fillStyle='#6b543a'; g.beginPath(); g.ellipse(0,-0.5,5.6,7.4,0,0,6.29); g.fill(); // chest patch
+    g.fillStyle='#543f2a'; g.beginPath(); g.arc(0,-14.8,5.1,0,6.29); g.fill(); // head
+    g.fillStyle='#3e2d1d'; g.beginPath(); g.ellipse(0,-16.9,4.5,1.9,0,0,6.29); g.fill(); // brow ridge
+    g.fillStyle='#8a6f52'; g.beginPath(); g.ellipse(0,-13.4,3,2.6,0,0,6.29); g.fill(); // face patch
+    g.fillStyle='#1d140c'; g.fillRect(-1.9,-14.9,1.1,1.1); g.fillRect(0.9,-14.9,1.1,1.1); // eyes
   } else if (a.type==='bear'){
     const sway = Math.sin(ph*0.55)*0.045;
     g.rotate(sway);
@@ -640,7 +778,7 @@ function drawAnimal(g,a){
 function drawMeat(g,m){
   g.save(); g.translate(m.x,m.y); g.rotate(m.ang);
   g.fillStyle='rgba(74,70,102,0.3)'; g.beginPath(); g.ellipse(3,4,m.r,m.r*0.6,0.3,0,6.29); g.fill();
-  const col = { squirrel:'#8a7a68', rabbit:'#9b8d7a', deer:'#a37c4c', elk:'#755631', bear:'#463322' }[m.type];
+  const col = { squirrel:'#8a7a68', rabbit:'#9b8d7a', deer:'#a37c4c', elk:'#755631', bear:'#463322', moose:'#5d4630', bigfoot:'#543f2a' }[m.type];
   g.fillStyle=col; g.beginPath(); g.ellipse(0,0,m.r,m.r*0.62,0,0,6.29); g.fill();
   g.fillStyle='rgba(60,35,18,0.5)'; g.fillRect(-m.r*0.7,-1,m.r*0.5,2); g.fillRect(m.r*0.3,-1,m.r*0.5,2); // stiff legs
   g.restore();
@@ -648,73 +786,62 @@ function drawMeat(g,m){
   g.fillText(m.lbs+' lb', m.x, m.y-m.r-3);
 }
 function drawHunter(g,sunT){
-  // REMAKE (Cherie, Nov 30): the blaze-orange man is gone — she asked for a
-  // shooter who is "cute and beautiful like the animals", smaller, in THEIR
-  // visual language: soft filled ellipses, gentle darker shading shapes, warm
-  // autumn palette, no hard outlines, no saturated safety colours. So: a little
-  // top-down hunter in a deep russet flannel and a red-brown hunting cap with
-  // ear flaps, cream scarf, tiny stride-animated legs, rifle at his right side.
-  // He stays FINDABLE by craft, not size: his palette is the darkest, reddest
-  // thing on the tan ground, he keeps his long shadow, a soft patch of warm
-  // light pools under him, and the follow camera keeps him framed.
-  // Figure ~56 world units muzzle-to-boots — a man beside the deer (~62),
-  // not a giant. (History: the original sprite's hat disc covered its torso,
-  // leaving a ~10 CSS px brown dot; see fix2 notes in git log.)
-  const HS = 2.6;
-  // a soft pool of warm light under him — dapple language, not a UI marker
+  // PLACEHOLDER HUNTER — B · TRAPPER. Every one of Cherie's art targets
+  // wears the tan wide-brim hat, so B stands in until her final A/B/C
+  // pick lands. This ONE function is the whole hunter in every leg
+  // (hunt, raft, wagon bed, camp, fishing bank): swap its body to swap
+  // the man. ~42 world units tall (2/3 the deer's length). From
+  // overhead the hat brim is a big warm-brown disc with a darker crown
+  // and a skin face crescent at its front rim — unmistakably a head in
+  // a hat. Trail-green long coat, red neckerchief, rifle at his right.
+  const HS = 1.95;
   const pulse = 0.5 + 0.22*Math.sin(G.time*3.2);
   g.fillStyle=`rgba(255,190,90,${0.05 + 0.05*pulse})`;
-  g.beginPath(); g.ellipse(hunter.x, hunter.y+3, 21, 15.5, 0, 0, 6.29); g.fill();
+  g.beginPath(); g.ellipse(hunter.x, hunter.y+3, 16.5, 12, 0, 0, 6.29); g.fill();
   g.strokeStyle=`rgba(255,198,100,${0.16 + 0.20*pulse})`; g.lineWidth=2.0;
-  g.beginPath(); g.ellipse(hunter.x, hunter.y+3, 19.5, 14, 0, 0, 6.29); g.stroke();
-  // his long shadow, kept — it lengthens with the sun like everything else's
+  g.beginPath(); g.ellipse(hunter.x, hunter.y+3, 15.5, 11, 0, 0, 6.29); g.stroke();
   const len=7+sunT*15;
   g.fillStyle=`rgba(74,70,102,${0.26+sunT*0.15})`;
-  g.beginPath(); g.ellipse(hunter.x+SUN.x*len, hunter.y+SUN.y*len, 13.5, 9, 0.3, 0, 6.29); g.fill();
+  g.beginPath(); g.ellipse(hunter.x+SUN.x*len, hunter.y+SUN.y*len, 10.5, 7, 0.3, 0, 6.29); g.fill();
   g.save(); g.translate(hunter.x,hunter.y); g.rotate(hunter.face + Math.PI/2); g.scale(HS,HS);
-  const st = hunter.moving ? Math.sin(hunter.stride)*1.1 : 0;
-  // tiny legs + boots peeking out behind the body, same bob as the animals' legs
-  g.fillStyle='#5d4433'; // warm brown trousers
-  g.fillRect(-2.7, 3.2, 1.9, 3.8+st); g.fillRect(0.8, 3.2, 1.9, 3.8-st);
-  g.fillStyle='#3c2b1e'; // boots
-  g.fillRect(-2.9, 6.8+st, 2.3, 1.5); g.fillRect(0.6, 6.8-st, 2.3, 1.5);
-  // flannel body — deep russet, soft shading shape like the deer's flank
-  g.fillStyle='#a03d2d';
-  g.beginPath(); g.ellipse(0,0,5.2,6.8,0,0,6.29); g.fill();
-  g.fillStyle='rgba(62,26,16,0.28)'; // gentle shade, one side
-  g.beginPath(); g.ellipse(1.7,1.0,2.7,4.6,0,0,6.29); g.fill();
-  g.strokeStyle='rgba(80,32,20,0.32)'; g.lineWidth=0.8; // flannel fold bands
-  g.beginPath(); g.moveTo(-4.9,-1.8); g.lineTo(4.9,-1.8); g.moveTo(-5.0,2.2); g.lineTo(5.0,2.2); g.stroke();
-  // cream scarf at the neck — the pale accent the animals carry too
-  g.fillStyle='#efe3cc';
-  g.beginPath(); g.ellipse(0,-5.6,2.7,1.5,0,0,6.29); g.fill();
-  g.beginPath(); g.ellipse(1.9,-4.0,1.0,1.8,0.35,0,6.29); g.fill(); // scarf tail
-  // arms in darker flannel, reaching forward
-  g.strokeStyle='#8c3524'; g.lineWidth=2.3; g.lineCap='round';
-  g.beginPath(); g.moveTo(-4.5,-2.2); g.lineTo(-3.9,-7.4); g.stroke();
-  g.beginPath(); g.moveTo(4.5,-2.2); g.lineTo(4.3,-8.0); g.stroke();
-  g.fillStyle='#e0b28a'; // hands
-  g.beginPath(); g.arc(-3.9,-7.6,1.0,0,6.29); g.fill();
-  g.beginPath(); g.arc(4.3,-8.2,1.0,0,6.29); g.fill();
-  // rifle at his right side, aimed along facing: wooden stock, soft dark barrel
-  g.strokeStyle='#6e4f2c'; g.lineWidth=2.3;
-  g.beginPath(); g.moveTo(3.3,-0.8); g.lineTo(4.2,-6.2); g.stroke();
-  g.strokeStyle='#3a2c1c'; g.lineWidth=1.5;
-  g.beginPath(); g.moveTo(4.2,-6.2); g.lineTo(5.0,-13.5); g.stroke();
-  // round head in front of the body, warm skin with a soft shade crescent
-  g.fillStyle='#e0b28a'; g.beginPath(); g.arc(0,-8.8,3.2,0,6.29); g.fill();
-  g.fillStyle='rgba(130,80,45,0.22)';
-  g.beginPath(); g.ellipse(1.3,-8.0,2.0,2.4,0,0,6.29); g.fill();
-  // cozy hunting cap — deep red-brown, with ear flaps
-  g.fillStyle='#6e3325';
-  g.beginPath(); g.ellipse(-3.7,-8.4,1.05,1.8,0,0,6.29); g.fill(); // ear flap L
-  g.beginPath(); g.ellipse(3.7,-8.4,1.05,1.8,0,0,6.29); g.fill();  // ear flap R
-  g.beginPath(); g.ellipse(0,-9.8,4.5,3.0,0,0,6.29); g.fill();     // brim
-  g.fillStyle='#7d3b2a'; g.beginPath(); g.arc(0,-9.9,2.5,0,6.29); g.fill(); // crown
-  g.fillStyle='#5a2a1e'; g.beginPath(); g.arc(0,-12.2,0.55,0,6.29); g.fill(); // top button
+  const st = hunter.moving ? Math.sin(hunter.stepPhase)*0.9 : 0.15;
+  g.fillStyle='#4c3a28'; // legs
+  g.fillRect(-3.1, 3.8, 2.2, 3.6+st); g.fillRect(0.9, 3.8, 2.2, 3.6-st);
+  g.fillStyle='#2f2318'; // boots
+  g.fillRect(-3.4, 7.0+st, 2.7, 1.8); g.fillRect(0.7, 7.0-st, 2.7, 1.8);
+  g.fillStyle='#3f5a3a'; // long trail-green coat
+  g.beginPath(); g.ellipse(0,0.9,5.9,7.6,0,0,6.29); g.fill();
+  g.fillStyle='rgba(18,28,14,0.30)';
+  g.beginPath(); g.ellipse(2.0,1.6,3.0,5.4,0,0,6.29); g.fill();
+  g.fillStyle='#54391d'; // belt band
+  g.beginPath(); g.ellipse(0,3.3,5.5,0.8,0,0,6.29); g.fill();
+  g.fillStyle='#d8b57c'; // brass buttons
+  g.beginPath(); g.arc(0,-1.6,0.5,0,6.29); g.fill();
+  g.beginPath(); g.arc(0,0.6,0.5,0,6.29); g.fill();
+  g.strokeStyle='#35502f'; g.lineWidth=2.3; g.lineCap='round'; // arms
+  g.beginPath(); g.moveTo(-5.5,-2.2); g.lineTo(-6.3,3.6); g.stroke();
+  g.beginPath(); g.moveTo(5.4,-2.4); g.lineTo(4.8,-7.0); g.stroke();
+  g.strokeStyle='#6e4f2c'; g.lineWidth=2.4; // rifle
+  g.beginPath(); g.moveTo(4.0,1.6); g.lineTo(4.7,-5.6); g.stroke();
+  g.strokeStyle='#33261a'; g.lineWidth=1.6;
+  g.beginPath(); g.moveTo(4.7,-5.6); g.lineTo(5.5,-14.6); g.stroke();
+  g.fillStyle='#e8b98d'; // hands
+  g.beginPath(); g.arc(-6.3,4.0,1.05,0,6.29); g.fill();
+  g.beginPath(); g.arc(4.8,-7.3,1.05,0,6.29); g.fill();
+  g.fillStyle='#b03a2a'; // red neckerchief
+  g.beginPath(); g.ellipse(0,-5.7,2.5,1.05,0,0,6.29); g.fill();
+  g.fillStyle='#8c2b1f'; g.beginPath(); g.arc(0,-5.1,0.6,0,6.29); g.fill();
+  // HAT: brim disc, skin face crescent at its front rim, darker crown
+  g.fillStyle='#7a5230';
+  g.beginPath(); g.ellipse(0,-8.9,5.1,4.0,0,0,6.29); g.fill();
+  g.fillStyle='rgba(60,38,18,0.25)';
+  g.beginPath(); g.ellipse(0.8,-7.9,4.4,3.2,0,0,6.29); g.fill();
+  g.fillStyle='#dfa878';
+  g.beginPath(); g.ellipse(0,-11.7,1.9,0.8,0,0,6.29); g.fill();
+  g.fillStyle='#5f3d22';
+  g.beginPath(); g.ellipse(0,-8.35,2.95,2.45,0,0,6.29); g.fill();
   g.restore();
 }
-/* ---------------- fx ---------------- */
 function addPopup(x,y,text,col){ popups.push({x,y,text,col,t:0}); if (popups.length>8) popups.shift(); }
 function burst(x,y,n,cols,spd=70,life=0.5,size=2.2){
   for (let i=0;i<n;i++){
@@ -764,18 +891,46 @@ document.addEventListener('touchmove', (e)=>e.preventDefault(), { passive:false 
 
 /* ---------------- game flow ---------------- */
 function resetHunt(){
-  G.state='hunt'; G.time=0; G.timeLeft=180; G.bullets=40; G.shots=0; G.hits=0;
+  G.state='hunt'; G.time=0; G.timeLeft=JOURNEY_LEN; G.bullets=40; G.shots=0; G.hits=0;
   G.carry=0; G.banked=0; G.kills={}; G.killCount=0; G.spawnT=0.8; G.shake=0; G.flash=0; G.lostCarry=false;
+  G.driven=0; G.fishCaught=0; G.fishLbs=0; G.woodTotal=0;
+  LEG.t=0; LEG.bannerT=0; RIV=null; WGN=null; CAMP=null; FISH=null;
   animals=[]; bulletsFly=[]; meats=[]; popups=[]; parts=[];
-  genWorld((Math.random()*1e9)|0); buildGrounds(); initLeaves();
-  hunter.x = wagon.x; hunter.y = wagon.y + 30; hunter.face = -Math.PI/2; hunter.cool=0;
-  snapCam(); // first hunt frame opens centred on the hunter at the wagon
-  for (let i=0;i<3;i++) spawnAnimal();
+  goLeg('hunt');
+  setBanner('THE HUNT', 'bring back meat before sundown');
   document.getElementById('hud').style.display='flex';
   document.getElementById('carry').style.display='block';
   document.getElementById('titleveil').style.display='none';
   document.getElementById('endveil').style.display='none';
   updateHUD();
+}
+function setupHuntWorld(){
+  genWorld((Math.random()*1e9)|0); buildGrounds(); initLeaves();
+  hunter.x = wagon.x; hunter.y = wagon.y + 30; hunter.face = -Math.PI/2; hunter.cool=0;
+  animals=[]; bulletsFly=[]; meats=[];
+  G.spawnT=0.8;
+  // Bigfoot: in ~30% of hunt legs he crosses once, mid-leg — no
+  // announcement, no marker. Most legs he simply isn't there.
+  G.bigfootAt = (rr(0,1)<0.30) ? G.time + rr(20,55) : -1;
+  snapCam(); // hunt frames open centred on the hunter at the wagon
+  for (let i=0;i<3;i++) spawnAnimal();
+}
+function goLeg(name){
+  LEG.leg = name; LEG.t = 0;
+  bulletsFly = [];
+  const fb = document.querySelector('[data-gptouch="a"]');
+  if (fb){ fb.style.display = name==='river' ? 'none' : ''; fb.textContent = name==='camp' ? 'CHOP' : name==='fish' ? 'REEL' : 'FIRE'; }
+  if (name==='hunt'){ G.bullets = 40; setupHuntWorld(); setBanner('THE HUNT', 'the trail provides — hunt again'); }
+  else if (name==='river') startRiverLeg();
+  else if (name==='wagon') startWagonLeg();
+  else if (name==='camp') startCampLeg();
+  else if (name==='fish') startFishLeg();
+}
+function nextLeg(){
+  const order = ['hunt','river','wagon','camp','fish'];
+  const i = order.indexOf(LEG.leg);
+  if (i >= order.length-1){ endHunt('done'); return; }
+  goLeg(order[i+1]);
 }
 function endHunt(reason){
   if (G.state!=='hunt') return;
@@ -787,11 +942,12 @@ function endHunt(reason){
     note = G.lostCarry ? 'You dropped what you were carrying and ran.' : 'You barely got away with your skin.';
   } else {
     got = G.banked + G.carry; // he walks back to the wagon at dusk
-    if (G.carry>0) note='You carried the last load back as the light failed.';
+    if (reason==='done') note='Five legs, one long day — the trail provides.';
+    else if (G.carry>0) note='You carried the last load back as the light failed.';
   }
   const onGround = meats.reduce((s,m)=>s+m.lbs,0);
   document.getElementById('endtitle').textContent =
-    reason==='bear' ? 'THE BEAR GOT YOU' : reason==='ammo' ? 'OUT OF BULLETS' : 'THE SUN HAS SET';
+    reason==='bear' ? 'THE BEAR GOT YOU' : reason==='ammo' ? 'OUT OF BULLETS' : reason==='done' ? "JOURNEY'S END" : 'THE SUN HAS SET';
   document.getElementById('endgot').textContent = `You got ${got} pound${got===1?'':'s'} of food.`;
   const tally = Object.keys(G.kills).map(k=>`${G.kills[k]} × ${k} — ${G.kills[k]*SPECIES[k].lbs} lb`).join('<br>');
   const acc = G.shots? Math.round(100*G.hits/G.shots) : 0;
@@ -799,7 +955,10 @@ function endHunt(reason){
     (tally? tally+'<br>' : '') +
     `Shots fired — ${G.shots} · hits ${G.hits} (${acc}%)<br>` +
     `Banked at the wagon — ${G.banked} lb` +
-    (onGround? `<br>Left on the ground — ${onGround} lb (lost)` : '');
+    (onGround? `<br>Left on the ground — ${onGround} lb (lost)` : '') +
+    (G.driven? `<br>Raiders driven off — ${G.driven}` : '') +
+    (G.fishCaught? `<br>Fish caught — ${G.fishCaught} (${G.fishLbs} lb)` : '') +
+    (G.woodTotal? `<br>Firewood split — ${G.woodTotal} pieces` : '');
   document.getElementById('endnote').textContent = note;
   document.getElementById('hud').style.display='none';
   document.getElementById('carry').style.display='none';
@@ -809,10 +968,10 @@ function fire(){
   if (G.bullets<=0 || hunter.cool>0) return;
   G.bullets--; G.shots++; hunter.cool=0.27; G.flash=1; G.shake=Math.max(G.shake,2.2);
   SFX.shot();
-  // muzzle = the drawn barrel tip: local (5.0,-13.5) at hunter scale 2.6,
+  // muzzle = the drawn barrel tip: local (5.5,-14.6) at hunter scale 1.95,
   // rotated by face+PI/2 like the sprite — tracers start at the gun, not the chest
   const th = hunter.face + Math.PI/2, mc = Math.cos(th), ms = Math.sin(th);
-  const gx = hunter.x + 13.0*mc + 35.1*ms, gy = hunter.y + 13.0*ms - 35.1*mc;
+  const gx = hunter.x + 10.7*mc + 28.5*ms, gy = hunter.y + 10.7*ms - 28.5*mc;
   // px/py = swept-collision segment start; seeded at the chest so the first
   // frame's segment covers the chest->muzzle gap (close targets stay hittable)
   bulletsFly.push({ x:gx, y:gy, px:hunter.x + Math.cos(hunter.face)*10, py:hunter.y + Math.sin(hunter.face)*10,
@@ -824,23 +983,76 @@ function fire(){
   }
   updateHUD();
 }
+function fmtTime(s){ s = Math.max(0, Math.ceil(s)); return `${(s/60)|0}:${String(s%60).padStart(2,'0')}`; }
+let _hudCache = null;
+function hudEls(){
+  if (_hudCache) return _hudCache;
+  const boxes = document.querySelectorAll('#hud .hudbox');
+  _hudCache = { lA: boxes[0].querySelector('small'), lS: boxes[1].querySelector('small'), lB: boxes[2].querySelector('small'),
+    vA: document.getElementById('h-ammo'), vT: document.getElementById('h-time'), vB: document.getElementById('h-bank'),
+    unit: document.getElementById('h-bank-unit'), fill: document.getElementById('sunfill') };
+  return _hudCache;
+}
+function setFireLabel(t){
+  const el = document.querySelector('[data-gptouch="a"]');
+  if (el && el.textContent !== t) el.textContent = t;
+}
 function updateHUD(){
-  document.getElementById('h-ammo').textContent = G.bullets;
-  document.getElementById('h-bank').textContent = G.banked;
+  const H = hudEls();
+  const leg = G.state==='hunt' ? LEG.leg : 'hunt';
+  if (leg==='river' && RIV){
+    H.lA.textContent='INTEGRITY'; H.vA.textContent = Math.max(0, Math.round(RIV.hp)) + '%';
+    H.lS.textContent='RIVER'; H.vT.textContent = fmtTime((RIV.len - RIV.dist)/92);
+    H.fill.style.width = clamp(RIV.dist/RIV.len*100, 0, 100) + '%';
+    H.lB.textContent='MILES'; H.vB.textContent = (RIV.dist/900).toFixed(1); H.unit.textContent='';
+  } else if (leg==='wagon' && WGN){
+    H.lA.textContent='AMMO'; H.vA.textContent = G.bullets;
+    H.lS.textContent='DISTANCE'; H.vT.textContent = Math.round(clamp(LEG.t/WGN.dur,0,1)*100) + '%';
+    H.fill.style.width = clamp(LEG.t/WGN.dur*100, 0, 100) + '%';
+    H.lB.textContent='WAGON HP'; H.vB.textContent = Math.max(0, Math.round(WGN.hp)); H.unit.textContent='';
+  } else if (leg==='camp' && CAMP){
+    H.lA.textContent='WOOD'; H.vA.textContent = CAMP.wood;
+    if (CAMP.phase==='chop'){ H.lS.textContent='DUSK'; H.vT.textContent = fmtTime(55 - LEG.t); H.fill.style.width = clamp(LEG.t/55*100,0,100)+'%'; }
+    else { H.lS.textContent='DAWN'; H.vT.textContent = fmtTime(70 - CAMP.nt); H.fill.style.width = clamp(CAMP.fire/1.15*100,0,100)+'%'; }
+    H.lB.textContent='BANKED'; H.vB.textContent = G.banked; H.unit.textContent=' lb';
+  } else if (leg==='fish' && FISH){
+    H.lA.textContent='BAIT'; H.vA.textContent = FISH.bait;
+    H.lS.textContent='SUN'; H.vT.textContent = fmtTime(G.timeLeft);
+    H.fill.style.width = (G.timeLeft/JOURNEY_LEN*100)+'%';
+    H.lB.textContent='CATCH'; H.vB.textContent = G.fishLbs; H.unit.textContent=' lb';
+  } else {
+    H.lA.textContent='AMMO'; H.vA.textContent = G.bullets;
+    H.lS.textContent='SUN'; H.vT.textContent = fmtTime(G.timeLeft);
+    H.fill.style.width = (G.timeLeft/JOURNEY_LEN*100)+'%';
+    H.lB.textContent='BANKED'; H.vB.textContent = G.banked; H.unit.textContent=' lb';
+  }
   document.getElementById('h-carry').textContent = G.carry;
   document.getElementById('carryfill').style.width = (G.carry/2)+'%';
-  const t=Math.max(0,Math.ceil(G.timeLeft));
-  document.getElementById('h-time').textContent = `${(t/60)|0}:${String(t%60).padStart(2,'0')}`;
-  document.getElementById('sunfill').style.width = (G.timeLeft/180*100)+'%';
 }
 
 /* ---------------- update ---------------- */
 function update(dt){
   updateLeaves(dt);
-  updateCam(dt);
-  if (G.state!=='hunt') return;
+  if (G.state!=='hunt'){ updateCam(dt); return; }
   G.time += dt; G.timeLeft -= dt;
+  if (LEG.bannerT>0) LEG.bannerT -= dt;
+  LEG.t += dt;
   if (G.timeLeft<=0){ G.timeLeft=0; updateHUD(); endHunt('sun'); return; }
+  if (LEG.leg==='hunt'){ updateCam(dt); updateHunt(dt); }
+  else if (LEG.leg==='river') updateRiver(dt);
+  else if (LEG.leg==='wagon') updateWagon(dt);
+  else if (LEG.leg==='camp') updateCamp(dt);
+  else if (LEG.leg==='fish') updateFish(dt);
+  // shared decay for the non-hunt legs (the hunt runs its own copies)
+  if (LEG.leg!=='hunt' && G.state==='hunt'){
+    for (let i=parts.length-1;i>=0;i--){ const p=parts[i]; p.t+=dt; p.x+=p.vx*dt; p.y+=p.vy*dt; p.vx*=0.92; p.vy*=0.92; if (p.t>p.life) parts.splice(i,1); }
+    for (let i=popups.length-1;i>=0;i--){ const p=popups[i]; p.t+=dt; p.y-=16*dt; if (p.t>1.15) popups.splice(i,1); }
+    G.shake = Math.max(0, G.shake - dt*14);
+    G.flash = Math.max(0, G.flash - dt*7);
+    updateHUD();
+  }
+}
+function moveHunter(dt){
   const inp = touch.getInput();
   let mx = inp.x, my = inp.y;
   if (keys.ArrowLeft||keys.KeyA) mx -= 1;
@@ -863,30 +1075,50 @@ function update(dt){
   }
   // tree trunks block
   for (const t of trees){
+    if (t.felled) continue;
     const d2t = dist2(hunter.x,hunter.y,t.x,t.y+3);
     if (d2t < 14*14){ const d=Math.sqrt(d2t)||1; hunter.x += (hunter.x-t.x)/d*(14-d); hunter.y += (hunter.y-(t.y+3))/d*(14-d); }
   }
   hunter.cool -= dt;
-  if (inp.aPressed || fireLatch){ fireLatch=false; fire(); }
-  // bullets — SWEPT segment collision (fix2d): point-sampling a 980 u/s bullet
-  // tunnels past small game on any frame hitch, and a muzzle-true spawn jumps
+  return inp;
+}
+function driveOffRaider(a, label){
+  if (a.state==='flee') return;
+  a.state='flee'; a.fleeDir = a.x < cam.vw/2 ? -1 : 1;
+  G.driven++;
+  addPopup(a.x, a.y-22, label, '#ffd76a');
+  burst(a.x, a.y+8, 9, ['#cbb894','#a68d5f','#e2d3ac'], 70, 0.5, 2.2);
+  SFX.yelp();
+}
+function stepBullets(dt){
+  // SWEPT segment collision (fix2d): point-sampling a 980 u/s bullet tunnels
+  // past small targets on any frame hitch, and a muzzle-true spawn jumps
   // clean over anything closer than the barrel tip. Test the whole segment
   // travelled this frame (seeded from the chest on frame one) instead.
+  // Targets: animals in the hunt leg, raiders in the wagon leg.
+  const wagonLeg = LEG.leg==='wagon';
+  const targets = wagonLeg ? WGN.raiders : animals;
+  const BW = wagonLeg ? cam.vw+80 : VW+10, BH = wagonLeg ? cam.vh+80 : VH+10;
   for (let i=bulletsFly.length-1;i>=0;i--){
     const b=bulletsFly[i]; b.t+=dt;
     const sx=b.px, sy=b.py;
     b.x+=b.vx*dt; b.y+=b.vy*dt;
     b.px=b.x-b.vx*dt; b.py=b.y-b.vy*dt; // last position = next frame's segment start
-    let dead = b.t>0.55 || b.x<-10 || b.x>VW+10 || b.y<-10 || b.y>VH+10;
+    let dead = b.t>0.55 || b.x<-40 || b.x>BW || b.y<-40 || b.y>BH;
     if (!dead){
       const dx=b.x-sx, dy=b.y-sy, segL2=dx*dx+dy*dy||1;
-      for (const a of animals){
-        const S=SPECIES[a.type];
+      for (const a of targets){
+        if (wagonLeg && a.state==='flee') continue; // already driven off
+        const ar = wagonLeg ? a.r : SPECIES[a.type].r;
         const u=clamp(((a.x-sx)*dx + (a.y-sy)*dy)/segL2, 0, 1);
-        if (dist2(sx+dx*u, sy+dy*u, a.x, a.y) < (S.r+2)*(S.r+2)){
+        const d2 = dist2(sx+dx*u, sy+dy*u, a.x, a.y);
+        if (d2 < (ar+2)*(ar+2)){
           dead=true; G.hits++; a.hp--; SFX.hit();
           burst(a.x,a.y,7,['#c9b18a','#8a6f4d','#e6dcc0'],80,0.4,2);
-          if (a.hp<=0){
+          if (wagonLeg){
+            if (a.hp<=0) driveOffRaider(a, 'DRIVEN OFF!');
+          } else if (a.hp<=0){
+            const S=SPECIES[a.type];
             meats.push({ x:a.x, y:a.y, lbs:S.lbs, type:a.type, r:S.r, ang:rr(0,6.28) });
             G.kills[a.type]=(G.kills[a.type]||0)+1; G.killCount++;
             addPopup(a.x,a.y-S.r-8, S.lbs+' lb', '#fff3c0');
@@ -894,13 +1126,22 @@ function update(dt){
           } else if (a.type!=='bear'){ a.state='flee'; a.fleeT=2; }
           break;
         }
+        // wagon leg: a shot cracking past a raider spooks him off too
+        if (wagonLeg && d2 < 38*38) a.spooked = true;
       }
+      if (wagonLeg) for (const a of targets) if (a.spooked){ a.spooked=false; if (a.state!=='flee') driveOffRaider(a, 'TOO CLOSE!'); }
     }
     if (dead) bulletsFly.splice(i,1);
   }
+}
+function updateHunt(dt){
+  const inp = moveHunter(dt);
+  if (inp.aPressed || fireLatch){ fireLatch=false; fire(); }
+  stepBullets(dt);
   // spawner
   G.spawnT -= dt;
   if (G.spawnT<=0 && animals.length<7){ spawnAnimal(); G.spawnT=rr(1.1,2.3); }
+  if (G.bigfootAt>0 && G.time>=G.bigfootAt){ G.bigfootAt=-1; spawnAnimal('bigfoot'); }
   // animals
   for (let i=animals.length-1;i>=0;i--){
     const a=animals[i]; updateAnimal(a,dt);
@@ -931,12 +1172,14 @@ function update(dt){
   G.shake = Math.max(0, G.shake - dt*14);
   G.flash = Math.max(0, G.flash - dt*7);
   if (G.bullets<=0 && bulletsFly.length===0) endHunt('ammo');
+  if (G.state==='hunt' && LEG.t>=70){ nextLeg(); return; }
   updateHUD();
 }
 
 /* ---------------- draw ---------------- */
 function draw(){
-  const sunT = G.state==='title' ? 0.22 : clamp(1 - G.timeLeft/180, 0, 1);
+  const sunT = G.state==='title' ? 0.22 : clamp(1 - G.timeLeft/JOURNEY_LEN, 0, 1);
+  if (G.state==='hunt' && (LEG.leg==='river' || LEG.leg==='wagon' || LEG.leg==='fish')){ drawLegFrame(sunT); return; }
   sctx.save();
   if (G.shake>0) sctx.translate(rr(-G.shake,G.shake)*0.5, rr(-G.shake,G.shake)*0.5);
   // ground: crossfade light stages as the sun lowers — camera window into the world
@@ -975,7 +1218,16 @@ function draw(){
   for (const m of meats) drawables.push({y:m.y, f:()=>drawMeat(sctx,m)});
   for (const a of animals) drawables.push({y:a.y, f:()=>{ drawAnimalShadow(sctx,a,sunT); drawAnimal(sctx,a); }});
   drawables.push({y:hunter.y, f:()=>drawHunter(sctx,sunT)});
-  for (const t of trees) drawables.push({y:t.y+2, f:()=>drawCanopy(sctx,t,0)});
+  if (LEG.leg==='camp' && CAMP){
+    drawables.push({y:CAMP.pit.y+4, f:()=>drawCampProps(sctx)});
+    if (CAMP.chopAnim>0) drawables.push({y:hunter.y+2, f:()=>drawChopAxe(sctx)});
+  }
+  for (const t of trees) drawables.push({y:t.y+2, f:()=>{
+    if (t.felled && t.fallT>=1){ drawFelledLog(sctx,t); return; }
+    if (t.felled){ sctx.save(); sctx.translate(t.fallDx*t.fallT*34, t.fallT*t.fallT*16); sctx.globalAlpha=1-t.fallT*0.25; drawCanopy(sctx,t,0); sctx.restore(); return; }
+    if (t.shakeT>0){ sctx.save(); sctx.translate(Math.sin(G.time*72)*2.2*t.shakeT, 0); drawCanopy(sctx,t,0); sctx.restore(); return; }
+    drawCanopy(sctx,t,0);
+  }});
   drawables.sort((p,q)=>p.y-q.y);
   for (const d of drawables) d.f();
   // bullets + tracers
@@ -992,6 +1244,7 @@ function draw(){
   drawLeaves(sctx);
   sctx.restore();
   sctx.restore();
+  if (LEG.leg==='camp') drawCampNight(sunT);
   // dusk grade: golden wash → violet dark (screen space)
   if (sunT>0.45){ sctx.fillStyle=`rgba(255,138,54,${(sunT-0.45)*0.16})`; sctx.fillRect(0,0,scene.width,scene.height); }
   if (sunT>0.62){ sctx.fillStyle=`rgba(43,32,86,${(sunT-0.62)*0.55})`; sctx.fillRect(0,0,scene.width,scene.height); }
@@ -1009,9 +1262,822 @@ function draw(){
     ctx.fillStyle=p.col; ctx.fillText(p.text, p.x-cam.x, p.y-cam.y);
   }
   ctx.restore(); ctx.globalAlpha=1;
+  drawBanner();
 }
 
-/* ---------------- camera ---------------- */
+
+/* ================================================================
+   THE OTHER FOUR LEGS — river, wagon run, camp, fishing.
+   River/wagon/fish draw in VIEW space (cam at 0,0; scene px = world
+   units). Camp reuses the hunt world and its camera.
+   ================================================================ */
+function drawBanner(){
+  if (LEG.bannerT<=0 || G.state!=='hunt') return;
+  const bt = LEG.bannerT;
+  const a = bt>2.2 ? (2.6-bt)/0.4 : bt<0.5 ? bt/0.5 : 1;
+  ctx.save(); ctx.scale(SC,SC); ctx.textAlign='center';
+  ctx.globalAlpha = clamp(a, 0, 1);
+  const cx = cam.vw/2, cy = cam.vh*0.30;
+  ctx.font='700 46px Georgia,serif';
+  ctx.fillStyle='rgba(30,16,0,0.55)'; ctx.fillText(LEG.banner, cx+2, cy+2);
+  ctx.fillStyle='#ffe9b0'; ctx.fillText(LEG.banner, cx, cy);
+  if (LEG.bannerSub){
+    ctx.font='italic 19px Georgia,serif';
+    ctx.fillStyle='rgba(255,243,208,0.95)'; ctx.fillText(LEG.bannerSub, cx, cy+32);
+  }
+  ctx.restore(); ctx.globalAlpha=1;
+}
+function drawLegFrame(sunT){
+  sctx.save();
+  if (G.shake>0) sctx.translate(rr(-G.shake,G.shake)*0.5, rr(-G.shake,G.shake)*0.5);
+  if (LEG.leg==='river') drawRiverScene(sunT);
+  else if (LEG.leg==='wagon') drawWagonScene(sunT);
+  else if (LEG.leg==='fish') drawFishScene(sunT);
+  for (const b of bulletsFly){
+    sctx.strokeStyle='rgba(255,240,190,0.85)'; sctx.lineWidth=1.6;
+    sctx.beginPath(); sctx.moveTo(b.x-b.vx*0.016, b.y-b.vy*0.016); sctx.lineTo(b.x,b.y); sctx.stroke();
+  }
+  for (const p of parts){
+    sctx.globalAlpha = 1 - p.t/p.life; sctx.fillStyle=p.col;
+    sctx.fillRect(p.x-p.size/2, p.y-p.size/2, p.size, p.size);
+  }
+  sctx.globalAlpha=1;
+  drawLeaves(sctx);
+  sctx.restore();
+  if (sunT>0.45){ sctx.fillStyle=`rgba(255,138,54,${(sunT-0.45)*0.16})`; sctx.fillRect(0,0,scene.width,scene.height); }
+  if (sunT>0.62){ sctx.fillStyle=`rgba(43,32,86,${(sunT-0.62)*0.55})`; sctx.fillRect(0,0,scene.width,scene.height); }
+  if (G.flash>0){ sctx.fillStyle=`rgba(255,244,200,${G.flash*0.20})`; sctx.fillRect(0,0,scene.width,scene.height); }
+  ctx.imageSmoothingEnabled=false;
+  ctx.clearRect(0,0,cv.width,cv.height);
+  ctx.drawImage(scene, 0, 0, cv.width, cv.height);
+  ctx.save(); ctx.scale(SC,SC); ctx.textAlign='center';
+  for (const p of popups){
+    ctx.globalAlpha = clamp(1.3 - p.t, 0, 1);
+    ctx.font='bold 15px ui-monospace,monospace';
+    ctx.fillStyle='rgba(30,16,0,0.8)'; ctx.fillText(p.text, p.x+1, p.y+1);
+    ctx.fillStyle=p.col; ctx.fillText(p.text, p.x, p.y);
+  }
+  ctx.restore(); ctx.globalAlpha=1;
+  drawBanner();
+}
+
+/* ---------------- LEG 2: RIVER CROSSING ---------------- */
+function startRiverLeg(){
+  cam.x = 0; cam.y = 0;
+  RIV = { x: cam.vw/2, y: cam.vh*0.60, dist: 0, len: 5000, rocks: [], rockT: 0.5, invuln: 0, hp: 100, bankTrees: [] };
+  for (let i=0;i<14;i++){ const pn = Math.random()<0.35; RIV.bankTrees.push({ side: i%2, off: rr(0, cam.vh+260), r: rr(26,46), fam: pn?PINE_FAM:pick(TREE_FAMS), pine: pn, seed: (Math.random()*1e9)|0 }); }
+  animals = []; meats = [];
+  setBanner('RIVER CROSSING', 'steer the raft — mind the rocks');
+}
+function updateRiver(dt){
+  const inp = touch.getInput();
+  const hurry = inp.y < -0.3 ? 1.45 : inp.y > 0.3 ? 0.68 : 1;
+  const spd = 92 * hurry;
+  RIV.dist += spd * dt;
+  RIV.x = clamp(RIV.x + inp.x * 218 * dt, 110, cam.vw - 110);
+  RIV.invuln = Math.max(0, RIV.invuln - dt);
+  RIV.rockT -= dt;
+  if (RIV.rockT<=0 && RIV.dist < RIV.len - 620){
+    RIV.rockT = rr(0.4, 0.75);
+    RIV.rocks.push({ x: rr(114, cam.vw-114), y: -30, r: rr(13,23), seed: rr(0,9) });
+  }
+  for (let i=RIV.rocks.length-1;i>=0;i--){
+    const rk = RIV.rocks[i];
+    rk.y += spd * dt;
+    if (rk.y > cam.vh + 40){ RIV.rocks.splice(i,1); continue; }
+    if (RIV.invuln<=0 && dist2(rk.x, rk.y, RIV.x, RIV.y) < (rk.r+27)*(rk.r+27)){
+      RIV.invuln = 1.0; G.shake = 9; SFX.crash();
+      burst(rk.x, rk.y, 14, ['#dff2f8','#a8c8d8','#ffffff'], 110, 0.5, 2.4);
+      RIV.hp -= 20;
+      if (RIV.hp<=0){ // the raft breaks up: a scramble, a real loss, then it limps on
+        loseFood(25, 'RAFT BREAKS UP!', RIV.x, RIV.y - 60);
+        RIV.hp = 45; RIV.invuln = 2.5;
+      } else loseFood(8, 'ROCK!', RIV.x, RIV.y - 46);
+      RIV.rocks.splice(i,1);
+      updateHUD();
+    }
+  }
+  hunter.x = RIV.x + 17; hunter.y = RIV.y + 27; hunter.face = -Math.PI/2; hunter.moving = false;
+  if (RIV.dist >= RIV.len){ nextLeg(); }
+}
+function drawRiverScene(sunT){
+  const g = sctx, W = cam.vw, H = cam.vh;
+  g.fillStyle = '#3d8bc4'; g.fillRect(0,0,W,H); // bright river blue (target)
+  // rapids foam patches boiling past
+  g.fillStyle='rgba(240,250,255,0.5)';
+  for (let i=0;i<22;i++){
+    const fx = 100 + ((i*167.3) % (W-200));
+    const fy = ((i*307.7 + RIV.dist*1.15) % (H+70)) - 35;
+    g.beginPath(); g.ellipse(fx, fy, 13 + (i%3)*6, 4.6, 0.2, 0, 6.29); g.fill();
+    g.beginPath(); g.ellipse(fx+9, fy+6, 7, 2.8, 0.2, 0, 6.29); g.fill();
+  }
+  // current streaks scrolling with the drift
+  g.strokeStyle='rgba(224,242,252,0.45)'; g.lineWidth=2.4; g.lineCap='round';
+  for (let i=0;i<46;i++){
+    const sx = ((i*173.3) % (W-190)) + 95;
+    const sy = ((i*271.7 + RIV.dist) % (H+60)) - 30;
+    const ln = 22 + (i%5)*9;
+    g.beginPath(); g.moveTo(sx, sy); g.lineTo(sx + Math.sin(i*7.3)*4, sy+ln); g.stroke();
+  }
+  // sand banks
+  for (const side of [0,1]){
+    const bx = side ? W-84 : 0;
+    g.fillStyle='#c9a368'; g.fillRect(bx,0,84,H);
+    g.fillStyle='#a87f47'; g.fillRect(side ? bx : bx+78, 0, 6, H); // wet edge
+    g.strokeStyle='#8b8a55'; g.lineWidth=1.2; // grass tufts
+    for (let i=0;i<16;i++){
+      const gx = bx + 8 + ((i*47.7 + side*31) % 68);
+      const gy = ((i*211.3 + RIV.dist) % (H+30)) - 15;
+      g.beginPath(); g.moveTo(gx,gy); g.lineTo(gx-1.6,gy-3); g.moveTo(gx,gy); g.lineTo(gx+1.8,gy-2.6); g.stroke();
+    }
+  }
+  // bank trees (canopy language, scrolling)
+  for (const t of RIV.bankTrees){
+    const y = ((t.off + RIV.dist) % (H+260)) - 130;
+    const x = t.side ? W-40 : 40;
+    g.fillStyle='rgba(74,70,102,0.30)';
+    g.beginPath(); g.ellipse(x+SUN.x*t.r, y+SUN.y*t.r, t.r*1.15, t.r*0.8, 0.3, 0, 6.29); g.fill();
+    drawCanopy(g, { x, y, r: t.r, fam: t.fam, pine: t.pine, seed: t.seed }, 0);
+  }
+  // the far bank arriving at the end of the leg
+  if (RIV.dist > RIV.len - cam.vh*0.62 - 200){
+    const shoreY = RIV.dist - (RIV.len - cam.vh*0.62);
+    g.fillStyle='#c9a368'; g.fillRect(84, shoreY-190, W-168, 190);
+    g.fillStyle='#8b8a55'; g.fillRect(84, shoreY-196, W-168, 8);
+    g.fillStyle='#a87f47'; g.fillRect(84, shoreY-8, W-168, 8);
+  }
+  // rocks with foam collars
+  for (const rk of RIV.rocks){
+    g.strokeStyle='rgba(230,246,250,0.65)'; g.lineWidth=2;
+    g.beginPath(); g.ellipse(rk.x, rk.y+3, rk.r+4.5, (rk.r+4.5)*0.62, 0, 0, 6.29); g.stroke();
+    g.fillStyle='#7c7f85'; g.beginPath(); g.ellipse(rk.x, rk.y, rk.r, rk.r*0.78, 0.2, 0, 6.29); g.fill();
+    g.fillStyle='#989ca2'; g.beginPath(); g.ellipse(rk.x-rk.r*0.25, rk.y-rk.r*0.2, rk.r*0.55, rk.r*0.4, 0.2, 0, 6.29); g.fill();
+    g.fillStyle='#5d6066'; g.beginPath(); g.ellipse(rk.x+rk.r*0.3, rk.y+rk.r*0.25, rk.r*0.4, rk.r*0.28, 0.2, 0, 6.29); g.fill();
+  }
+  // the raft: lashed logs, then the wagon riding on top
+  const rx = RIV.x, ry = RIV.y;
+  g.fillStyle='rgba(30,50,66,0.35)';
+  g.beginPath(); g.ellipse(rx+6, ry+14, 52, 20, 0, 0, 6.29); g.fill();
+  g.strokeStyle='rgba(230,246,250,0.5)'; g.lineWidth=2;
+  g.beginPath(); g.ellipse(rx, ry+8, 56, 22, 0, 0, 6.29); g.stroke();
+  g.fillStyle='#7d5a33';
+  for (let i=-2;i<=2;i++){ g.beginPath(); g.ellipse(rx + i*19, ry+6, 10.5, 30, 0, 0, 6.29); g.fill(); }
+  g.fillStyle='rgba(52,34,14,0.5)';
+  for (let i=-2;i<=2;i++){ g.beginPath(); g.ellipse(rx + i*19 - 3, ry+6, 2.6, 27, 0, 0, 6.29); g.fill(); }
+  wagon.x = rx; wagon.y = ry - 8;
+  drawWagon(g);
+  hunter.x = rx + 17; hunter.y = ry + 27;
+  drawHunter(g, sunT);
+}
+
+
+/* ---------------- LEG 3: THE WAGON RUN ----------------
+   The ox team at a RUN through the autumn woods. The hunter rides
+   in the wagon bed: the joystick AIMS the rifle, FIRE shoots, the
+   wagon rolls on its own. Raiders among the trees loose arcing
+   arrows; a hit or a near shot drives them off. */
+function startWagonLeg(){
+  cam.x = 0; cam.y = 0;
+  WGN = { dur: 65, scroll: 305, dist: 0, raiders: [], tracers: [], hp: 100, sackMark: 100, trees: [],
+          spawnT: 1.6, treeT: 0, dustT: 0, joltT: 2.4, phase: rr(0,9) };
+  for (let i=0;i<10;i++) WGN.trees.push(mkWagonTree(rr(-100, cam.vh)));
+  animals = []; meats = [];
+  G.bullets = Math.max(G.bullets, 30);
+  setBanner('THE WAGON RUN', 'raiders in the woods — drive them off!');
+}
+function mkWagonTree(y){
+  const side = Math.random()<0.5 ? -1 : 1;
+  const off = Math.random()<0.25 ? rr(128,152) : rr(158,335); // some whip past close
+  const pn = Math.random()<0.35;
+  return { x: clamp(cam.vw/2 + side*off, 26, cam.vw-26), y, r: rr(27,48), fam: pn?PINE_FAM:pick(TREE_FAMS), pine: pn, seed:(Math.random()*1e9)|0 };
+}
+function updateWagon(dt){
+  const inp = touch.getInput();
+  WGN.phase += dt * 9; WGN.dist += WGN.scroll * dt;
+  const bedX = cam.vw/2 + 13, bedY = cam.vh*0.55 + 42;
+  hunter.x = bedX; hunter.y = bedY; hunter.moving = false;
+  if (Math.hypot(inp.x, inp.y) > 0.3) hunter.face = Math.atan2(inp.y, inp.x);
+  hunter.cool -= dt;
+  if (inp.aPressed || fireLatch){ fireLatch=false; fire(); }
+  stepBullets(dt);
+  WGN.treeT -= dt;
+  if (WGN.treeT<=0){ WGN.treeT = 0.10; WGN.trees.push(mkWagonTree(-70)); }
+  for (let i=WGN.trees.length-1;i>=0;i--){ const t=WGN.trees[i]; t.y += WGN.scroll*dt; if (t.y > cam.vh+90) WGN.trees.splice(i,1); }
+  WGN.dustT -= dt;
+  if (WGN.dustT<=0){ WGN.dustT = 0.14; burst(cam.vw/2 + rr(-30,30), cam.vh*0.55 + rr(2,18), 1, ['#cbb894','#b39b6d'], 26, 0.5, 2); }
+  WGN.joltT -= dt;
+  if (WGN.joltT<=0){ WGN.joltT = rr(1.8,3.4); G.shake = Math.max(G.shake, 2.6); }
+  // MOUNTED raiders chase from BEHIND (the target framing): they ride
+  // up from below the wagon, pull into range, and level rifles at it.
+  WGN.spawnT -= dt;
+  const wagonY = cam.vh*0.55;
+  const alive = WGN.raiders.filter(r=>r.state!=='flee').length;
+  if (WGN.spawnT<=0 && alive < 3 && LEG.t < WGN.dur - 6){
+    WGN.spawnT = rr(2.6, 4.2);
+    WGN.raiders.push({ x: cam.vw/2 + rr(-165,165), y: cam.vh + 50, lane: rr(-165,165), slotY: 0,
+      hp: 2, r: 16, state:'chase', shotT: rr(2.0, 3.4), windup: 0, phase: rr(0,9), seed: rr(0,100), spooked:false, fleeDir: 1 });
+  }
+  for (let i=WGN.raiders.length-1;i>=0;i--){
+    const a = WGN.raiders[i];
+    a.phase += dt*12;
+    if (a.state==='flee'){
+      a.x += a.fleeDir * 175 * dt; a.y += WGN.scroll*0.8*dt;
+      if (Math.random()<0.35) burst(a.x, a.y+14, 1, ['#e8dfc8'], 22, 0.4, 2.4);
+    } else {
+      a.slotY = wagonY + 128 + (a.seed % 90);
+      if (a.y > a.slotY) a.y -= 155 * dt;
+      else a.y = a.slotY + Math.sin(a.phase*0.5)*3;
+      a.x += clamp(cam.vw/2 + a.lane - a.x, -30*dt, 30*dt);
+      if (a.y < cam.vh + 10){
+        a.shotT -= dt;
+        if (a.shotT<=0.45 && a.windup<=0 && a.shotT>0) a.windup = 0.45; // rifle levels — the tell
+        if (a.windup>0){
+          a.windup -= dt;
+          if (a.windup<=0){
+            a.shotT = rr(2.4, 3.8);
+            WGN.tracers.push({ x0:a.x+6, y0:a.y-16, x1:cam.vw/2 + rr(-24,24), y1:wagonY + rr(-16,16), t:0 });
+            SFX.shot();
+            if (Math.random()<0.6){
+              WGN.hp -= rr(5,9); G.shake = Math.max(G.shake, 4); SFX.hit();
+              burst(cam.vw/2 + rr(-20,20), wagonY + rr(-14,14), 7, ['#ffd76a','#c9b18a','#8a6f4d'], 70, 0.35, 2);
+              if (WGN.hp <= WGN.sackMark - 25 && WGN.hp > 0){ WGN.sackMark -= 25; loseFood(10, 'SACK SHOT OFF!', cam.vw/2, wagonY - 34); }
+              if (WGN.hp<=0){
+                loseFood(30, 'WAGON WRECKED!', cam.vw/2, wagonY - 52);
+                WGN.hp = 45; WGN.sackMark = 50;
+                for (const r of WGN.raiders) if (r.state!=='flee') driveOffRaider(r, 'SCATTERED!');
+                WGN.spawnT = 6;
+              }
+              updateHUD();
+            } else {
+              burst(cam.vw/2 + rr(-75,75), wagonY + rr(-34,44), 4, ['#a68d5f'], 36, 0.3, 1.8);
+            }
+          }
+        }
+      }
+    }
+    if (a.y > cam.vh+70 || a.x < -70 || a.x > cam.vw+70) WGN.raiders.splice(i,1);
+  }
+  for (let i=WGN.tracers.length-1;i>=0;i--){ const t=WGN.tracers[i]; t.t += dt; if (t.t>0.14) WGN.tracers.splice(i,1); }
+  if (LEG.t >= WGN.dur){ nextLeg(); }
+}
+function drawOx(g, x, y, ph){
+  g.save(); g.translate(x, y);
+  g.fillStyle='#4c3823'; // galloping legs
+  g.fillRect(-11 + Math.sin(ph)*3, -6, 4.4, 10); g.fillRect(7 + Math.sin(ph+2)*3, -6, 4.4, 10);
+  g.fillRect(-11 + Math.sin(ph+1.4)*3, 8, 4.4, 10);  g.fillRect(7 + Math.sin(ph+3.4)*3, 8, 4.4, 10);
+  g.fillStyle='#6e5136'; g.beginPath(); g.ellipse(0, 1, 15, 22, 0, 0, 6.29); g.fill(); // body
+  g.fillStyle='#5d4430'; g.beginPath(); g.ellipse(0, -7, 8.5, 8, 0, 0, 6.29); g.fill(); // hump
+  g.strokeStyle='#e6dcc4'; g.lineWidth=2.2; g.lineCap='round'; // horns
+  g.beginPath(); g.moveTo(-5,-25); g.quadraticCurveTo(-12,-27,-13.5,-22); g.stroke();
+  g.beginPath(); g.moveTo(5,-25);  g.quadraticCurveTo(12,-27,13.5,-22);  g.stroke();
+  g.fillStyle='#77603f'; g.beginPath(); g.ellipse(0, -24, 7.2, 8.4, 0, 0, 6.29); g.fill(); // head
+  g.fillStyle='#a8895e'; g.beginPath(); g.ellipse(0, -30.5, 4.6, 3.4, 0, 0, 6.29); g.fill(); // muzzle
+  g.restore();
+}
+function drawMountedRaider(g, a){
+  // horse + rider from behind-above: the horse's head pokes out in
+  // front (up-screen), the rider's back and hat ride over its middle.
+  // Half of them ride with one arm raised; the rest level a rifle.
+  g.save(); g.translate(a.x, a.y);
+  const gal = Math.sin(a.phase);
+  g.fillStyle='rgba(74,70,102,0.30)';
+  g.beginPath(); g.ellipse(4, 10, 17, 8, 0.2, 0, 6.29); g.fill();
+  if (a.state==='flee') g.scale(a.fleeDir, 1);
+  g.fillStyle='#4a3421'; // galloping legs
+  g.fillRect(-9 + gal*3, -2, 3.6, 9); g.fillRect(5.4 - gal*3, -2, 3.6, 9);
+  g.fillRect(-9 - gal*3, 10, 3.6, 9); g.fillRect(5.4 + gal*3, 10, 3.6, 9);
+  const darkHorse = a.seed % 2 >= 1;
+  g.fillStyle = darkHorse ? '#3f3a44' : '#7a5230';
+  g.beginPath(); g.ellipse(0, 4, 8.6, 14.5, 0, 0, 6.29); g.fill(); // horse body
+  g.fillStyle = darkHorse ? '#4c4653' : '#8d6238';
+  g.beginPath(); g.ellipse(0, -14.5, 4.8, 5.8, 0, 0, 6.29); g.fill(); // horse head
+  g.fillStyle='#2c1e10'; // mane + tail
+  g.fillRect(-1.6, -16, 3.2, 8);
+  g.beginPath(); g.ellipse(0, 19, 2.8, 6.5, 0, 0, 6.29); g.fill();
+  g.fillStyle='#5d4630'; // rider's legs astride
+  g.fillRect(-6.6, -2, 3.4, 8); g.fillRect(3.2, -2, 3.4, 8);
+  g.fillStyle = a.seed % 3 < 1 ? '#7a3b2e' : '#4e5a6a';
+  g.beginPath(); g.ellipse(0, -2.5, 6.2, 8.4, 0, 0, 6.29); g.fill(); // rider torso (his back)
+  if (a.seed % 2 < 1){ // one arm raised high
+    g.strokeStyle='#4e3a26'; g.lineWidth=2.4; g.lineCap='round';
+    g.beginPath(); g.moveTo(4.6,-6); g.lineTo(9.5,-13.5); g.stroke();
+  } else { // the other levels his rifle at the wagon
+    g.strokeStyle='#33261a'; g.lineWidth=1.9; g.lineCap='round';
+    g.beginPath(); g.moveTo(3.4,-5.4); g.lineTo(6.8,-14.5); g.stroke();
+    if (a.windup>0){ g.fillStyle='#ffd76a'; g.beginPath(); g.arc(6.8,-14.5,1.8,0,6.29); g.fill(); } // aim glint — the tell
+  }
+  g.fillStyle='#d9a066'; g.beginPath(); g.arc(0, -10.5, 3.9, 0, 6.29); g.fill(); // head
+  g.fillStyle='#3a2a18'; g.beginPath(); g.ellipse(0, -11.5, 4.6, 2.2, 0, 0, 6.29); g.fill(); // hat brim
+  g.restore();
+}
+function drawWagonScene(sunT){
+  const g = sctx, W = cam.vw, H = cam.vh, cx = W/2;
+  g.fillStyle='#c9a368'; g.fillRect(0,0,W,H);
+  // scrolling leaf litter on the ground either side
+  g.fillStyle='rgba(150,116,70,0.28)';
+  for (let i=0;i<30;i++){
+    const y = ((i*97.3 + WGN.dist) % (H+40)) - 20;
+    const x = (i*223.7) % W;
+    if (Math.abs(x-cx) < 122) continue;
+    g.beginPath(); g.ellipse(x, y, 5.5, 2.8, i, 0, 6.29); g.fill();
+  }
+  // the trail
+  g.fillStyle='#b78f52'; g.fillRect(cx-115, 0, 230, H);
+  g.fillStyle='#c2a06b'; g.fillRect(cx-86, 0, 172, H);
+  g.fillStyle='rgba(122,90,44,0.55)'; // wheel ruts, scrolling dashes
+  for (const rxo of [-52, 52]) for (let y = -40 + (WGN.dist % 46); y < H; y += 46) g.fillRect(cx+rxo-3.5, y, 7, 30);
+  const backTrees = WGN.trees.filter(t=>t.y < H*0.60), frontTrees = WGN.trees.filter(t=>t.y >= H*0.60);
+  const treeDraw = (t)=>{
+    g.fillStyle='rgba(74,70,102,0.30)';
+    g.beginPath(); g.ellipse(t.x+SUN.x*t.r, t.y+SUN.y*t.r, t.r*1.15, t.r*0.8, 0.3, 0, 6.29); g.fill();
+    drawCanopy(g, t, 0);
+  };
+  backTrees.forEach(treeDraw);
+  for (const a of WGN.raiders) drawMountedRaider(g, a);
+  // the rig: ox team at a run, yoke + traces, wagon, hunter in the bed
+  // the team is hitched CLOSE ahead of the wagon (target framing) and
+  // the whole rig rides at 1.3x so it fills the trail like the target's
+  const bob = Math.sin(WGN.phase*2)*1.6, oy = H*0.55 - 108 + bob;
+  g.strokeStyle='#5d4026'; g.lineWidth=3;
+  g.beginPath(); g.moveTo(cx-30, oy+16); g.lineTo(cx-17, H*0.55-48); g.stroke();
+  g.beginPath(); g.moveTo(cx+30, oy+16); g.lineTo(cx+17, H*0.55-48); g.stroke();
+  g.fillStyle='#7d5a33'; g.fillRect(cx-40, oy+13, 80, 5); // yoke bar
+  for (const [ox, oph] of [[cx-30, WGN.phase],[cx+31, WGN.phase+2.4]]){
+    g.save(); g.translate(ox, oy); g.scale(1.3,1.3); g.translate(-ox, -oy);
+    drawOx(g, ox, oy, oph);
+    g.restore();
+  }
+  wagon.x = cx; wagon.y = H*0.55;
+  g.save(); g.translate(cx, H*0.55); g.scale(1.3,1.3); g.translate(-cx, -H*0.55);
+  drawWagon(g);
+  g.restore();
+  drawHunter(g, sunT);
+  frontTrees.forEach(treeDraw);
+
+  // dust clouds boiling off the wheels (the target's signature)
+  for (let i=0;i<5;i++){
+    const dx = cx + Math.sin(WGN.phase*1.3 + i*2.1)*24, dy = H*0.55 + 36 + i*13 + ((WGN.dist*0.9 + i*37) % 26);
+    g.fillStyle=`rgba(240,232,210,${0.30 - i*0.045})`;
+    g.beginPath(); g.ellipse(dx, dy, 13 - i*1.4, 7 - i*0.7, 0, 0, 6.29); g.fill();
+  }
+  // raider tracers
+  for (const t of WGN.tracers){
+    g.strokeStyle=`rgba(255,240,190,${0.9*(1 - t.t/0.14)})`; g.lineWidth=1.6;
+    g.beginPath(); g.moveTo(t.x0,t.y0); g.lineTo(t.x1,t.y1); g.stroke();
+  }
+}
+
+
+/* ---------------- LEG 4: FIREWOOD & NIGHT WATCH ----------------
+   Phase A (dusk): chop trees with FIRE, haul logs to the stump,
+   split them with a swing-timing tap — sweet spot = more pieces.
+   Phase B (night): the campfire's light is life. Feed it from the
+   wood pile or it shrinks; wolves creep in as the light fails and
+   dart for the food. A rifle shot in a wolf's direction scares it
+   off. Survive to dawn; leftover wood becomes supplies. */
+function startCampLeg(){
+  setupHuntWorld();
+  CAMP = { phase:'chop', nt:0, logs:0, wood:0, fire:0, swing:null, chopAnim:0,
+    pit: { x: wagon.x + 95, y: wagon.y + 55 }, stump: { x: wagon.x + 38, y: wagon.y + 100 },
+    wolves: [], wolfT: 4 };
+  // keep the pit/stump clearing free of trunks (they read as worked logs)
+  for (const t of trees){
+    if (dist2(t.x,t.y,CAMP.pit.x,CAMP.pit.y) < 95*95 || dist2(t.x,t.y,CAMP.stump.x,CAMP.stump.y) < 50*50){
+      t.felled = true; t.fallT = 1; t.fallDx = 1; t.hp = 0;
+    }
+  }
+  setBanner('FIREWOOD', 'chop, split, stock the pile before dark');
+}
+function splitLog(q){
+  CAMP.logs--;
+  const pieces = q > 0.72 ? 3 : q > 0.34 ? 2 : 1;
+  CAMP.wood += pieces; G.woodTotal += pieces;
+  SFX.chop();
+  burst(CAMP.stump.x, CAMP.stump.y-6, 7, ['#c9a86a','#8a6238'], 60, 0.4, 2);
+  addPopup(CAMP.stump.x, CAMP.stump.y-28, pieces===3 ? 'CLEAN SPLIT! +3' : `+${pieces} FIREWOOD`, pieces===3 ? '#b7f0a0' : '#ffe9b0');
+  updateHUD();
+}
+function updateCamp(dt){
+  const inp = moveHunter(dt);
+  CAMP.chopAnim = Math.max(0, CAMP.chopAnim - dt);
+  for (const t of trees){
+    if (t.shakeT>0) t.shakeT -= dt;
+    if (t.felled && t.fallT<1) t.fallT = Math.min(1, t.fallT + dt*1.6);
+  }
+  const firePress = inp.aPressed || fireLatch; fireLatch = false;
+  if (CAMP.phase==='chop'){
+    if (CAMP.swing){
+      CAMP.swing.t += dt / 0.85;
+      if (CAMP.swing.t >= 1){ splitLog(0.05); CAMP.swing = null; } // never swung — weak split
+    }
+    if (firePress){
+      CAMP.chopAnim = 0.28;
+      const nearStump = dist2(hunter.x,hunter.y,CAMP.stump.x,CAMP.stump.y) < 46*46;
+      if (nearStump && CAMP.logs>0){
+        if (!CAMP.swing){ CAMP.swing = { t: 0 }; SFX.click(); }
+        else { const q = 1 - Math.abs(CAMP.swing.t - 0.5)*2; splitLog(q); CAMP.swing = null; }
+      } else {
+        let best=null, bd=54*54;
+        for (const t of trees){ if (t.felled) continue; const d=dist2(hunter.x,hunter.y,t.x,t.y+3); if (d<bd){ bd=d; best=t; } }
+        if (best){
+          if (best.hp==null) best.hp = best.r>38 ? 4 : 3;
+          best.hp--; best.shakeT = 0.35;
+          SFX.chop();
+          burst(best.x, best.y-6, 6, ['#c9a86a','#8a6238','#e8d189'], 60, 0.4, 2);
+          if (best.hp<=0){
+            best.felled = true; best.fallT = 0; best.fallDx = hunter.x < best.x ? 1 : -1;
+            CAMP.logs += 2;
+            SFX.thud(); G.shake = Math.max(G.shake, 4);
+            burst(best.x, best.y, 16, ['#caa14a','#c4703a','#969c60','#8a6524'], 90, 0.7, 2.6);
+            addPopup(best.x, best.y-32, '+2 LOGS', '#ffe9b0');
+            updateHUD();
+          }
+        }
+      }
+    }
+    if (LEG.t >= 55){
+      CAMP.phase='night'; CAMP.nt = 0; CAMP.fire = 1.0; CAMP.wolves = []; CAMP.wolfT = 3.5;
+      setBanner('NIGHT WATCH', 'keep the fire alive till dawn');
+      setFireLabel('STOKE');
+    }
+  } else {
+    CAMP.nt += dt;
+    CAMP.fire = Math.max(0, CAMP.fire - dt/52);
+    if (firePress){
+      const nearPit = dist2(hunter.x,hunter.y,CAMP.pit.x,CAMP.pit.y) < 58*58;
+      if (nearPit && CAMP.wood>0 && CAMP.fire < 1.12){
+        CAMP.wood--; CAMP.fire = Math.min(1.15, CAMP.fire + 0.36);
+        SFX.feed();
+        burst(CAMP.pit.x, CAMP.pit.y-4, 10, ['#ffb347','#ff7847','#ffe9a8'], 70, 0.5, 2.2);
+        updateHUD();
+      } else if (!nearPit){
+        G.flash = 1; G.shake = Math.max(G.shake, 2.2); SFX.shot();
+        for (const w of CAMP.wolves){
+          if (w.state==='flee') continue;
+          const d = Math.hypot(w.x-hunter.x, w.y-hunter.y);
+          let da = Math.atan2(w.y-hunter.y, w.x-hunter.x) - hunter.face;
+          while (da>Math.PI) da-=2*Math.PI; while (da<-Math.PI) da+=2*Math.PI;
+          if (d < 280 && Math.abs(da) < 0.7){ w.state='flee'; SFX.yelp(); addPopup(w.x, w.y-16, 'SCARED OFF!', '#ffd76a'); }
+        }
+      }
+    }
+    CAMP.wolfT -= dt;
+    if (CAMP.wolfT<=0 && CAMP.wolves.filter(w=>w.state!=='flee').length < 4){
+      CAMP.wolfT = rr(5.5, 9);
+      const a = rr(0, 6.283);
+      CAMP.wolves.push({ x: clamp(CAMP.pit.x + Math.cos(a)*330, 20, VW-20), y: clamp(CAMP.pit.y + Math.sin(a)*330, 20, VH-20), state:'creep', phase: rr(0,9) });
+    }
+    const lightR = 55 + CAMP.fire*200;
+    for (let i=CAMP.wolves.length-1;i>=0;i--){
+      const w = CAMP.wolves[i]; w.phase += dt*7;
+      const d = Math.hypot(w.x-CAMP.pit.x, w.y-CAMP.pit.y) || 1;
+      if (w.state==='flee'){
+        w.x += (w.x-CAMP.pit.x)/d * 150 * dt; w.y += (w.y-CAMP.pit.y)/d * 150 * dt;
+        if (d > 430) CAMP.wolves.splice(i,1);
+        continue;
+      }
+      const sp = lightR < 130 ? 46 : lightR < 210 ? 24 : 0;
+      if (sp>0){ w.x += (CAMP.pit.x-w.x)/d*sp*dt; w.y += (CAMP.pit.y-w.y)/d*sp*dt; }
+      if (d < 34){
+        loseFood(12, 'WOLF!', CAMP.pit.x, CAMP.pit.y-32);
+        SFX.growl(); w.state='flee';
+      }
+    }
+    if (CAMP.nt >= 70){
+      if (CAMP.wood>0){
+        const bonus = CAMP.wood * 2;
+        G.banked += bonus; CAMP.wood = 0;
+        addPopup(CAMP.pit.x, CAMP.pit.y-46, `+${bonus} lb — LEFTOVER WOOD`, '#b7f0a0');
+      }
+      nextLeg(); return;
+    }
+  }
+  updateHUD();
+}
+function drawOxRest(g, x, y){
+  g.save(); g.translate(x, y);
+  g.fillStyle='rgba(74,70,102,0.25)'; g.beginPath(); g.ellipse(3,5,19,8,0.2,0,6.29); g.fill();
+  g.fillStyle='#6e5136'; g.beginPath(); g.ellipse(0,0,17,9.5,0,0,6.29); g.fill(); // body, legs tucked under
+  g.fillStyle='#5d4430'; g.beginPath(); g.ellipse(-3,-3,8,5.5,0,0,6.29); g.fill(); // hump
+  g.fillStyle='#77603f'; g.beginPath(); g.ellipse(-16,3,6,4.6,0.4,0,6.29); g.fill(); // head down, resting
+  g.fillStyle='#a8895e'; g.beginPath(); g.ellipse(-20,4.5,3,2.2,0.4,0,6.29); g.fill();
+  g.strokeStyle='#e6dcc4'; g.lineWidth=1.8; g.lineCap='round';
+  g.beginPath(); g.moveTo(-13,0); g.quadraticCurveTo(-17,-2,-18,-4.5); g.stroke();
+  g.restore();
+}
+function drawCampProps(g){
+  const P = CAMP.pit, S = CAMP.stump;
+  // camp clutter (target): crates + a barrel by the pit, oxen resting
+  g.fillStyle='#8a6238'; g.fillRect(P.x-46, P.y+8, 11, 9); g.fillRect(P.x-33, P.y+12, 9, 8);
+  g.strokeStyle='rgba(52,34,14,0.6)'; g.lineWidth=1;
+  g.strokeRect(P.x-46, P.y+8, 11, 9); g.strokeRect(P.x-33, P.y+12, 9, 8);
+  g.fillStyle='#6e4f2a'; g.beginPath(); g.ellipse(P.x-24, P.y+16, 5, 6.5, 0, 0, 6.29); g.fill();
+  g.fillStyle='#8a6238'; g.beginPath(); g.ellipse(P.x-24, P.y+11, 5, 2.6, 0, 0, 6.29); g.fill();
+  drawOxRest(g, wagon.x+58, wagon.y+2);
+  drawOxRest(g, wagon.x+64, wagon.y+34);
+  // splitting stump with the next log waiting on it
+  g.fillStyle='#8a6238'; g.beginPath(); g.ellipse(S.x, S.y, 11, 8, 0, 0, 6.29); g.fill();
+  g.fillStyle='#d8b57c'; g.beginPath(); g.ellipse(S.x, S.y-2, 10, 6.6, 0, 0, 6.29); g.fill();
+  if (CAMP.logs>0){ g.fillStyle='#a4763f'; g.beginPath(); g.ellipse(S.x, S.y-7, 8.4, 4.6, 0, 0, 6.29); g.fill(); }
+  if (CAMP.swing){ // the timing needle: sweep, sweet spot in the middle
+    const t = CAMP.swing.t, bx = S.x-26, by = S.y-30;
+    g.fillStyle='rgba(20,12,4,0.72)'; g.fillRect(bx, by, 52, 7);
+    g.fillStyle='#b7f0a0'; g.fillRect(bx + 52*0.36, by, 52*0.28, 7);
+    g.fillStyle='#ffe9b0'; g.fillRect(bx + 52*clamp(t,0,1) - 1.5, by-2, 3, 11);
+  }
+  // fire pit: stone ring + logs
+  g.fillStyle='#5d6066';
+  for (let i=0;i<8;i++){ const a=i/8*6.283; g.beginPath(); g.arc(P.x+Math.cos(a)*13, P.y+Math.sin(a)*9, 3.1, 0, 6.29); g.fill(); }
+  g.strokeStyle='#7d5a33'; g.lineWidth=3.4; g.lineCap='round';
+  g.beginPath(); g.moveTo(P.x-8, P.y+3); g.lineTo(P.x+8, P.y-3); g.stroke();
+  g.beginPath(); g.moveTo(P.x-8, P.y-3); g.lineTo(P.x+8, P.y+3); g.stroke();
+  if (CAMP.phase==='night'){
+    const fl = CAMP.fire * (0.85 + 0.15*Math.sin(G.time*11) + 0.08*Math.sin(G.time*23));
+    if (CAMP.fire>0.02){
+      g.fillStyle='#ff7847'; g.beginPath(); g.ellipse(P.x, P.y-3*fl, 6.5*fl+1, 8.5*fl+1, 0, 0, 6.29); g.fill();
+      g.fillStyle='#ffb347'; g.beginPath(); g.ellipse(P.x, P.y-2*fl, 4*fl+0.6, 5.6*fl+0.6, 0, 0, 6.29); g.fill();
+      g.fillStyle='#ffe9a8'; g.beginPath(); g.ellipse(P.x, P.y-1*fl, 2*fl+0.4, 3*fl+0.4, 0, 0, 6.29); g.fill();
+    }
+  }
+  // the wood pile by the pit (what Phase B burns)
+  const n = Math.min(CAMP.wood, 9);
+  g.fillStyle='#a4763f';
+  for (let i=0;i<n;i++){
+    const px = P.x + 30 + (i%3)*11, py = P.y + 12 - ((i/3)|0)*6;
+    g.beginPath(); g.ellipse(px, py, 6.4, 3.6, 0, 0, 6.29); g.fill();
+  }
+  g.font='bold 11px ui-monospace,monospace'; g.textAlign='center';
+  g.fillStyle='rgba(30,16,0,0.75)'; g.fillText(`wood ${CAMP.wood} · logs ${CAMP.logs}`, P.x+1, P.y+31);
+  g.fillStyle='#ffe9b0'; g.fillText(`wood ${CAMP.wood} · logs ${CAMP.logs}`, P.x, P.y+30);
+}
+function drawChopAxe(g){
+  g.save(); g.translate(hunter.x, hunter.y);
+  g.rotate(hunter.face + Math.PI/2);
+  const sw = Math.sin((0.28 - CAMP.chopAnim)/0.28 * Math.PI);
+  g.rotate(-0.7 + sw*1.15);
+  g.strokeStyle='#8a6238'; g.lineWidth=2.4;
+  g.beginPath(); g.moveTo(3, -4); g.lineTo(3, -17); g.stroke();
+  g.fillStyle='#b9bec6'; g.beginPath();
+  g.moveTo(3, -17); g.lineTo(9.5, -14.5); g.lineTo(9.5, -10.5); g.lineTo(3, -12); g.closePath(); g.fill();
+  g.restore();
+}
+function drawFelledLog(g, t){
+  g.save(); g.translate(t.x, t.y+2); g.scale(t.fallDx||1, 1);
+  g.fillStyle='rgba(74,70,102,0.25)';
+  g.beginPath(); g.ellipse(16, 4, 26, 6, 0, 0, 6.29); g.fill();
+  g.fillStyle='#7d5a33'; g.fillRect(-3, -3.4, 34, 6.8);
+  g.fillStyle='#d8b57c'; g.beginPath(); g.ellipse(-3, 0, 3.4, 3.4, 0, 0, 6.29); g.fill();
+  const rng = mulberry(t.seed);
+  for (let i=0;i<5;i++){
+    const bx = 26 + rng()*22, by = -4 + rng()*10, br = 6 + rng()*7;
+    g.fillStyle = t.fam.shades[(rng()*t.fam.shades.length)|0];
+    g.beginPath(); g.arc(bx, by, br, 0, 6.29); g.fill();
+  }
+  g.restore();
+}
+function drawWolfS(g, x, y, w, alpha){
+  g.save(); g.translate(x, y); g.globalAlpha = alpha;
+  const look = Math.atan2(CAMP.pit.y - w.y, CAMP.pit.x - w.x);
+  g.rotate(look + Math.PI/2);
+  const run = Math.sin(w.phase);
+  g.fillStyle='#3a3f4a';
+  g.fillRect(-6 + run*2.4, 2, 3.2, 7); g.fillRect(3 - run*2.4, 2, 3.2, 7);
+  g.fillStyle='#565d6b'; g.beginPath(); g.ellipse(0, 0, 6.4, 10.5, 0, 0, 6.29); g.fill();
+  g.beginPath(); g.ellipse(0, -11.5, 4.6, 5.4, 0, 0, 6.29); g.fill();
+  g.beginPath(); g.moveTo(-4.4,-14.5); g.lineTo(-2,-10.5); g.lineTo(-0.6,-14); g.closePath(); g.fill();
+  g.beginPath(); g.moveTo(4.4,-14.5); g.lineTo(2,-10.5); g.lineTo(0.6,-14); g.closePath(); g.fill();
+  g.strokeStyle='#454b58'; g.lineWidth=2.6;
+  g.beginPath(); g.moveTo(0, 10); g.quadraticCurveTo(3, 16, 6, 18); g.stroke();
+  g.restore();
+}
+function drawCampNight(sunT){
+  if (!CAMP || CAMP.phase!=='night') return;
+  const g = sctx;
+  const px = CAMP.pit.x - cam.x, py = CAMP.pit.y - cam.y;
+  const dawn = clamp((CAMP.nt - 58)/12, 0, 1);
+  const dark = 0.93 - dawn*0.55;
+  const lightR = 55 + CAMP.fire*200;
+  const gr = g.createRadialGradient(px, py, lightR*0.25, px, py, lightR*1.5);
+  gr.addColorStop(0, `rgba(7,9,30,${dark*0.12})`);
+  gr.addColorStop(0.55, `rgba(7,9,30,${dark*0.62})`);
+  gr.addColorStop(1, `rgba(7,9,30,${dark})`);
+  g.fillStyle = gr; g.fillRect(0,0,scene.width,scene.height);
+  const flick = 0.85 + 0.15*Math.sin(G.time*11);
+  const fg = g.createRadialGradient(px, py, 0, px, py, lightR*0.85);
+  fg.addColorStop(0, `rgba(255,170,70,${0.34*flick*Math.max(0.2,CAMP.fire)})`);
+  fg.addColorStop(1, 'rgba(255,140,50,0)');
+  g.fillStyle = fg; g.fillRect(px-lightR, py-lightR, lightR*2, lightR*2);
+  // wolves: bodies where the firelight reaches, eyes always glowing
+  for (const w of CAMP.wolves){
+    const wx = w.x - cam.x, wy = w.y - cam.y;
+    const d = Math.hypot(w.x-CAMP.pit.x, w.y-CAMP.pit.y);
+    if (d < lightR*1.6) drawWolfS(g, wx, wy, w, clamp(1.5 - d/(lightR*1.5), 0.14, 0.9));
+    const look = Math.atan2(CAMP.pit.y-w.y, CAMP.pit.x-w.x);
+    const ex = Math.cos(look+Math.PI/2)*3.2, ey = Math.sin(look+Math.PI/2)*3.2;
+    g.fillStyle = '#ffca6a';
+    g.beginPath(); g.arc(wx+ex, wy+ey, 1.7, 0, 6.29); g.fill();
+    g.beginPath(); g.arc(wx-ex, wy-ey, 1.7, 0, 6.29); g.fill();
+  }
+}
+
+
+/* ---------------- LEG 5: FISHING ----------------
+   Cast with FIRE, wait for the dip, strike the instant it goes
+   under — then reel with hold/release against the fish's runs:
+   reel when it's calm, ease off when it runs or the line snaps. */
+function startFishLeg(){
+  cam.x = 0; cam.y = 0;
+  FISH = { state:'ready', hy: cam.vh*0.5, power: 0.7, aimY: 0, bobber: null, flyT: 0,
+           from: null, to: null, waitT: 0, biteWin: 0, fish: null, progress: 0, tension: 0,
+           running: false, runT: 0, ripples: [], bankTrees: [], bait: 12, school: [] };
+  for (let i=0;i<6;i++) FISH.school.push({ x: rr(50, fishBankX()-70), y: rr(70, cam.vh-70), ph: rr(0,9), sp: rr(4,9) });
+  for (let i=0;i<6;i++){ const pn = Math.random()<0.35; FISH.bankTrees.push({ x: rr(fishBankX()+30, cam.vw-26), y: (i+0.5)*cam.vh/6 + rr(-30,30), r: rr(28,46), fam: pn?PINE_FAM:pick(TREE_FAMS), pine: pn, seed:(Math.random()*1e9)|0 }); }
+  animals = []; meats = [];
+  setBanner('FISHING', 'feel for the dip — then mind the tension');
+}
+function fishBankX(){ return cam.vw*0.66; } // water LEFT, bank RIGHT (target layout)
+function updateFish(dt){
+  const inp = touch.getInput();
+  const bx = fishBankX();
+  for (let i=FISH.ripples.length-1;i>=0;i--){ const r=FISH.ripples[i]; r.t+=dt; if (r.t>0.9) FISH.ripples.splice(i,1); }
+  hunter.x = bx + 16; hunter.y = FISH.hy; hunter.face = Math.PI; hunter.moving = false;
+  for (const s of FISH.school){ s.ph += dt*0.7; s.y += s.sp*dt; s.x += Math.sin(s.ph)*7*dt; if (s.y > cam.vh+30){ s.y = -30; s.x = rr(50, bx-70); } }
+  if (FISH.state==='ready' && FISH.bait<=0){ addPopup(bx-70, FISH.hy-34, 'OUT OF BAIT', '#ffb27a'); nextLeg(); return; }
+  const press = inp.aPressed || fireLatch; fireLatch = false;
+  if (FISH.state==='ready'){
+    FISH.hy = clamp(FISH.hy + inp.y * 165 * dt, 90, cam.vh - 90);
+    FISH.power = clamp(FISH.power + inp.x * 0.9 * dt, 0.25, 1);
+    FISH.aimY = inp.y * 60;
+    if (press){
+      FISH.bait--;
+      FISH.from = { x: bx - 36, y: FISH.hy - 32 };
+      FISH.to = { x: bx - 105 - FISH.power*185, y: FISH.hy + FISH.aimY };
+      FISH.flyT = 0; FISH.state = 'fly';
+      SFX.click();
+    }
+  } else if (FISH.state==='fly'){
+    FISH.flyT += dt / 0.55;
+    const p = Math.min(1, FISH.flyT);
+    FISH.bobber = { x: FISH.from.x + (FISH.to.x-FISH.from.x)*p,
+                    y: FISH.from.y + (FISH.to.y-FISH.from.y)*p - Math.sin(p*Math.PI)*46 };
+    if (p>=1){
+      FISH.state = 'wait'; FISH.waitT = rr(1.4, 3.6);
+      SFX.plip(); FISH.ripples.push({ x:FISH.bobber.x, y:FISH.bobber.y, t:0 });
+    }
+  } else if (FISH.state==='wait'){
+    FISH.bobber.y += 7*dt; FISH.bobber.x += Math.sin(G.time*0.7)*3*dt;
+    if (press){ // struck too soon — it spits the hook
+      FISH.state='ready'; FISH.bobber=null; SFX.plip();
+      addPopup(bx-60, FISH.hy-30, 'TOO SOON!', '#ffb27a');
+    } else {
+      FISH.waitT -= dt;
+      if (FISH.waitT<=0){ FISH.state='bite'; FISH.biteWin = 0.5; SFX.plip(); FISH.ripples.push({ x:FISH.bobber.x, y:FISH.bobber.y, t:0 }); }
+    }
+  } else if (FISH.state==='bite'){
+    if (press){
+      const r = Math.random();
+      FISH.fish = r<0.35 ? {name:'BLUEGILL', lbs:2, str:0.5} : r<0.65 ? {name:'PANFISH', lbs:5, str:0.7}
+        : r<0.85 ? {name:'TROUT', lbs:9, str:0.95} : r<0.97 ? {name:'BASS', lbs:16, str:1.2}
+        : {name:'OLD MAN RIVER', lbs:30, str:1.55};
+      FISH.state='fight'; FISH.progress=0.08; FISH.tension=0.25; FISH.running=false; FISH.runT=rr(0.9,1.6);
+      SFX.splash();
+    } else {
+      FISH.biteWin -= dt;
+      if (FISH.biteWin<=0){
+        FISH.state='wait'; FISH.waitT = rr(1.8, 3.2);
+        addPopup(FISH.bobber.x, FISH.bobber.y-18, 'IT GOT AWAY…', '#ffb27a');
+      }
+    }
+  } else if (FISH.state==='fight'){
+    const f = FISH.fish;
+    FISH.runT -= dt;
+    if (FISH.runT<=0){
+      FISH.running = !FISH.running;
+      FISH.runT = FISH.running ? rr(0.6,1.3) : rr(1.0,2.0);
+      if (FISH.running){ SFX.plip(); FISH.ripples.push({ x:FISH.bobber.x, y:FISH.bobber.y, t:0 }); }
+    }
+    const reeling = !!inp.a;
+    if (FISH.running){
+      FISH.tension += (reeling ? 0.62 : 0.10) * f.str * dt;
+      FISH.progress -= (reeling ? 0.01 : 0.055) * dt;
+      if (Math.random()<dt*3) burst(FISH.bobber.x + rr(-8,8), FISH.bobber.y, 2, ['#dff2f8','#a8c8d8'], 40, 0.3, 1.8);
+    } else if (reeling){
+      FISH.progress += 0.20 * dt; FISH.tension += 0.13 * f.str * dt;
+    } else {
+      FISH.tension -= 0.55 * dt; FISH.progress -= 0.028 * dt;
+    }
+    FISH.tension = clamp(FISH.tension, 0, 1.2); FISH.progress = clamp(FISH.progress, 0, 1);
+    if (FISH.tension >= 1){
+      SFX.snap();
+      addPopup(bx-80, FISH.hy-30, 'LINE SNAPPED!', '#ffb27a');
+      FISH.state='ready'; FISH.bobber=null; FISH.fish=null;
+    } else if (FISH.progress >= 1){
+      G.fishCaught++; G.fishLbs += f.lbs; G.banked += f.lbs;
+      addPopup(bx-40, FISH.hy-30, `+${f.lbs} lb — ${f.name}!`, '#b7f0a0');
+      SFX.bank();
+      burst(bx-16, FISH.hy-6, 12, ['#dff2f8','#a8c8d8','#ffffff'], 80, 0.5, 2.2);
+      FISH.state='ready'; FISH.bobber=null; FISH.fish=null;
+      updateHUD();
+    }
+  }
+  if (LEG.t >= 70){ nextLeg(); }
+}
+function drawFishScene(sunT){
+  const g = sctx, W = cam.vw, H = cam.vh, bx = fishBankX();
+  // the river, LEFT side — bright blue with fish moving under it
+  g.fillStyle = '#3d8bc4'; g.fillRect(0, 0, bx, H);
+  g.strokeStyle='rgba(224,242,252,0.4)'; g.lineWidth=2.2; g.lineCap='round';
+  for (let i=0;i<30;i++){
+    const sx = 24 + ((i*197.3) % (bx-48));
+    const sy = ((i*251.7 + G.time*26) % (H+50)) - 25;
+    g.beginPath(); g.moveTo(sx, sy); g.lineTo(sx+3, sy + 20 + (i%4)*8); g.stroke();
+  }
+  g.fillStyle='rgba(70,110,90,0.5)'; // lily pads
+  for (let i=0;i<5;i++){
+    const px = 50 + ((i*281.7) % (bx-110)), py = ((i*331.3) % (H-120)) + 60;
+    g.beginPath(); g.ellipse(px, py, 13, 6, i*1.3, 0, 6.29); g.fill();
+  }
+  // ambient fish silhouettes — readable under the surface (target)
+  for (const s of FISH.school){
+    g.fillStyle='rgba(23,52,74,0.48)';
+    g.save(); g.translate(s.x, s.y); g.rotate(Math.PI/2 + Math.sin(s.ph)*0.3);
+    g.beginPath(); g.ellipse(0, 0, 4.6, 11, 0, 0, 6.29); g.fill();
+    g.beginPath(); g.moveTo(0, 10); g.lineTo(-4.4, 15.5); g.lineTo(4.4, 15.5); g.closePath(); g.fill();
+    g.restore();
+  }
+  // the bank, RIGHT side
+  g.fillStyle='#c9a368'; g.fillRect(bx, 0, W-bx, H);
+  g.fillStyle='#a87f47'; g.fillRect(bx, 0, 7, H); // wet edge
+  g.fillStyle='#b78f52'; g.fillRect(bx+7, 0, 12, H);
+  g.strokeStyle='#8b8a55'; g.lineWidth=1.2;
+  for (let i=0;i<22;i++){
+    const gx = bx + 14 + (i*53.7) % (W-bx-16), gy = (i*181.3) % H;
+    g.beginPath(); g.moveTo(gx,gy); g.lineTo(gx-1.6,gy-3.4); g.moveTo(gx,gy); g.lineTo(gx+1.8,gy-3); g.stroke();
+  }
+  for (const t of FISH.bankTrees){
+    g.fillStyle='rgba(74,70,102,0.30)';
+    g.beginPath(); g.ellipse(t.x+SUN.x*t.r, t.y+SUN.y*t.r, t.r*1.15, t.r*0.8, 0.3, 0, 6.29); g.fill();
+    drawCanopy(g, t, 0);
+  }
+  // the wagon and ox team parked behind the fisherman (target)
+  drawOx(g, bx+58, 148, 0.5); drawOx(g, bx+94, 158, 2.9);
+  wagon.x = bx + 138; wagon.y = 176;
+  drawWagon(g);
+  // cast target while ready
+  if (FISH.state==='ready'){
+    const tx = bx - 105 - FISH.power*185, ty = FISH.hy + FISH.aimY;
+    g.strokeStyle='rgba(255,243,208,0.55)'; g.lineWidth=1.6;
+    g.beginPath(); g.ellipse(tx, ty, 12, 6, 0, 0, 6.29); g.stroke();
+  }
+  // the fish: a shadow that sidles up before the bite, fights during the reel
+  if (FISH.state==='wait' && FISH.waitT<0.9 && FISH.bobber){
+    g.fillStyle='rgba(24,44,54,0.5)';
+    g.beginPath(); g.ellipse(FISH.bobber.x+17, FISH.bobber.y+12, 11, 4.6, 0.3, 0, 6.29); g.fill();
+  }
+  if (FISH.state==='fight' && FISH.bobber && FISH.fish){
+    const fx = FISH.bobber.x + (bx-8 - FISH.bobber.x) * FISH.progress;
+    const fy = FISH.bobber.y + (FISH.hy - FISH.bobber.y) * FISH.progress + (FISH.running ? Math.sin(G.time*17)*4 : Math.sin(G.time*5)*1.6);
+    const fs = 6 + FISH.fish.lbs*0.55;
+    g.fillStyle='rgba(24,44,54,0.55)';
+    g.beginPath(); g.ellipse(fx, fy, fs, fs*0.42, 0, 0, 6.29); g.fill();
+    g.beginPath(); g.moveTo(fx+fs, fy); g.lineTo(fx+fs+6, fy-3.6); g.lineTo(fx+fs+6, fy+3.6); g.closePath(); g.fill();
+  }
+  // the hunter on the bank + his rod
+  hunter.x = bx + 16; hunter.y = FISH.hy;
+  drawHunter(g, sunT);
+  const tipX = bx - 36, tipY = FISH.hy - 32;
+  g.strokeStyle='#6e4f2a'; g.lineWidth=2.2;
+  g.beginPath(); g.moveTo(bx + 10, FISH.hy - 12); g.lineTo(tipX, tipY); g.stroke();
+  if (FISH.bobber){
+    g.strokeStyle='rgba(240,244,246,0.75)'; g.lineWidth=1;
+    g.beginPath(); g.moveTo(tipX, tipY);
+    g.quadraticCurveTo((tipX+FISH.bobber.x)/2, Math.min(tipY, FISH.bobber.y) + 14, FISH.bobber.x, FISH.bobber.y);
+    g.stroke();
+    for (const r of FISH.ripples){
+      g.strokeStyle=`rgba(230,246,250,${0.7*(1 - r.t/0.9)})`; g.lineWidth=1.6;
+      g.beginPath(); g.ellipse(r.x, r.y, 4 + r.t*24, (4 + r.t*24)*0.5, 0, 0, 6.29); g.stroke();
+    }
+    const sunk = FISH.state==='bite';
+    g.fillStyle='#e8e4da'; g.beginPath(); g.arc(FISH.bobber.x, FISH.bobber.y + (sunk?2.4:0), 3.4, 0, 6.29); g.fill();
+    g.fillStyle='#c23b2a'; g.beginPath(); g.arc(FISH.bobber.x, FISH.bobber.y - 1 + (sunk?2.4:0), 3.4, Math.PI, 6.29); g.fill();
+    if (sunk){
+      g.font='bold 17px Georgia,serif'; g.textAlign='center';
+      g.fillStyle='#ffe9b0'; g.fillText('!', FISH.bobber.x, FISH.bobber.y - 12);
+    }
+  }
+  // tension / progress chips while fighting
+  if (FISH.state==='fight'){
+    const cx = W/2, bw = 190;
+    g.fillStyle='rgba(20,12,4,0.72)'; g.fillRect(cx-bw/2, 118, bw, 26);
+    g.fillStyle = FISH.tension>0.75 ? '#ff7847' : FISH.tension>0.45 ? '#ffb347' : '#7ec850';
+    g.fillRect(cx-bw/2+3, 121, (bw-6)*clamp(FISH.tension,0,1), 8);
+    g.fillStyle='#b7f0a0'; g.fillRect(cx-bw/2+3, 133, (bw-6)*FISH.progress, 7);
+    g.font='bold 10px ui-monospace,monospace'; g.textAlign='center';
+    g.fillStyle='#ffe9b0'; g.fillText(FISH.running ? 'IT RUNS — EASE OFF!' : 'REEL! (HOLD FIRE)', cx, 158);
+  }
+}
+
+/* ---------------- camera ---------------- *//* ---------------- camera ---------------- *//* ---------------- camera ---------------- *//* ---------------- camera ---------------- *//* ---------------- camera ---------------- */
 function camTarget(){
   const la=48; // lookahead toward facing — you see where you're headed, not just where you stand
   return { x: hunter.x + Math.cos(hunter.face)*la - cam.vw/2, y: hunter.y + Math.sin(hunter.face)*la - cam.vh/2 };
@@ -1054,10 +2120,12 @@ requestAnimationFrame(frame);
 /* test hooks (used by the headless play-evidence harness) */
 window.__dbg = { G, hunter, SPECIES, cam,
   get animals(){ return animals; }, get meats(){ return meats; }, get trees(){ return trees; },
+  get LEG(){ return LEG; }, get RIV(){ return RIV; }, get WGN(){ return WGN; },
+  get CAMP(){ return CAMP; }, get FISH(){ return FISH; },
   view:()=>({ x:cam.x, y:cam.y, w:cam.vw, h:cam.vh }), world:()=>({ w:VW, h:VH }),
-  spawn:(t)=>spawnAnimal(t), fire:()=>fire(),
+  spawn:(t)=>spawnAnimal(t), fire:()=>fire(), goLeg:(n)=>goLeg(n), nextLeg:()=>nextLeg(),
   wagonPos:()=>({x:wagon.x,y:wagon.y}), bankPos:()=>({x:bankPt.x,y:bankPt.y}),
-  setTimeLeft:(s)=>{ G.timeLeft=s; }, sunT:()=>clamp(1-G.timeLeft/180,0,1) };
+  setTimeLeft:(s)=>{ G.timeLeft=s; }, sunT:()=>clamp(1-G.timeLeft/JOURNEY_LEN,0,1) };
 </script>
 </body>
 </html>
