@@ -951,12 +951,25 @@ function updatePiles(dt) {
         p.stress = clamp(p.surround / K.ruin, 0, 1);
       }
     } else {
-      // not perched: a genuinely huge crowd stuck massing at a structure
-      // (ring at 85%+ of need — the horde ringing a house while it chases
-      // the hero past it) still besieges it, at a slower 0.3x pressure —
-      // over a long endless run the park itself takes damage
+      // not perched. THE MAXED-PILE FUSE (rework 6, after the L9 siege
+      // test): once the pile is at the roof, the climbers are ON the
+      // structure tearing at it — the collapse timer keeps accruing at
+      // 0.3x whenever at least half a ring of horde is still around it,
+      // perch or no perch. A bail-and-lap defense therefore can't reset
+      // the clock forever at high levels (measured: a disciplined bot
+      // held a house through L9–L13 with stress capped at 0.50). The
+      // counterplay still works, it's just honest now: thin the crowd
+      // below half a ring (fuse stops, timer drains) or draw the fight
+      // away until the pile itself settles below 0.95.
       const fill = crowd / K.need;
-      if (fill >= 0.85) {
+      if (p.pile >= 0.95 && crowd >= K.need * 0.5) {
+        p.surround = Math.min(K.ruin, p.surround + dt * 0.3);
+        p.stress = clamp(p.surround / K.ruin, 0, 1);
+        if (Math.random() < dt * (3 + p.stress * 10)) {
+          burst(p.x + rand(-K.hw, K.hw), p.y + K.hd * rand(0.2, 1), '#8A7A5C', 2);
+        }
+        if (p.surround >= K.ruin) { destroyProp(i); continue; }
+      } else if (fill >= 0.85) {
         p.pile = Math.min(1, p.pile + dt * K.rate * 0.6 * Math.min(fill, 1.5));
         p.surround = Math.min(K.ruin, p.surround + dt * 0.3 * clamp((fill - 0.85) / 0.35, 0, 1));
         p.stress = clamp(p.surround / K.ruin, 0, 1);
@@ -965,7 +978,9 @@ function updatePiles(dt) {
         }
         if (p.surround >= K.ruin) { destroyProp(i); continue; }
       } else {
-        p.pile = Math.max(0, p.pile - dt * 0.08); // corpse piles settle slowly — a fought-over house stays piled
+        // the pile settles only when the crowd around it is genuinely
+        // thin — half a ring or more of horde tramples it back up
+        if (crowd < K.need * 0.5) p.pile = Math.max(0, p.pile - dt * 0.08);
         p.surround = Math.max(0, p.surround - dt * 3);
         p.stress = clamp(p.surround / K.ruin, 0, 1);
       }
