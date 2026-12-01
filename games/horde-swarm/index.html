@@ -52,13 +52,13 @@
   <div id="hpWrap"><div id="hpFill"></div></div>
 </div>
 <div id="banner"></div>
-<div id="hint">LEFT THUMB stick to move · A = dash · weapons fire on their own · climb vans &amp; trailer homes</div>
+<div id="hint">LEFT THUMB stick to move · A = dash · weapons fire on their own · climb vans, trailer homes &amp; the water tower</div>
 
 <div class="panel" id="startPanel">
   <h1>HORDE SWARM<br>SURVIVOR</h1>
   <h2>500+ monsters. One little green hood.</h2>
   <p>Left-thumb stick to kite the swarm — your bolts and orbit blades fire on their own. Tap <b>A</b> to dash. Grab XP gems to level up. Survive to dawn (65s).</p>
-  <p>🪜 <b>New:</b> the fight moves to a <b>trailer park</b> — climb <b>vans and trailer homes</b> for a last stand. The horde can't reach you up there… until the pile climbs to the roof.</p>
+  <p>🪜 <b>New:</b> the fight moves to a <b>trailer park</b> — climb <b>vans, trailer homes, even the water tower</b> for a last stand. The horde can't reach you up there… until the pile climbs to the roof.</p>
   <button class="btn" id="startBtn">TAP TO START</button>
 </div>
 
@@ -99,6 +99,18 @@
    home only), the white ring under the hero is gone, and the arena is now
    a TRAILER PARK — grass lots, dirt roads, trailer homes on gravel pads
    with parked cars + mailboxes, tree line at the world edge.
+   Dec 1 rework 3 (Cherie): 2.5D pass — props get real HEIGHT: roofs ride
+   lift px above the ground footprint over a south side wall (trailers get
+   house siding colors, a door with steps, lit windows, skirting — no more
+   striped boxes); every character gets a tight contact shadow at its
+   feet (the hero's offset shadow made him look airborne); mounting a
+   prop is a 0.45s scramble up the wall with dust, and pile climbers scale
+   the wall face instead of floating beside it.
+   Dec 1 rework 4 (Cherie, from the Monster Survivors reference): the
+   WATER TOWER joins the park — a fixed climbable at lift 90 (3x the
+   trailer), legs + cross-bracing + ladder + a painted tank with a deck
+   the hero stands on. The climb takes ~2.2s up the ladder while the
+   horde masses at the base; it's the park's true last stand.
    ============================================================================ */
 
 // ---------- tiny utils ----------
@@ -186,6 +198,15 @@ function rr(g, x, y, w, h, r) {
   g.beginPath();
   g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r);
   g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath();
+}
+function rotSprite(spr, turns) { // a sprite canvas rotated by turns*90° (vertical variants)
+  const swap = turns % 2 === 1;
+  const c = document.createElement('canvas');
+  c.width = (swap ? spr._h : spr._w) * SS; c.height = (swap ? spr._w : spr._h) * SS;
+  const g = c.getContext('2d');
+  g.translate(c.width / 2, c.height / 2); g.rotate(turns * Math.PI / 2); g.scale(SS, SS);
+  g.drawImage(spr, -spr._w / 2, -spr._h / 2, spr._w, spr._h);
+  c._w = swap ? spr._h : spr._w; c._h = swap ? spr._w : spr._h; return c;
 }
 
 /* Tiny remake cast (Dec 1 beauty pass): miniature echoes of the Vampire
@@ -326,6 +347,12 @@ function drawHood(g, tint) {
 }
 const SPR_PLAYER = makeSprite(38, 38, (g) => drawHood(g, false));
 const SPR_PLAYER_HURT = makeSprite(38, 38, (g) => drawHood(g, true));
+// Soft contact-shadow blob (drawn stretched into an ellipse at a character's feet)
+const SPR_SHADOW = makeSprite(28, 28, (g) => {
+  const gr = g.createRadialGradient(14, 14, 1, 14, 14, 13.5);
+  gr.addColorStop(0, 'rgba(0,0,0,.5)'); gr.addColorStop(0.65, 'rgba(0,0,0,.26)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 28, 28);
+});
 // XP gem
 const SPR_GEM = makeSprite(14, 14, (g) => {
   g.fillStyle = '#38BDF8';
@@ -337,8 +364,8 @@ const SPR_GEM = makeSprite(14, 14, (g) => {
 const VAN_COLORS = ['#3E7CB1', '#C9563C', '#7A8699'];
 function vanSprite(color) {
   return makeSprite(116, 60, (g) => {
-    g.fillStyle = 'rgba(0,0,0,.9)';
-    rr(g, 10, 3, 13, 10, 3); g.fill(); rr(g, 10, 47, 13, 10, 3); g.fill(); rr(g, 93, 3, 13, 10, 3); g.fill(); rr(g, 93, 47, 13, 10, 3); g.fill(); // wheels
+    // body/roof only — wheels are drawn at ground level in the render loop
+    // (2.5D: the roof plane rides lift px above the footprint)
     g.fillStyle = color; rr(g, 4, 8, 108, 44, 9); g.fill(); // long boxy body
     g.fillStyle = 'rgba(255,255,255,.14)'; rr(g, 4, 8, 108, 11, 9); g.fill();
     g.fillStyle = '#22304A'; rr(g, 92, 11, 15, 38, 5); g.fill(); // windshield + cab glass
@@ -355,6 +382,28 @@ function vanSprite(color) {
   });
 }
 const SPR_VANS = VAN_COLORS.map(vanSprite);
+const SPR_VANS_V = SPR_VANS.map(s => rotSprite(s, 1));
+// Van side walls (south face, drawn between the ground footprint and the
+// raised roof): darker body shade, glass band, sliding-door seam.
+const VAN_SHADES = ['#2C5A82', '#96402C', '#5A6472'];
+function vanWall(color, shade, w, pillars) {
+  return makeSprite(w, 25, (g) => {
+    g.fillStyle = shade; g.fillRect(0, 0, w, 25);
+    g.fillStyle = color; g.fillRect(0, 0, w, 3); // top edge catching light
+    g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(0, 3, w, 3); // shadow under the roof edge
+    g.fillStyle = '#1E2A3D'; rr(g, 5, 7, w - 10, 8, 2); g.fill(); // side glass band
+    g.fillStyle = shade;
+    for (let i = 1; i < pillars; i++) g.fillRect(5 + (w - 10) * i / pillars - 1.2, 7, 2.4, 8);
+    g.fillStyle = 'rgba(255,255,255,.16)'; g.fillRect(7, 8.5, w * 0.3, 2);
+    g.strokeStyle = 'rgba(20,16,32,.4)'; g.lineWidth = 1.3; // sliding-door seam
+    g.beginPath(); g.moveTo(w * 0.52, 5); g.lineTo(w * 0.52, 21); g.stroke();
+    g.fillStyle = 'rgba(0,0,0,.38)'; g.fillRect(0, 21, w, 4); // lower trim
+    g.fillStyle = 'rgba(0,0,0,.45)'; // wheel-arch shadows at the base
+    g.beginPath(); g.ellipse(w * 0.14, 25, 8, 4.5, 0, Math.PI, TAU); g.fill();
+    g.beginPath(); g.ellipse(w * 0.86, 25, 8, 4.5, 0, Math.PI, TAU); g.fill();
+  });
+}
+const SPR_VAN_WALLS = VAN_COLORS.map((c, i) => ({ h: vanWall(c, VAN_SHADES[i], 108, 3), v: vanWall(c, VAN_SHADES[i], 44, 1) }));
 // ---- trailer-park scenery sprites (NOT climbable — dressing only) ----
 // Parked car: same top-down vehicle language as the van, car-sized.
 const PARKED_COLORS = ['#8A4B3A', '#4A6B8A', '#9C8A4A', '#6B7A68', '#7A4A62', '#5A6E8C'];
@@ -392,15 +441,122 @@ const SPR_TREE = makeSprite(72, 72, (g) => {
   g.fillStyle = 'rgba(120,190,110,.35)';
   for (const [cx, cy, r] of [[28, 21, 3.4], [41, 23, 2.6]]) { g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill(); }
 });
-const SPR_TRAILER = makeSprite(148, 68, (g) => {
-  g.fillStyle = '#191922'; rr(g, 20, 2, 13, 8, 3); g.fill(); rr(g, 112, 2, 13, 8, 3); g.fill(); rr(g, 20, 58, 13, 8, 3); g.fill(); rr(g, 112, 58, 13, 8, 3); g.fill();
-  g.fillStyle = '#E8E0CC'; rr(g, 4, 6, 140, 56, 7); g.fill();
-  g.fillStyle = '#2A9D8F'; g.fillRect(4, 42, 140, 9); // teal stripe
-  g.fillStyle = '#C94F38'; rr(g, 10, 11, 128, 12, 4); g.fill(); // roof band
-  g.fillStyle = 'rgba(0,0,0,.14)'; g.fillRect(10, 27, 128, 2.4); g.fillRect(10, 33, 128, 2.4);
-  g.fillStyle = '#22304A'; rr(g, 26, 27, 17, 12, 2); g.fill(); rr(g, 96, 27, 17, 12, 2); g.fill(); // windows
-  g.fillStyle = '#7A4A2A'; rr(g, 122, 25, 13, 27, 2); g.fill(); // door
-  g.fillStyle = '#FDE68A'; g.beginPath(); g.arc(128.5, 38, 1.8, 0, TAU); g.fill();
+// ---- trailer homes (2.5D): house siding palette, real roofs, side walls ----
+// The old flat cream box with red/teal racing stripes is gone (Cherie:
+// "hard to tell what they are"). Each lot's trailer gets a muted house
+// color; the roof is a proper metal or shingle roof with a ridge line;
+// the south side wall carries a door with a step, warm-lit windows and
+// skirting, so it reads as a HOME from across the park.
+const TRAILER_TINTS = [
+  { base: '#A8C3CF', shade: '#7E97A3' }, // pale blue
+  { base: '#A9BC9B', shade: '#7E9271' }, // sage
+  { base: '#E6DCC3', shade: '#B3A67F' }, // cream
+  { base: '#D3A6A0', shade: '#A67B74' }, // dusty rose
+  { base: '#B9BCBE', shade: '#8B8F91' }, // light gray
+  { base: '#E3D29B', shade: '#B3A06E' }, // butter
+];
+function trailerRoofSprite(shingle) {
+  return makeSprite(148, 68, (g) => {
+    if (shingle) {
+      g.fillStyle = '#96897A'; rr(g, 2, 2, 144, 64, 6); g.fill();
+      g.fillStyle = 'rgba(0,0,0,.16)';
+      for (let y = 8; y < 64; y += 6) g.fillRect(4, y, 140, 1.6);
+      g.fillStyle = 'rgba(255,255,255,.10)';
+      for (let y = 11; y < 64; y += 6) g.fillRect(4, y, 140, 1.2);
+    } else { // pale metal roof with panel seams
+      g.fillStyle = '#CFC9BE'; rr(g, 2, 2, 144, 64, 6); g.fill();
+      g.fillStyle = 'rgba(255,255,255,.20)'; rr(g, 2, 2, 144, 30, 6); g.fill();
+      g.fillStyle = 'rgba(0,0,0,.10)';
+      for (let x = 18; x < 144; x += 16) g.fillRect(x, 5, 1.6, 58);
+    }
+    g.fillStyle = 'rgba(255,255,255,.4)'; g.fillRect(8, 32, 132, 2); // ridge line
+    g.fillStyle = 'rgba(0,0,0,.22)'; g.fillRect(8, 35, 132, 2.2);
+    g.fillStyle = '#8E887C'; rr(g, 24, 12, 15, 11, 2); g.fill(); // AC box
+    g.strokeStyle = 'rgba(20,16,32,.4)'; g.lineWidth = 1.3; rr(g, 24, 12, 15, 11, 2); g.stroke();
+    g.fillStyle = '#5A564E'; g.fillRect(118, 42, 4.5, 4.5); // vent pipe
+    g.fillStyle = '#3E3B35'; g.fillRect(116.5, 40.5, 7.5, 3);
+    g.fillStyle = '#33505E'; rr(g, 96, 10, 16, 11, 2); g.fill(); // skylight
+    g.fillStyle = 'rgba(255,255,255,.35)'; rr(g, 98, 11.5, 6, 3, 1.5); g.fill();
+    g.strokeStyle = 'rgba(20,16,32,.45)'; g.lineWidth = 2; rr(g, 2, 2, 144, 64, 6); g.stroke(); // roof edge
+    g.fillStyle = 'rgba(0,0,0,.16)'; g.fillRect(4, 60, 140, 5); // south edge thickness
+  });
+}
+const SPR_TRAILER_ROOFS = [trailerRoofSprite(false), trailerRoofSprite(true)];
+const SPR_TRAILER_ROOFS_V = SPR_TRAILER_ROOFS.map(s => rotSprite(s, 1));
+function trailerWallBase(g, tint, w) {
+  g.fillStyle = tint.shade; g.fillRect(0, 0, w, 30);
+  g.fillStyle = tint.base; g.fillRect(0, 0, w, 3); // top plate catching light
+  g.fillStyle = 'rgba(0,0,0,.14)'; // horizontal siding seams
+  for (let y = 6; y < 24; y += 5) g.fillRect(0, y, w, 1.1);
+  g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, 0, w, 4); // shadow under the roof overhang
+}
+function trailerSkirt(g, w) {
+  g.fillStyle = 'rgba(0,0,0,.34)'; g.fillRect(0, 23.5, w, 6.5); // skirting at the base
+  g.fillStyle = 'rgba(255,255,255,.07)';
+  for (let x = 6; x < w; x += 9) g.fillRect(x, 24, 1.2, 5.5);
+}
+function trailerWindow(g, wx) {
+  g.fillStyle = '#FFD98A'; rr(g, wx, 7, 17, 11, 1.5); g.fill(); // warm light inside
+  g.strokeStyle = '#37302A'; g.lineWidth = 1.6; rr(g, wx, 7, 17, 11, 1.5); g.stroke();
+  g.fillStyle = 'rgba(55,48,42,.75)'; g.fillRect(wx + 7.8, 7, 1.4, 11); g.fillRect(wx, 12, 17, 1.3); // mullions
+}
+function trailerDoor(g, dx, knobLeft) {
+  g.fillStyle = '#F2EDE2'; rr(g, dx, 5, 14, 21, 1.5); g.fill();
+  g.strokeStyle = '#37302A'; g.lineWidth = 1.6; rr(g, dx, 5, 14, 21, 1.5); g.stroke();
+  g.fillStyle = '#33505E'; g.fillRect(dx + 3, 8, 8, 6); // door window
+  g.fillStyle = '#37302A'; g.beginPath(); g.arc(dx + (knobLeft ? 3.4 : 10.6), 16.5, 1.3, 0, TAU); g.fill();
+  g.fillStyle = '#6E675C'; g.fillRect(dx - 1.5, 26, 17, 4); // porch step
+}
+function trailerWallH(tint, doorRight) {
+  return makeSprite(140, 30, (g) => {
+    trailerWallBase(g, tint, 140);
+    for (const wx of (doorRight ? [14, 52, 88] : [26, 64, 102])) trailerWindow(g, wx);
+    trailerDoor(g, doorRight ? 118 : 5, doorRight);
+    trailerSkirt(g, 140);
+  });
+}
+function trailerWallV(tint) { // the short end wall of a vertical-lot trailer
+  return makeSprite(56, 30, (g) => {
+    trailerWallBase(g, tint, 56);
+    g.fillStyle = '#FFD98A'; rr(g, 6, 7, 13, 11, 1.5); g.fill();
+    g.strokeStyle = '#37302A'; g.lineWidth = 1.6; rr(g, 6, 7, 13, 11, 1.5); g.stroke();
+    g.fillStyle = 'rgba(55,48,42,.75)'; g.fillRect(11.8, 7, 1.4, 11);
+    trailerDoor(g, 34, true);
+    trailerSkirt(g, 56);
+  });
+}
+const SPR_TRAILER_WALLS = TRAILER_TINTS.map(t => ({ hA: trailerWallH(t, false), hB: trailerWallH(t, true), v: trailerWallV(t) }));
+// ---- water tower tank (pre-rendered; legs/bracing/ladder draw per-frame) ----
+// Steel-blue tank, shaded right side, cream name band, and a railed deck on
+// top that the hero stands on. Deck centre is at sprite (75, 20).
+const SPR_TOWER_TANK = makeSprite(150, 76, (g) => {
+  g.fillStyle = '#4A626E'; // bottom rim (the body path covers its top half)
+  g.beginPath(); g.ellipse(75, 57, 56, 10, 0, 0, TAU); g.fill();
+  const grad = g.createLinearGradient(15, 0, 135, 0); // steel, lit left / shaded right
+  grad.addColorStop(0, '#9DB4BF'); grad.addColorStop(0.55, '#7E99A6'); grad.addColorStop(1, '#5B7684');
+  g.fillStyle = grad;
+  g.beginPath();
+  g.moveTo(15, 24); g.lineTo(19, 56); g.quadraticCurveTo(75, 67, 131, 56); g.lineTo(135, 24); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(232,224,204,.92)'; g.fillRect(21, 36, 108, 15); // name band
+  g.fillStyle = '#37424A'; g.font = '900 12.5px ui-rounded, "Segoe UI", system-ui, sans-serif';
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText('TRAILER PARK', 75, 44);
+  g.strokeStyle = 'rgba(20,16,32,.35)'; g.lineWidth = 1.6; // body outline
+  g.beginPath(); g.moveTo(15, 24); g.lineTo(19, 56); g.quadraticCurveTo(75, 67, 131, 56); g.lineTo(135, 24); g.stroke();
+  g.fillStyle = '#A9BCC4'; // deck the hero stands on
+  g.beginPath(); g.ellipse(75, 20, 62, 13, 0, 0, TAU); g.fill();
+  g.fillStyle = '#93AAB5';
+  g.beginPath(); g.ellipse(75, 20, 50, 9, 0, 0, TAU); g.fill();
+  g.fillStyle = '#B7C9D1'; // raised cap in the middle of the deck
+  g.beginPath(); g.ellipse(75, 18, 30, 8, 0, 0, TAU); g.fill();
+  g.strokeStyle = 'rgba(30,38,44,.85)'; g.lineWidth = 2; // deck rim
+  g.beginPath(); g.ellipse(75, 20, 62, 13, 0, 0, TAU); g.stroke();
+  g.lineWidth = 1.6; // railing: posts + a top rail along the back arc
+  g.beginPath(); g.ellipse(75, 15, 62, 13, 0, Math.PI, TAU); g.stroke();
+  for (const dx of [-50, -25, 0, 25, 50]) {
+    const ry = 13 * Math.sqrt(1 - (dx / 62) * (dx / 62));
+    g.beginPath(); g.moveTo(75 + dx, 20 - ry); g.lineTo(75 + dx, 15 - ry); g.stroke();
+  }
 });
 const SPRITES = { skeleton: SPR_SKELETON, bat: SPR_BAT, ghoul: SPR_GHOUL, wolf: SPR_WOLF };
 const SPR_FLASH = { skeleton: flashVariant(SPR_SKELETON), bat: flashVariant(SPR_BAT), ghoul: flashVariant(SPR_GHOUL), wolf: flashVariant(SPR_WOLF) };
@@ -434,6 +590,9 @@ function onRoad(x, y, pad = 0) {
 }
 const LOTS = [];  // { x, y, ry|rx, side, vert, yaw, car: sprite index | -1, carX, carY, carYaw, mail: bool }
 const TREES = []; // { x, y, s }
+// The park's two water towers: fixed landmarks on the grass just off the
+// central crossing, clear of lots, pads and driveways.
+const TOWER_SPOTS = [{ x: 250, y: -250 }, { x: -250, y: 250 }];
 (function buildPark() {
   for (const ry of ROADS_H) for (const side of [-1, 1]) {
     const ly = ry + side * 118; // trailer centre: gravel lot strip beside the road
@@ -477,6 +636,9 @@ const TREES = []; // { x, y, s }
     const cy = by * 350 + (hash2(bx * 19, by * 11) - 0.5) * 160;
     if (Math.abs(cx) > WORLD - 90 || Math.abs(cy) > WORLD - 90) continue;
     if (onRoad(cx, cy, 150)) continue; // lot strips + road clearance
+    let onTower = false;
+    for (const t of TOWER_SPOTS) if (Math.hypot(cx - t.x, cy - t.y) < 150) onTower = true;
+    if (onTower) continue; // keep the water towers' ground clear
     TREES.push({ x: cx, y: cy, s: 0.85 + hash2(bx * 7, by * 23) * 0.5 });
   }
 })();
@@ -485,8 +647,10 @@ let enemies = [], bullets = [], gems = [], particles = [];
 const player = { x: 0, y: 0, r: 13, hp: 100, maxHp: 100, xp: 0, nextXp: 25, lvl: 1, fireCd: 0, orbitAngle: 0, invuln: 0, z: 0, dashT: 0, dashCd: 0 };
 let kills = 0, totalKills = 0, elapsed = 0, spawnAcc = 0, ended = false, started = false, paused = false;
 let level = 1, shakeAmp = 0, timeNow = 0;
+let camBiasY = 0; // eased downward camera bias while perched on the water tower (sells the drop)
+let renderFrame = 0; // per-render counter: marks enemies drawn in the behind-props pre-pass
 const targetDuration = 65;
-const debug = { weapons: true, god: false, pin: 0, started: false };
+const debug = { weapons: true, god: false, pin: 0, started: false, slowClimb: false };
 
 function spawnEnemy(distMin = 290, atX, atY, pinned) {
   if (enemies.length >= 520) return null;
@@ -519,19 +683,33 @@ function spawnEnemy(distMin = 290, atX, atY, pinned) {
 const PROP_KINDS = {
   van:     { hw: 46, hd: 22, lift: 25, need: 17, rate: 0.031, ring: 66, label: 'LAST STAND — HOLD THE VAN ROOF!' },
   trailer: { hw: 68, hd: 28, lift: 30, need: 24, rate: 0.023, ring: 88, label: 'TRAILER ROOF — HIGH GROUND!' },
+  // the water tower: 3x the trailer's lift, a wide base ring for the horde
+  // to mass in, and a slow pile — the park's true last stand (~50s pinned)
+  tower:   { hw: 34, hd: 34, lift: 90, need: 30, rate: 0.0115, ring: 104, label: 'WATER TOWER — THE LAST STAND!' },
 };
 const CP_MAX = 4; // dynamic props (vans) alive at once; lot trailers are fixed and not counted
 const props = [];
 let perch = -1; // index into props, -1 = on the ground
 const mountSeen = {};
+let climb = { t: 1, dur: 0.45 }; // wall-scramble state: t<1 while climbing (drives the z curve + render wobble)
+let climbDustT = 0;
 function spawnProp(kind, x, y, yaw) {
-  const spr = kind === 'van' ? SPR_VANS[(Math.random() * SPR_VANS.length) | 0] : SPR_TRAILER;
-  props.push({ kind, x: clamp(x, -WORLD + 90, WORLD - 90), y: clamp(y, -WORLD + 90, WORLD - 90), yaw: yaw || 0,
-    cos: Math.cos(yaw || 0), sin: Math.sin(yaw || 0), pile: 0, crowd: 0, seed: rand(10), w70: false, w92: false, spr,
-    fixed: kind === 'trailer' });
+  yaw = yaw || 0;
+  if (kind === 'van') yaw = Math.round(yaw / (Math.PI / 2)) * (Math.PI / 2); // axis-aligned: the 2.5D side wall always faces screen-south
+  const p = { kind, x: clamp(x, -WORLD + 90, WORLD - 90), y: clamp(y, -WORLD + 90, WORLD - 90), yaw,
+    cos: Math.cos(yaw), sin: Math.sin(yaw), pile: 0, crowd: 0, seed: rand(10), w70: false, w92: false,
+    fixed: kind === 'trailer' || kind === 'tower', ci: 0, roofVar: 0, doorRight: false };
+  if (kind === 'van') p.ci = (Math.random() * SPR_VANS.length) | 0;
+  else { // each trailer home gets its own siding color / roof / door side from its lot position
+    p.ci = Math.floor(hash2(x * 0.61 + 40, y * 0.83) * TRAILER_TINTS.length) % TRAILER_TINTS.length;
+    p.roofVar = hash2(x * 1.7, y * 0.3) > 0.5 ? 1 : 0;
+    p.doorRight = hash2(x * 0.3, y * 1.9) > 0.5;
+  }
+  props.push(p);
 }
 function seedProps() {
   for (const lot of LOTS) spawnProp('trailer', lot.x, lot.y, lot.yaw); // the neighborhood itself
+  for (const t of TOWER_SPOTS) spawnProp('tower', t.x, t.y, 0); // the park's water towers (fixed)
   spawnProp('van', 150, 40, 0.12); // on the street by the spawn crossing (clear of lots)
   spawnProp('van', -40, -430, 1.45);
 }
@@ -558,6 +736,7 @@ function maintainProps() {
   }
 }
 function updatePerch(dt) {
+  const prevPerch = perch;
   if (perch >= props.length) perch = -1;
   if (perch >= 0) {
     const p = props[perch], K = PROP_KINDS[p.kind], [lx, lz] = propLocal(p, player.x, player.y);
@@ -573,9 +752,39 @@ function updatePerch(dt) {
       }
     }
   }
-  const target = perch >= 0 ? PROP_KINDS[props[perch].kind].lift : 0;
-  const rate = target > player.z ? 95 : 150;
-  player.z += clamp(target - player.z, -rate * dt, rate * dt);
+  // ---- climb feel: mounting is a ~0.45s scramble up the side wall (ease-out
+  // z curve, dust at the base, a step onto the roof); leaving is a quick hop
+  // down with a landing puff. (Replaces the old silent linear z slide.)
+  if (perch >= 0) {
+    const p = props[perch], K = PROP_KINDS[p.kind];
+    if (prevPerch < 0) { // just grabbed the wall
+      climb.t = 0; climbDustT = 0;
+      // climb time scales with height: vans/trailers are a 0.45s hop, the
+      // water tower is a ~2.2s ladder scramble (Monster Survivors drama)
+      climb.dur = debug.slowClimb ? 2.5 : (K.lift > 30 ? clamp(K.lift * 0.024, 0.45, 2.4) : 0.45);
+      const [lx] = propLocal(p, player.x, player.y);
+      const base = propWorld(p, lx, K.hd + 4);
+      burst(base[0], base[1], '#C9B18A', 6);
+    }
+    if (climb.t < 1) {
+      climb.t = Math.min(1, climb.t + dt / climb.dur);
+      player.z = K.lift * (1 - Math.pow(1 - climb.t, 3));
+      if (p.kind === 'tower') { // drift onto the ladder line as he scrambles up
+        const k = Math.min(1, dt * 3.5);
+        player.x += (p.x - player.x) * k;
+        player.y += ((p.y + K.hd - 4) - player.y) * k;
+      }
+      climbDustT -= dt;
+      if (climbDustT <= 0 && climb.t < 0.9) { climbDustT = 0.13; burst(player.x + rand(-6, 6), player.y + 12, '#C9B18A', 2); }
+      if (climb.t >= 1) burst(player.x, player.y + 10, '#C9B18A', 4); // stepped onto the roof
+    } else player.z = K.lift;
+  } else {
+    climb.t = 1;
+    if (player.z > 0) {
+      player.z = Math.max(0, player.z - 190 * dt);
+      if (player.z === 0) burst(player.x, player.y + 10, '#C9B18A', 5); // landing puff
+    }
+  }
 }
 // ground horde vs props: vans and trailer homes are solid (horde rings them)
 function propEnemyRules() {
@@ -753,6 +962,10 @@ function update(dt) {
     player.y = clamp(player.y + (my / mLen) * spd * dt, -WORLD + 20, WORLD - 20);
   }
   updatePerch(dt);
+  // on the water tower, ease the camera down a touch so the base + horde
+  // far below stay in the portrait frame (minimal bias, no camera rebuild)
+  const biasTarget = (perch >= 0 && props[perch].kind === 'tower') ? 46 : 0;
+  camBiasY += (biasTarget - camBiasY) * Math.min(1, dt * 2.5);
   maintainProps();
   maintainPin(dt);
 
@@ -885,6 +1098,61 @@ function update(dt) {
 }
 
 // ---------- render ----------
+function groundShadow(sx, sy, w, h) { ctx.drawImage(SPR_SHADOW, sx - w / 2, sy - h / 2, w, h); }
+// The water tower, drawn in pieces: ground shadow, legs + cross-bracing +
+// ladder (dark steel), pile climbers scaling the legs, then the tank with
+// its deck 90px above the ground. Reads instantly as a water tower.
+function drawTowerProp(p, cx, cy, camX, camY, jy) {
+  const K = PROP_KINDS.tower, H = K.lift;
+  const climbers = [];
+  if (p.pile > 0.3) {
+    const nc = Math.round(p.pile * 6);
+    for (let i = 0; i < nc; i++) {
+      const a = p.seed + (i / Math.max(1, nc)) * TAU + 0.4;
+      climbers.push([Math.cos(a) * (K.hw + 7), Math.sin(a) * (K.hd + 7), i]);
+    }
+  }
+  const onSouth = ([lx, lz]) => lz > 0 && lz / K.hd >= Math.abs(lx) / K.hw;
+  for (const c of climbers) { // far side: behind the legs
+    if (onSouth(c)) continue;
+    const w = propWorld(p, c[0], c[1]);
+    drawSprite(SPR_CLIMBER, w[0] - camX, w[1] - camY - p.pile * H * 0.45, 0.85);
+  }
+  ctx.fillStyle = 'rgba(0,0,0,.4)'; // ground shadow under the legs
+  ctx.beginPath(); ctx.ellipse(cx, cy + 30, 76, 15, 0, 0, TAU); ctx.fill();
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = '#272C31'; ctx.lineWidth = 5; // north legs (dimmer, behind)
+  ctx.beginPath();
+  ctx.moveTo(cx - 30, cy - 50); ctx.lineTo(cx - 43, cy + 16);
+  ctx.moveTo(cx + 30, cy - 50); ctx.lineTo(cx + 43, cy + 16);
+  ctx.stroke();
+  ctx.strokeStyle = '#394047'; // south legs
+  ctx.beginPath();
+  ctx.moveTo(cx - 36, cy - 48); ctx.lineTo(cx - 54, cy + 30);
+  ctx.moveTo(cx + 36, cy - 48); ctx.lineTo(cx + 54, cy + 30);
+  ctx.stroke();
+  ctx.strokeStyle = '#2B3138'; ctx.lineWidth = 2.5; // cross-bracing X + mid brace
+  ctx.beginPath();
+  ctx.moveTo(cx - 54, cy + 28); ctx.lineTo(cx + 36, cy - 46);
+  ctx.moveTo(cx + 54, cy + 28); ctx.lineTo(cx - 36, cy - 46);
+  ctx.moveTo(cx - 45, cy - 8); ctx.lineTo(cx + 45, cy - 8);
+  ctx.stroke();
+  ctx.strokeStyle = '#1E2226'; ctx.lineWidth = 2.5; // the ladder up the south face
+  ctx.beginPath();
+  ctx.moveTo(cx - 6, cy + 30); ctx.lineTo(cx - 6, cy - 52);
+  ctx.moveTo(cx + 6, cy + 30); ctx.lineTo(cx + 6, cy - 52);
+  ctx.stroke();
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let y = cy + 24; y > cy - 50; y -= 9) { ctx.moveTo(cx - 6, y); ctx.lineTo(cx + 6, y); }
+  ctx.stroke();
+  for (const c of climbers) { // south side: scaling the legs toward the tank
+    if (!onSouth(c)) continue;
+    const w = propWorld(p, c[0], c[1]);
+    drawSprite(SPR_CLIMBER, w[0] - camX, cy + 28 - p.pile * 76 - (c[2] % 3) * 5, 0.85);
+  }
+  ctx.drawImage(SPR_TOWER_TANK, cx - 75, cy - 108 + jy, 150, 76); // deck centre lands at cy-88
+}
 function drawSprite(spr, sx, sy, scale = 1, rot = 0) {
   const w = spr._w * scale, h = spr._h * scale;
   if (rot) {
@@ -899,7 +1167,7 @@ function render() {
   ctx.fillRect(0, 0, VW, VH);
   shakeAmp = Math.min(shakeAmp, 8);
   const shX = (Math.random() - 0.5) * 2 * shakeAmp, shY = (Math.random() - 0.5) * 2 * shakeAmp;
-  const camX = player.x - VW / 2 + shX, camY = player.y - VH / 2 + shY;
+  const camX = player.x - VW / 2 + shX, camY = player.y - VH / 2 + shY + camBiasY;
 
   // dirt roads: tan strips with darker wheel ruts, drawn where they cross the screen
   ctx.fillStyle = '#6E5836';
@@ -957,7 +1225,10 @@ function render() {
       const dx = (lot.car >= 0 ? lot.carX : lot.x) - camX, roadEdgeY = lot.ry + lot.side * ROAD_HW - camY, padEdgeY = sy - lot.side * 51;
       ctx.fillRect(dx - 23, Math.min(roadEdgeY, padEdgeY), 46, Math.abs(padEdgeY - roadEdgeY));
     }
-    if (lot.car >= 0) drawSprite(SPR_PARKED[lot.car], lot.carX - camX, lot.carY - camY, 1, lot.carYaw);
+    if (lot.car >= 0) {
+      groundShadow(lot.carX - camX, lot.carY - camY + 9, lot.vert ? 54 : 96, lot.vert ? 96 : 54); // parked cars sit ON the ground too
+      drawSprite(SPR_PARKED[lot.car], lot.carX - camX, lot.carY - camY, 1, lot.carYaw);
+    }
     if (lot.mail) {
       if (lot.vert) drawSprite(SPR_MAILBOX, lot.rx + lot.side * 64 - camX, lot.y - 128 - camY, 1, 0);
       else drawSprite(SPR_MAILBOX, lot.x - 128 - camX, lot.ry + lot.side * 64 - camY, 1, 0);
@@ -1014,30 +1285,12 @@ function render() {
       ctx.beginPath(); ctx.ellipse(cx, cy, K.hw + grow, K.hd + grow * 0.7, 0, 0, TAU); ctx.fill();
     }
   }
-  // props
-  for (const p of props) {
-    const sx = p.x - camX, sy = p.y - camY;
-    if (sx < -180 || sx > VW + 180 || sy < -180 || sy > VH + 180) continue;
-    ctx.fillStyle = 'rgba(0,0,0,.35)';
-    ctx.beginPath(); ctx.ellipse(sx, sy + 5, PROP_KINDS[p.kind].hw + 8, PROP_KINDS[p.kind].hd + 7, 0, 0, TAU); ctx.fill();
-    const rock = p.pile > 0.04 ? Math.sin(timeNow * 12 + p.seed * 7) * 0.045 * p.pile : 0;
-    drawSprite(p.spr, sx, sy, 1, p.yaw + rock);
-    // climbers clawing up the pile sides
-    if (p.pile > 0.3) {
-      const K = PROP_KINDS[p.kind], nc = Math.round(p.pile * 6);
-      for (let i = 0; i < nc; i++) {
-        const a = p.seed + (i / Math.max(1, nc)) * TAU + 0.4;
-        const lx = Math.cos(a) * (K.hw + 7), lz = Math.sin(a) * (K.hd + 7);
-        const w = propWorld(p, lx, lz);
-        drawSprite(SPR_CLIMBER, w[0] - camX, w[1] - camY - p.pile * K.lift * 0.8, 0.85);
-      }
-    }
-  }
-
-  // enemies
-  for (const e of enemies) {
+  // enemy draw (shared by both passes) — tight contact shadow at the feet
+  const FEET = { skeleton: 11, bat: 10, ghoul: 12, wolf: 14 };
+  const drawEnemy = (e) => {
     const sx = e.x - camX, sy = e.y - camY;
-    if (sx < -30 || sx > VW + 30 || sy < -30 || sy > VH + 30) continue;
+    if (sx < -30 || sx > VW + 30 || sy < -30 || sy > VH + 30) return;
+    groundShadow(sx, sy + FEET[e.band], e.r * 3.4, e.r * 1.7);
     const spr = e.flash > 0 ? SPR_FLASH[e.band] : SPRITES[e.band];
     if (e.band === 'bat') // bats ride higher with a wing-flap rock
       drawSprite(spr, sx, sy - 3 + Math.sin(timeNow * 11 + e.wob) * 1.7, 1, Math.sin(timeNow * 9 + e.wob) * 0.16);
@@ -1046,6 +1299,82 @@ function render() {
       ctx.fillStyle = 'rgba(2,6,23,.7)'; ctx.fillRect(sx - 9, sy - e.r - 8, 18, 3);
       ctx.fillStyle = '#F87171'; ctx.fillRect(sx - 9, sy - e.r - 8, 18 * Math.max(0, e.hp / e.maxHp), 3);
     }
+  };
+  // pre-pass: a monster NORTH of a prop is BEHIND it — draw those first so
+  // the raised roof/tank paints over them instead of them floating on it
+  renderFrame++;
+  const nearProps = [];
+  for (const p of props) if (Math.abs(p.x - player.x) < VW / 2 + 280 && Math.abs(p.y - player.y) < VH / 2 + 340) nearProps.push(p);
+  for (const e of enemies) {
+    const sx = e.x - camX, sy = e.y - camY;
+    if (sx < -30 || sx > VW + 30 || sy < -30 || sy > VH + 30) continue;
+    let behind = false;
+    for (const p of nearProps) {
+      const K = PROP_KINDS[p.kind];
+      const spanX = p.kind === 'tower' ? 98 : K.hw + 30;
+      const reach = p.kind === 'tower' ? 200 : K.lift + 84;
+      if (e.y < p.y - 2 && Math.abs(e.x - p.x) < spanX && p.y - e.y < reach) { behind = true; break; }
+    }
+    if (behind) { drawEnemy(e); e._pre = renderFrame; }
+  }
+
+  // props — 2.5D (rework 3): soft drop shadow + wheels on the GROUND, a
+  // south side wall (the house face on trailers), and the roof plane riding
+  // lift px above the footprint, so height reads at a glance. Far-side
+  // climbers draw behind the prop; south climbers scale the wall face.
+  for (const p of props) {
+    const K = PROP_KINDS[p.kind];
+    const cx = p.x - camX, cy = p.y - camY;
+    if (cx < -230 || cx > VW + 230 || cy < -280 || cy > VH + 230) continue;
+    const vert = Math.abs(p.sin) > 0.5;
+    const H = K.lift;
+    const bodyHW = p.kind === 'van' ? (vert ? 22 : 54) : (vert ? 28 : 70); // painted body half-extents
+    const bodyHH = p.kind === 'van' ? (vert ? 54 : 22) : (vert ? 70 : 28);
+    const jy = p.pile > 0.04 ? Math.sin(timeNow * 12 + p.seed * 7) * 1.4 * p.pile : 0; // the pile shoves the prop
+    if (p.kind === 'tower') { drawTowerProp(p, cx, cy, camX, camY, jy); continue; }
+    const climbers = [];
+    if (p.pile > 0.3) {
+      const nc = Math.round(p.pile * 6);
+      for (let i = 0; i < nc; i++) {
+        const a = p.seed + (i / Math.max(1, nc)) * TAU + 0.4;
+        climbers.push([Math.cos(a) * (K.hw + 7), Math.sin(a) * (K.hd + 7), i]);
+      }
+    }
+    const onSouthFace = ([lx, lz]) => lz > 0 && lz / K.hd >= Math.abs(lx) / K.hw;
+    for (const c of climbers) { // far side: behind the prop, rising with the pile
+      if (onSouthFace(c)) continue;
+      const w = propWorld(p, c[0], c[1]);
+      drawSprite(SPR_CLIMBER, w[0] - camX, w[1] - camY - p.pile * H * 0.45, 0.85);
+    }
+    ctx.fillStyle = 'rgba(0,0,0,.35)'; // drop shadow at the ground footprint, nudged south
+    ctx.beginPath(); ctx.ellipse(cx, cy + bodyHH - 1, bodyHW + 11, 12, 0, 0, TAU); ctx.fill();
+    if (p.kind === 'van') { // wheels at ground level — the raised roof covers the north pair
+      ctx.fillStyle = '#14100E';
+      for (const [wx, wy] of [[-bodyHW + 10, -bodyHH + 3], [bodyHW - 10, -bodyHH + 3], [-bodyHW + 10, bodyHH - 1], [bodyHW - 10, bodyHH - 1]]) {
+        const w = propWorld(p, wx, wy); rr(ctx, w[0] - camX - 6, w[1] - camY - 4, 12, 8, 3); ctx.fill();
+      }
+    }
+    if (p.kind === 'van') {
+      const wall = vert ? SPR_VAN_WALLS[p.ci].v : SPR_VAN_WALLS[p.ci].h;
+      ctx.drawImage(wall, cx - wall._w / 2, cy + bodyHH - H + jy, wall._w, wall._h);
+      drawSprite(vert ? SPR_VANS_V[p.ci] : SPR_VANS[p.ci], cx, cy - H + jy, 1, vert ? p.yaw - Math.PI / 2 : p.yaw);
+    } else {
+      const walls = SPR_TRAILER_WALLS[p.ci];
+      const wall = vert ? walls.v : (p.doorRight ? walls.hB : walls.hA);
+      ctx.drawImage(wall, cx - wall._w / 2, cy + bodyHH - H + jy, wall._w, wall._h);
+      drawSprite(vert ? SPR_TRAILER_ROOFS_V[p.roofVar] : SPR_TRAILER_ROOFS[p.roofVar], cx, cy - H + jy, 1, vert ? p.yaw - Math.PI / 2 : p.yaw);
+    }
+    for (const c of climbers) { // south side: ON the wall face, rising toward the roof edge
+      if (!onSouthFace(c)) continue;
+      const w = propWorld(p, c[0], c[1]);
+      drawSprite(SPR_CLIMBER, w[0] - camX, cy + bodyHH - p.pile * H * 0.85 - (c[2] % 3) * 5 + jy, 0.85);
+    }
+  }
+
+  // enemies — the main pass (the behind-props ones already drew above)
+  for (const e of enemies) {
+    if (e._pre === renderFrame) continue;
+    drawEnemy(e);
   }
 
   // bullets
@@ -1063,12 +1392,33 @@ function render() {
   }
   ctx.globalAlpha = 1;
 
-  // player: soft ground shadow only (NO ring/circle under the hero — Cherie,
-  // Dec 1), sprite raised by perch height z
-  const pcx = VW / 2 - shX, pcy = VH / 2 - shY;
-  ctx.fillStyle = 'rgba(0,0,0,.4)';
-  ctx.beginPath(); ctx.ellipse(pcx, pcy + 10, 13 - player.z * 0.12, 5.5, 0, 0, TAU); ctx.fill();
-  drawSprite(player.invuln > 0 ? SPR_PLAYER_HURT : SPR_PLAYER, pcx, pcy - player.z - 4);
+  // player: tight CONTACT shadow exactly at the feet (NO ring — Cherie,
+  // Dec 1 — and no offset shadow: the old one sat away from the boots and
+  // made him look airborne). On the ground it hugs his feet; mid-climb it
+  // stays at the wall base, shrinking as he rises; once perched it sits ON
+  // the roof under his boots, so the height reads instantly.
+  const pcx = VW / 2 - shX, pcy = VH / 2 - shY - camBiasY;
+  let gshY, gshRx, gshA;
+  if (perch >= 0 && climb.t >= 1) { gshY = pcy - player.z + 12; gshRx = 11; gshA = 0.45; } // on the roof/deck
+  else if (perch >= 0) { gshY = pcy + 12; gshRx = Math.max(4, 11 - player.z * 0.07); gshA = Math.max(0.15, 0.45 - player.z * 0.0033); } // climbing: shadow stays at the base, shrinking with height (tiny + far below on the tower)
+  else if (player.z > 0) { gshY = pcy + 12; gshRx = Math.max(7, 11 - player.z * 0.12); gshA = 0.4; } // hopping down
+  else { gshY = pcy + 12; gshRx = 11; gshA = 0.45; }
+  const climbing = perch >= 0 && climb.t < 1; // scramble wobble + lean while he climbs
+  const wob = climbing ? Math.sin(timeNow * 38) * 1.7 * (1 - climb.t) : 0;
+  const tilt = climbing ? Math.sin(timeNow * 30) * 0.09 * (1 - climb.t) : 0;
+  let drX = pcx + wob, drY = pcy - player.z - 4, shX2 = pcx, shY2 = gshY;
+  if (perch >= 0 && climb.t >= 1 && props[perch].kind === 'tower') {
+    // keep his feet ON the tank deck: clamp the render position (sprite +
+    // shadow) to the deck ellipse, however far he walks on the platform
+    const tp = props[perch], dcx = tp.x - camX, dcy = tp.y - camY - 86;
+    let fx = drX, fy = drY + 16; // feet point (boots sit +16 below sprite centre)
+    const ex = fx - dcx, ey = fy - dcy, q = (ex / 56) * (ex / 56) + (ey / 22) * (ey / 22);
+    if (q > 1) { const s = 1 / Math.sqrt(q); fx = dcx + ex * s; fy = dcy + ey * s; }
+    drX = fx; drY = fy - 16; shX2 = fx; shY2 = fy;
+  }
+  ctx.fillStyle = 'rgba(0,0,0,' + gshA.toFixed(3) + ')';
+  ctx.beginPath(); ctx.ellipse(shX2, shY2, gshRx, gshRx * 0.45, 0, 0, TAU); ctx.fill();
+  drawSprite(player.invuln > 0 ? SPR_PLAYER_HURT : SPR_PLAYER, drX, drY, 1, tilt);
   // orbit blades
   const bladeCount = Math.min(5, 1 + Math.floor(player.lvl / 2));
   const orbitR = 54 + player.lvl * 3;
@@ -1104,7 +1454,7 @@ window.__hs = {
     const p = perch >= 0 ? props[perch] : null;
     return { started, ended, paused, level, kills, lvl: player.lvl, hp: Math.round(player.hp), tGame: +tGame.toFixed(2),
       elapsed: +elapsed.toFixed(1), enemies: enemies.length, gems: gems.length,
-      player: { x: Math.round(player.x), y: Math.round(player.y), z: +player.z.toFixed(1) },
+      player: { x: Math.round(player.x), y: Math.round(player.y), z: +player.z.toFixed(1) }, climbT: +climb.t.toFixed(2),
       perch: p ? { kind: p.kind, pile: +p.pile.toFixed(3), crowd: p.crowd } : null,
       dashCd: +player.dashCd.toFixed(2), bands: enemies.reduce((m, e) => (m[e.band] = (m[e.band] || 0) + 1, m), {}),
       props: props.map(p2 => p2.kind) };
@@ -1122,6 +1472,7 @@ window.__hs = {
       player.x = best.x; player.y = best.y; return { x: best.x, y: best.y };
     },
     setPile(v) { if (perch >= 0) props[perch].pile = clamp(v, 0, 1); },
+    slowClimb(b) { debug.slowClimb = !!b; },
     moveTo(x, y) { player.x = x; player.y = y; },
   },
 };
