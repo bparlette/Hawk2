@@ -765,7 +765,7 @@ function spawnProp(kind, x, y, yaw) {
     fixed: kind === 'trailer' || kind === 'tower', ci: 0, roofVar: 0, doorRight: false,
     // rework 5 (destruction): surround timer + stress, collapse state, and
     // the seeded fall/tip directions the wreck animations play along
-    surround: 0, stress: 0, creakT: 0, dead: false, dieT: 1, dieDur: 1, impact: false,
+    surround: 0, stress: 0, creakT: 0, dead: false, dieT: 1, dieDur: 1, impact: false, scar: 0,
     fallDir: hash2(x * 0.91, y * 1.37) > 0.5 ? 1 : -1, tipDir: hash2(x * 1.53, y * 0.47) > 0.5 ? 1 : -1 };
   if (kind === 'van') p.ci = (Math.random() * SPR_VANS.length) | 0;
   else { // each trailer home gets its own siding color / roof / door side from its lot position
@@ -899,7 +899,18 @@ function updatePiles(dt) {
     const p = props[i], K = PROP_KINDS[p.kind];
     if (p.dead) { p.crowd = 0; p.stress = 0; continue; }
     const dx = p.x - player.x, dy = p.y - player.y;
-    if (dx * dx + dy * dy > 400 * 400) { p.crowd = 0; p.pile = Math.max(0, p.pile - dt * 0.25); p.surround = Math.max(0, p.surround - dt * 3); p.stress = clamp(p.surround / K.ruin, 0, 1); continue; }
+    if (dx * dx + dy * dy > 400 * 400) { // truly abandoned: the pile settles fast and even the SCAR fades — clearing the whole area is the one full save
+      p.crowd = 0; p.pile = Math.max(0, p.pile - dt * 0.25);
+      p.scar = Math.max(0, (p.scar || 0) - dt * K.ruin * 0.12);
+      p.surround = Math.max(p.scar * 0.5, p.surround - dt * 3); p.stress = clamp(p.surround / K.ruin, 0, 1); continue;
+    }
+    // SCAR (rework 6): half of the worst beating a structure has taken is
+    // PERMANENT while the fight stays near it — drains stop at the scar
+    // floor. Bail-lap defense ratchets: every cycle peaks higher than the
+    // last (siege tests: stress equilibrium 0.50 → 0.59 → 0.80 without it,
+    // the house still standing after 300s at L9–L13). Real structures
+    // don't heal mid-siege; only abandoning the area fades the scar.
+    const scarFloor = (p.scar || 0) * 0.5;
     const rr = K.ring + 16, near = grid.queryRadius(p.x, p.y, rr);
     let crowd = 0;
     for (let q = 0; q < near.length; q++) { const e = near[q], ex = e.x - p.x, ey = e.y - p.y; if (ex * ex + ey * ey < rr * rr) crowd++; }
@@ -947,7 +958,7 @@ function updatePiles(dt) {
         if (p.creakT <= 0) { p.creakT = 0.42; Audio8.play('creak'); }
         if (p.surround >= K.ruin) { destroyProp(i); continue; }
       } else {
-        p.surround = Math.max(0, p.surround - dt * 2);
+        p.surround = Math.max(scarFloor, p.surround - dt * 2);
         p.stress = clamp(p.surround / K.ruin, 0, 1);
       }
     } else {
@@ -987,10 +998,11 @@ function updatePiles(dt) {
         // instead of 3/s until the pile itself drops (first siege test:
         // full 3/s forgiveness let a bail-lap bot hold a house forever)
         if (crowd < K.need * 0.5) p.pile = Math.max(0, p.pile - dt * 0.08);
-        p.surround = Math.max(0, p.surround - dt * (p.pile >= 0.95 ? 0.5 : 3));
+        p.surround = Math.max(scarFloor, p.surround - dt * (p.pile >= 0.95 ? 0.5 : 3));
         p.stress = clamp(p.surround / K.ruin, 0, 1);
       }
     }
+    if (p.surround > (p.scar || 0)) p.scar = p.surround; // remember the worst beating (see SCAR note above)
   }
 }
 // ---------- destruction (rework 5) ----------
@@ -1013,7 +1025,7 @@ function destroyProp(i) {
   const K = PROP_KINDS[p.kind];
   p.dead = true; p.dieT = 0; p.impact = false;
   p.dieDur = p.kind === 'van' ? 0.7 : p.kind === 'trailer' ? 1.1 : 1.6;
-  p.pile = 0; p.surround = 0; p.stress = 0;
+  p.pile = 0; p.surround = 0; p.stress = 0; p.scar = 0;
   burst(p.x, p.y + K.hd * 0.6, '#C9B18A', 16); // dust burst at the base
   burst(p.x, p.y, '#6E675C', 10); // darker debris
   shakeAmp = Math.max(shakeAmp, p.kind === 'tower' ? 5 : 4.5);
