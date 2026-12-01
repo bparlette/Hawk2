@@ -18,7 +18,7 @@
 (function () {
   'use strict';
 
-  const KEY_MAP = {
+  const BASE_KEY_MAP = {
     up:     { key: 'ArrowUp',    code: 'ArrowUp',    keyCode: 38 },
     down:   { key: 'ArrowDown',  code: 'ArrowDown',  keyCode: 40 },
     left:   { key: 'ArrowLeft',  code: 'ArrowLeft',  keyCode: 37 },
@@ -29,9 +29,56 @@
     start:  { key: 'Enter',      code: 'Enter',      keyCode: 13 },
   };
 
+  function getKeySpec(action) {
+    // On SNES, Y (KeyS, keyCode 83, btn 1) is Attack/Hit/Shoot (TMNT IV, Mega Man X, Contra III)
+    // and B (KeyX, keyCode 88, btn 0) is Jump/Confirm.
+    if (window.EJS_core === 'snes') {
+      if (action === 'a') return { key: 'x', code: 'KeyX', keyCode: 88, btn: 0 };
+      if (action === 'b') return { key: 's', code: 'KeyS', keyCode: 83, btn: 1 };
+    }
+    const base = BASE_KEY_MAP[action];
+    if (!base) return null;
+    const btnMap = { up: 4, down: 5, left: 6, right: 7, a: 8, b: 0, select: 2, start: 3 };
+    return Object.assign({ btn: btnMap[action] }, base);
+  }
+
+  function autoResumeEmulator() {
+    const emu = window.EJS_emulator;
+    if (!emu) return;
+    try {
+      if (emu.paused && typeof emu.play === 'function') emu.play();
+      if (emu.Module && typeof emu.Module.resumeMainLoop === 'function') emu.Module.resumeMainLoop();
+      const al = emu.Module && emu.Module.AL;
+      if (al && al.currentCtx) {
+        if (al.currentCtx.audioCtx && al.currentCtx.audioCtx.state === 'suspended') {
+          al.currentCtx.audioCtx.resume().catch(() => {});
+        }
+        if (al.currentCtx.sources) {
+          al.currentCtx.sources.forEach((src) => {
+            try {
+              if (src && src.gain && src.gain.context && src.gain.context.state === 'suspended') {
+                src.gain.context.resume().catch(() => {});
+              }
+            } catch {}
+          });
+        }
+      }
+      if (emu.frontend && typeof emu.frontend.closePopup === 'function' && emu.frontend.isPopupOpen && emu.frontend.isPopupOpen()) {
+        emu.frontend.closePopup();
+      }
+    } catch {}
+  }
+
   function dispatchKey(action, isDown) {
-    const spec = KEY_MAP[action];
+    if (isDown) autoResumeEmulator();
+    const spec = getKeySpec(action);
     if (!spec) return;
+    // Direct EmulatorJS input (100% immune to iOS Safari focus / keyCode quirks)
+    const gm = window.EJS_emulator && window.EJS_emulator.gameManager;
+    if (gm && typeof gm.simulateInput === 'function' && typeof spec.btn === 'number') {
+      gm.simulateInput(0, spec.btn, isDown ? 1 : 0);
+      return;
+    }
     const type = isDown ? 'keydown' : 'keyup';
     const init = {
       key: spec.key,
@@ -96,6 +143,10 @@
       </div>
     `;
     document.body.appendChild(root);
+
+    // Unlock iOS Safari WebAudio & resume EmulatorJS loop on the very first touch anywhere
+    document.addEventListener('pointerdown', autoResumeEmulator, { capture: true, passive: true });
+    document.addEventListener('touchend', autoResumeEmulator, { capture: true, passive: true });
 
     // Block iOS Safari pinch-zoom & double-tap zoom gestures on overlay
     const blockGesture = (e) => e.preventDefault();
@@ -210,7 +261,7 @@
     return {
       root,
       held,
-      KEY_MAP,
+      KEY_MAP: BASE_KEY_MAP,
       destroy() {
         for (const k of Object.keys(held)) setAction(k, false);
         root.remove();
@@ -218,5 +269,5 @@
     };
   }
 
-  window.CouchControls = { mount, applyEmulatorJSConfig, isTouchDevice, KEY_MAP };
+  window.CouchControls = { mount, applyEmulatorJSConfig, isTouchDevice, KEY_MAP: BASE_KEY_MAP };
 })();
