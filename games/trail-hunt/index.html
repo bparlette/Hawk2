@@ -806,7 +806,10 @@ function fire(){
   // rotated by face+PI/2 like the sprite — tracers start at the gun, not the chest
   const th = hunter.face + Math.PI/2, mc = Math.cos(th), ms = Math.sin(th);
   const gx = hunter.x + 19.88*mc + 59.64*ms, gy = hunter.y + 19.88*ms - 59.64*mc;
-  bulletsFly.push({ x:gx, y:gy, vx:Math.cos(hunter.face)*980, vy:Math.sin(hunter.face)*980, t:0 });
+  // px/py = swept-collision segment start; seeded at the chest so the first
+  // frame's segment covers the chest->muzzle gap (close targets stay hittable)
+  bulletsFly.push({ x:gx, y:gy, px:hunter.x + Math.cos(hunter.face)*10, py:hunter.y + Math.sin(hunter.face)*10,
+    vx:Math.cos(hunter.face)*980, vy:Math.sin(hunter.face)*980, t:0 });
   burst(gx,gy,4,['#ffd76a','#fff3c0'],60,0.18,1.8);
   // a shot spooks nearby game
   for (const a of animals){
@@ -858,14 +861,22 @@ function update(dt){
   }
   hunter.cool -= dt;
   if (inp.aPressed || fireLatch){ fireLatch=false; fire(); }
-  // bullets
+  // bullets — SWEPT segment collision (fix2d): point-sampling a 980 u/s bullet
+  // tunnels past small game on any frame hitch, and a muzzle-true spawn jumps
+  // clean over anything closer than the barrel tip. Test the whole segment
+  // travelled this frame (seeded from the chest on frame one) instead.
   for (let i=bulletsFly.length-1;i>=0;i--){
-    const b=bulletsFly[i]; b.t+=dt; b.x+=b.vx*dt; b.y+=b.vy*dt;
+    const b=bulletsFly[i]; b.t+=dt;
+    const sx=b.px, sy=b.py;
+    b.x+=b.vx*dt; b.y+=b.vy*dt;
+    b.px=b.x-b.vx*dt; b.py=b.y-b.vy*dt; // last position = next frame's segment start
     let dead = b.t>0.55 || b.x<-10 || b.x>VW+10 || b.y<-10 || b.y>VH+10;
     if (!dead){
+      const dx=b.x-sx, dy=b.y-sy, segL2=dx*dx+dy*dy||1;
       for (const a of animals){
         const S=SPECIES[a.type];
-        if (dist2(b.x,b.y,a.x,a.y) < (S.r+2)*(S.r+2)){
+        const u=clamp(((a.x-sx)*dx + (a.y-sy)*dy)/segL2, 0, 1);
+        if (dist2(sx+dx*u, sy+dy*u, a.x, a.y) < (S.r+2)*(S.r+2)){
           dead=true; G.hits++; a.hp--; SFX.hit();
           burst(a.x,a.y,7,['#c9b18a','#8a6f4d','#e6dcc0'],80,0.4,2);
           if (a.hp<=0){
