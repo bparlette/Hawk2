@@ -1,0 +1,645 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <script>
+    /* Wall-clock AudioContext fallback before first tap so Game #1 boots live with zero black screen */
+    (function () {
+      var B = window.BaseAudioContext; if (!B) return;
+      var d = Object.getOwnPropertyDescriptor(B.prototype, 'currentTime'); if (!d || !d.get) return;
+      var t0 = performance.now(), gestured = false;
+      ['pointerdown', 'touchstart', 'mousedown', 'keydown'].forEach(function (ev) {
+        window.addEventListener(ev, function () { gestured = true; }, { capture: true, passive: true });
+      });
+      Object.defineProperty(B.prototype, 'currentTime', { configurable: true, get: function () {
+        if (this.__ccFake === undefined) this.__ccFake = !gestured;
+        if (!this.__ccFake) return d.get.call(this);
+        if (this.state !== 'running') { this.__ccLast = (performance.now() - t0) / 1000; return this.__ccLast; }
+        var real = d.get.call(this);
+        if (this.__ccOff === undefined) this.__ccOff = Math.max(0, (this.__ccLast || 0) - real);
+        return real + this.__ccOff;
+      }});
+    })();
+  </script>
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="icon" href="data:," />
+  <title>Smash-Cut Side-Scroller Arcade</title>
+  <link rel="stylesheet" href="https://cdn.emulatorjs.org/stable/data/emulator.min.css" />
+  <link rel="stylesheet" href="./couch-controls.css?v=29" />
+  <style>
+    :root {
+      --top-h: 48px;
+      --safe-t: env(safe-area-inset-top, 0px);
+      --safe-b: env(safe-area-inset-bottom, 0px);
+    }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100dvh; overflow: hidden;
+      background:
+        radial-gradient(ellipse 90% 42% at 50% 24%, rgba(255, 190, 108, 0.16) 0%, rgba(255, 160, 80, 0.04) 48%, transparent 72%),
+        linear-gradient(180deg, #1a151d 0%, #120f17 52%, #0c0a10 100%);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+      -webkit-user-select: none; user-select: none; touch-action: none;
+    }
+
+    .hdr {
+      position: fixed; top: 0; left: 0; right: 0;
+      height: calc(var(--top-h) + var(--safe-t));
+      padding: var(--safe-t) 10px 0;
+      z-index: 99999;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      background: linear-gradient(180deg, rgba(22, 18, 26, 0.96) 0%, rgba(16, 13, 20, 0.88) 100%);
+      border-bottom: 1px solid rgba(255, 210, 150, 0.14);
+      box-sizing: border-box;
+    }
+    .hdr-left { display: flex; align-items: center; gap: 6px; }
+    .icon-btn {
+      height: 32px; padding: 0 10px; border-radius: 999px;
+      border: 1px solid rgba(255, 220, 180, 0.24);
+      background: rgba(28, 24, 34, 0.92); color: #efe5d8;
+      font-size: 12px; font-weight: 800; cursor: pointer; touch-action: manipulation;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .icon-btn.on { border-color: #5ce0f6; color: #8ff0ff; background: rgba(22, 50, 68, 0.92); }
+    .smash-pill {
+      height: 32px; padding: 0 12px; border-radius: 999px;
+      border: 1.5px solid rgba(92, 224, 246, 0.45);
+      background: rgba(16, 28, 44, 0.92); color: #9beeff;
+      font-size: 12px; font-weight: 900; letter-spacing: 0.04em;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .smash-pill.armed {
+      border-color: #ff6b2b; color: #fff0d4;
+      background: linear-gradient(135deg, #b82914, #e86c16);
+      box-shadow: 0 0 16px rgba(255, 107, 43, 0.7);
+      animation: armedPulse 0.65s ease-in-out infinite alternate;
+    }
+    @keyframes armedPulse {
+      from { transform: scale(1); }
+      to   { transform: scale(1.06); }
+    }
+    .next-btn {
+      height: 34px; padding: 0 13px; border-radius: 999px;
+      border: 1.5px solid rgba(255, 206, 86, 0.92);
+      background: linear-gradient(135deg, #25202d, #3d2c14);
+      color: #fff6d6; font-size: 13px; font-weight: 800; letter-spacing: 0.03em;
+      cursor: pointer; touch-action: manipulation;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .next-btn:active { transform: scale(0.95); }
+
+    /* Shared 1980s Sony Trinitron Stage */
+    .tv-stage {
+      position: fixed;
+      top: calc(var(--top-h) + var(--safe-t) - 252px);
+      left: -28vw;
+      width: 156vw;
+      aspect-ratio: 714 / 1280;
+      z-index: 5;
+    }
+    .tv-stage.shake {
+      animation: tvShake 220ms cubic-bezier(.36,.07,.19,.97) both;
+    }
+    @keyframes tvShake {
+      0%, 100% { transform: translate3d(0, 0, 0); }
+      20% { transform: translate3d(-6px, 4px, 0); }
+      45% { transform: translate3d(7px, -5px, 0); }
+      70% { transform: translate3d(-4px, 3px, 0); }
+    }
+    .room-cutout {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      z-index: 25; pointer-events: none; user-select: none;
+      transform: translateZ(0); will-change: transform;
+    }
+    .viewport-wrap {
+      position: absolute;
+      left: 18.4%; top: 28.3%; width: 63.2%; height: 27.9%;
+      z-index: 10; background: #000; overflow: hidden;
+    }
+    .emu-slot {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      opacity: 0; pointer-events: none; z-index: 8;
+    }
+    .emu-slot.active {
+      opacity: 1; pointer-events: auto; z-index: 12;
+    }
+    /* Explosion FX Canvas layered right inside the CRT glass */
+    #fx-canvas {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      z-index: 22; pointer-events: none;
+    }
+
+    /* Initial Boot Splash inside TV */
+    .splash {
+      position: absolute; inset: 0; z-index: 18;
+      background: #070a12; overflow: hidden;
+      opacity: 1; transition: opacity 200ms ease;
+    }
+    .splash.hidden { opacity: 0; pointer-events: none; }
+    .splash-art {
+      position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: contain; background: radial-gradient(circle at 50% 45%, #1d263d 0%, #070a12 80%);
+    }
+    .splash-scrim {
+      position: absolute; inset: 0;
+      background: linear-gradient(180deg, rgba(6,9,18,0.25) 0%, rgba(6,9,18,0.88) 85%, #070a12 100%);
+    }
+    .splash-body {
+      position: absolute; left: 0; right: 0; bottom: 14px; text-align: center; z-index: 2; padding: 0 12px;
+    }
+    .splash-title { margin: 0 0 6px; color: #fff; font-size: 18px; font-weight: 900; }
+    .splash-sub { color: #ffbe3b; font-size: 11px; font-weight: 800; letter-spacing: 0.08em; }
+
+    /* Retro NES Controller Deck */
+    .pad-shell {
+      position: fixed; left: 6px; right: 6px; bottom: calc(-16px + var(--safe-b));
+      height: 236px; z-index: 800; pointer-events: none;
+      border-radius: 18px 18px 30px 30px;
+      background:
+        linear-gradient(180deg, rgba(255,255,255,0.35) 0%, rgba(255,255,255,0) 18%),
+        linear-gradient(180deg, #d4d1c8 0%, #c3c0b6 55%, #aaa79d 100%);
+      border: 2px solid #8a867c;
+      box-shadow: 0 -6px 22px rgba(0,0,0,0.55), inset 0 2px 3px rgba(255,255,255,0.7), inset 0 -5px 9px rgba(0,0,0,0.22);
+      overflow: hidden;
+    }
+    .pad-logo {
+      position: absolute; top: 8px; left: 16px;
+      font: italic 900 12px/1 -apple-system, "Helvetica Neue", Arial, sans-serif;
+      letter-spacing: 0.06em; color: #c2202f; text-shadow: 0 1px 0 rgba(255,255,255,0.55);
+    }
+    .pad-logo small {
+      font: 800 8px/1 -apple-system, "Helvetica Neue", Arial, sans-serif;
+      letter-spacing: 0.2em; color: #6f6b61; margin-left: 6px; font-style: normal;
+    }
+    .pad-face {
+      position: absolute; left: 12px; right: 12px; top: 28px; bottom: 38px;
+      border-radius: 8px;
+      background: radial-gradient(ellipse at 50% 30%, #26262a 0%, #151517 70%);
+      box-shadow: inset 0 3px 7px rgba(0,0,0,0.85), 0 1px 0 rgba(255,255,255,0.55);
+    }
+    .pad-ring {
+      position: absolute; border-radius: 50%;
+      background: radial-gradient(circle at 50% 40%, #0b0b0c 0%, #1c1c1f 100%);
+      border: 2px solid #3a3a3f; box-shadow: inset 0 3px 6px rgba(0,0,0,0.9);
+    }
+    .pad-ring.a { width: 96px; height: 96px; right: 1px; bottom: 15px; }
+    .pad-ring.b { width: 80px; height: 80px; right: 86px; bottom: 75px; }
+    .pad-dpad { position: absolute; left: 4px; bottom: 54px; width: 104px; height: 104px; }
+    .pad-dpad::before {
+      content: ''; position: absolute; inset: -4px; border-radius: 50%;
+      background: radial-gradient(circle, #101012 55%, #202024 100%); box-shadow: inset 0 2px 5px rgba(0,0,0,0.9);
+    }
+    .pad-dpad i {
+      position: absolute; background: linear-gradient(180deg, #4a4a50 0%, #2b2b30 60%, #232327 100%);
+      border: 1px solid #55555c; border-radius: 4px; box-shadow: 0 3px 0 #0a0a0b, 0 5px 8px rgba(0,0,0,0.7);
+    }
+    .pad-dpad i.h { left: 0; top: 35px; width: 104px; height: 34px; }
+    .pad-dpad i.v { left: 35px; top: 0; width: 34px; height: 104px; }
+    .pad-dpad i.c { left: 38px; top: 38px; width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #38383d, #1d1d20); box-shadow: inset 0 2px 3px rgba(0,0,0,0.8); border: 0; }
+
+    body.cc-nintendo .cc-actions { bottom: 46px; right: 28px; }
+    body.cc-nintendo .cc-meta { bottom: 40px; }
+    body.cc-nintendo .cc-stick-base:not(.active) { opacity: 0; }
+    body.cc-nintendo .cc-stick-base.active {
+      opacity: 0.95; background: radial-gradient(circle, rgba(14,14,16,0.7) 55%, rgba(14,14,16,0.4) 100%);
+      border: 2px solid rgba(255,255,255,0.4);
+    }
+    body.cc-nintendo .cc-stick-nub {
+      background: radial-gradient(circle at 35% 30%, #5b5b62 0%, #2c2c31 70%, #1a1a1d 100%);
+      border: 2px solid rgba(255,255,255,0.45);
+    }
+    body.cc-nintendo .cc-btn-a, body.cc-nintendo .cc-btn-b {
+      background: radial-gradient(circle at 35% 28%, #ff6a78 0%, #d4202f 58%, #8f1220 100%);
+      border: 2px solid #6e0c18; color: #ffe9eb;
+      box-shadow: 0 5px 0 #4d0710, 0 8px 14px rgba(0,0,0,0.7), inset 0 2px 4px rgba(255,205,210,0.55);
+    }
+    body.cc-nintendo .cc-btn-a.pressed, body.cc-nintendo .cc-btn-a:active,
+    body.cc-nintendo .cc-btn-b.pressed, body.cc-nintendo .cc-btn-b:active {
+      transform: translateY(4px) scale(0.97);
+      box-shadow: 0 1px 0 #4d0710, 0 2px 5px rgba(0,0,0,0.6), inset 0 3px 8px rgba(0,0,0,0.5);
+    }
+    body.cc-nintendo .cc-btn-pill {
+      background: linear-gradient(180deg, #46464b 0%, #28282c 100%);
+      border: 1.5px solid #101012; color: #ee4a3f;
+      box-shadow: 0 3px 0 #08080a, 0 5px 8px rgba(0,0,0,0.6), inset 0 1px 1px rgba(255,255,255,0.18);
+    }
+    .ejs_popup_container, .ejs_popup_box, .ejs_context_menu { display: none !important; }
+  </style>
+</head>
+<body class="cc-nintendo">
+  <header class="hdr">
+    <div class="hdr-left">
+      <button id="btn-sound" class="icon-btn on" type="button">🔊</button>
+      <div id="smash-pill" class="smash-pill">⏱ 30s</div>
+    </div>
+    <button id="btn-smash" class="next-btn" type="button">
+      <span id="next-label">1/24 · 💥 SMASH</span>
+    </button>
+  </header>
+
+  <div id="tv-stage" class="tv-stage">
+    <div id="viewport-wrap" class="viewport-wrap">
+      <div id="slotA" class="emu-slot active"></div>
+      <div id="slotB" class="emu-slot"></div>
+      <canvas id="fx-canvas" width="390" height="280"></canvas>
+      <div id="splash" class="splash">
+        <img id="splash-art" class="splash-art" alt="" />
+        <div class="splash-scrim"></div>
+        <div class="splash-body">
+          <h1 id="splash-title" class="splash-title">Side-Scroller Smash</h1>
+          <div class="splash-sub">LOADING DUAL ARCADE...</div>
+        </div>
+      </div>
+    </div>
+    <img class="room-cutout" src="/thumbs/living-room-80s-cutout.png?v=2" alt="" aria-hidden="true" />
+  </div>
+
+  <div class="pad-shell" aria-hidden="true">
+    <div class="pad-logo">SMASH<small>SIDE-SCROLLER ARCADE</small></div>
+    <div class="pad-face">
+      <div class="pad-dpad"><i class="h"></i><i class="v"></i><i class="c"></i></div>
+      <div class="pad-ring b"></div>
+      <div class="pad-ring a"></div>
+    </div>
+  </div>
+
+  <script src="https://cdn.emulatorjs.org/stable/data/emulator.min.js"></script>
+  <script src="./couch-controls.js?v=29"></script>
+  <script>
+    const DATA_PATH = 'https://cdn.emulatorjs.org/stable/data/';
+    // Pure side-scrollers only (24 action/platformer/beat-em-up classics)
+    const SIDE_SCROLLERS = [
+      'sonic-the-hedgehog-2',
+      'teenage-mutant-ninja-turtles-iv-turtles-in-time-usa',
+      'mega-man-x-usa-rev-1',
+      'contra-iii-the-alien-wars-usa',
+      'streets-of-rage-2',
+      'gunstar-heroes',
+      'golden-axe',
+      'donkey-kong-country-usa-rev-2',
+      'super-mario-all-stars-super-mario-world-usa',
+      'super-castlevania-iv-usa',
+      'earthworm-jim-usa',
+      'kirby-super-star-usa',
+      'super-ghouls-n-ghosts-usa',
+      'aladdin',
+      'sonic-the-hedgehog-3',
+      'shinobi-iii',
+      'rocket-knight-adventures',
+      'ristar',
+      'contra-hard-corps',
+      'castlevania-bloodlines',
+      'vectorman',
+      'kirby-s-dream-land-usa-europe',
+      'super-mario-land-2-6-golden-coins-usa-europe',
+      'wario-land-super-mario-land-3-world',
+    ];
+
+    if (window.EmulatorJS && window.EmulatorJS.prototype) {
+      window.EmulatorJS.prototype.checkStarted = function () {};
+    }
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
+    function buildRomUrl(s, sl, f) {
+      const ext = { snes: '.sfc', genesis: '.md', gb: '.gb', sega32x: '.32x' }[s] || '';
+      if (ext && f.toLowerCase().endsWith('.zip')) {
+        return `/rom-raw/${encodeURIComponent(s)}/${encodeURIComponent(sl || 'game')}${ext}?file=${encodeURIComponent(f)}`;
+      }
+      return `/rom/${encodeURIComponent(s)}/${encodeURIComponent(f)}`;
+    }
+
+    const p = new URLSearchParams(location.search);
+    const ROUND_SEC = parseInt(p.get('sec') || '30', 10);
+    window.__CC = CouchControls.mount({ force: p.get('touch') === '1', restBottom: 128 });
+
+    let games = [];
+    let activeIdx = 0;
+    let standbyIdx = 1;
+    let soundOn = true;
+    let countdown = ROUND_SEC;
+    let smashArmed = false;
+    let smashing = false;
+    let swapsDone = 0;
+
+    // Dual-slot state: one live, one pre-booted & paused on frame 1 behind the scenes!
+    const slots = {
+      A: { el: document.getElementById('slotA'), emu: null, game: null, ready: false },
+      B: { el: document.getElementById('slotB'), emu: null, game: null, ready: false },
+    };
+    let activeKey = 'A';
+    const otherKey = (k) => (k === 'A' ? 'B' : 'A');
+
+    // === Synthesized Arcade BOOM! SFX (0 KB, instant) ===
+    function playExplosionSFX() {
+      if (!soundOn) return;
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        const ctx = new AC();
+        const now = ctx.currentTime;
+        // Sub-bass punch
+        const osc = ctx.createOscillator();
+        const og = ctx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(140, now);
+        osc.frequency.exponentialRampToValueAtTime(28, now + 0.38);
+        og.gain.setValueAtTime(0.32, now);
+        og.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+        osc.connect(og); og.connect(ctx.destination);
+        osc.start(now); osc.stop(now + 0.44);
+        // Filtered noise blast
+        const bufSize = Math.floor(ctx.sampleRate * 0.45);
+        const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / bufSize, 1.4);
+        const noise = ctx.createBufferSource();
+        noise.buffer = buf;
+        const filt = ctx.createBiquadFilter();
+        filt.type = 'lowpass';
+        filt.frequency.setValueAtTime(1400, now);
+        filt.frequency.exponentialRampToValueAtTime(160, now + 0.42);
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.45, now);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+        noise.connect(filt); filt.connect(ng); ng.connect(ctx.destination);
+        noise.start(now);
+        setTimeout(() => ctx.close().catch(() => {}), 700);
+      } catch {}
+    }
+
+    // === Big Arcade Explosion FX on #fx-canvas ===
+    function playExplosionFX(onPeak) {
+      const cv = document.getElementById('fx-canvas');
+      const ctx = cv.getContext('2d');
+      const W = cv.width, H = cv.height;
+      const cx = W * 0.5, cy = H * 0.5;
+      const parts = [];
+      for (let i = 0; i < 40; i++) {
+        const ang = (Math.PI * 2 * i) / 40 + (Math.random() - 0.5) * 0.3;
+        const spd = 2.5 + Math.random() * 9.5;
+        parts.push({
+          x: cx, y: cy, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd,
+          r: 8 + Math.random() * 22,
+          col: i % 3 === 0 ? '#fff7b8' : (i % 3 === 1 ? '#ff8c1a' : '#e82914'),
+          life: 1,
+        });
+      }
+      const stage = document.getElementById('tv-stage');
+      stage.classList.remove('shake'); void stage.offsetWidth; stage.classList.add('shake');
+
+      const t0 = performance.now();
+      let peaked = false;
+      function frame(now) {
+        const dt = now - t0;
+        ctx.clearRect(0, 0, W, H);
+        if (dt >= 85 && !peaked) { peaked = true; if (onPeak) onPeak(); }
+
+        // Expanding shockwave ring
+        const p = Math.min(1, dt / 460);
+        ctx.save();
+        ctx.strokeStyle = `rgba(255, 220, 120, ${(1 - p) * 0.9})`;
+        ctx.lineWidth = Math.max(2, 18 * (1 - p));
+        ctx.beginPath();
+        ctx.arc(cx, cy, 20 + p * 210, 0, Math.PI * 2);
+        ctx.stroke();
+
+        // Central fireball flash
+        if (dt < 200) {
+          const fa = 1 - dt / 200;
+          const grad = ctx.createRadialGradient(cx, cy, 8, cx, cy, 175);
+          grad.addColorStop(0, `rgba(255,255,255,${fa})`);
+          grad.addColorStop(0.45, `rgba(255,180,40,${fa * 0.9})`);
+          grad.addColorStop(1, 'rgba(255,40,0,0)');
+          ctx.fillStyle = grad;
+          ctx.fillRect(0, 0, W, H);
+        }
+
+        // Flying sparks & fireballs
+        for (const pt of parts) {
+          pt.x += pt.vx; pt.y += pt.vy;
+          pt.vx *= 0.95; pt.vy *= 0.95;
+          pt.life = Math.max(0, 1 - dt / 520);
+          ctx.globalAlpha = pt.life;
+          ctx.fillStyle = pt.col;
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pt.r * (0.4 + pt.life * 0.8), 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+
+        if (dt < 540) requestAnimationFrame(frame);
+        else ctx.clearRect(0, 0, W, H);
+      }
+      requestAnimationFrame(frame);
+    }
+
+    function teardownSlot(key) {
+      const s = slots[key];
+      if (s.emu) {
+        try { if (typeof s.emu.pause === 'function') s.emu.pause(true); } catch {}
+        try { if (typeof s.emu.exit === 'function') s.emu.exit(); } catch {}
+      }
+      try {
+        s.el.querySelectorAll('canvas').forEach((cv) => {
+          const gl = cv.getContext('webgl2') || cv.getContext('webgl');
+          if (gl) { const ext = gl.getExtension('WEBGL_lose_context'); if (ext) ext.loseContext(); }
+        });
+      } catch {}
+      s.emu = null;
+      s.game = null;
+      s.ready = false;
+      s.el.innerHTML = '';
+    }
+
+    function bootIntoSlot(key, g, asStandby) {
+      if (!g) return;
+      teardownSlot(key);
+      const s = slots[key];
+      s.game = g;
+      s.ready = false;
+
+      const stateUrl = g.hasState
+        ? `/state/${encodeURIComponent(g.sys)}/${encodeURIComponent(g.slug)}.state?v=${Date.now()}`
+        : undefined;
+      const statePromise = stateUrl
+        ? fetch(stateUrl, { cache: 'no-store' }).then(r => r.ok ? r.arrayBuffer() : null).then(ab => ab ? new Uint8Array(ab) : null).catch(() => null)
+        : null;
+
+      CouchControls.applyEmulatorJSConfig();
+      const cfg = {
+        gameUrl: buildRomUrl(g.sys, g.slug, g.file),
+        dataPath: DATA_PATH,
+        system: g.core || 'snes',
+        gameName: g.title,
+        color: '#5ce0f6',
+        threads: false,
+        disableDatabases: true,
+        startOnLoaded: true,
+        loadStateURL: stateUrl,
+        virtualGamepadSettings: [],
+        defaultOptions: { 'virtual-gamepad': 'disabled', 'shader': 'disabled', 'rewind-enabled': 'disabled' },
+      };
+
+      const emu = new window.EmulatorJS(`#slot${key}`, cfg);
+      if (emu.frontend) emu.frontend.showResumePrompt = () => null;
+      s.emu = emu;
+
+      if (!asStandby) {
+        window.EJS_emulator = emu;
+        window.EJS_core = g.core || 'snes';
+        window.EJS_gameName = g.title;
+        document.title = g.title;
+        document.getElementById('next-label').textContent = `${activeIdx + 1}/${games.length} · 💥 SMASH`;
+      }
+
+      emu.on('start', async () => {
+        const bar = s.el.querySelector('.ejs_menu_bar');
+        if (bar) bar.classList.add('ejs_menu_bar_hidden');
+        let buf = null;
+        if (statePromise) { try { buf = await statePromise; } catch {} }
+        setTimeout(() => {
+          if (s.emu !== emu) return;
+          if (buf && buf.length > 100 && emu.gameManager && typeof emu.gameManager.loadState === 'function') {
+            try { emu.gameManager.loadState(buf); } catch {}
+          }
+          const bar2 = s.el.querySelector('.ejs_menu_bar');
+          if (bar2) bar2.classList.add('ejs_menu_bar_hidden');
+          s.ready = true;
+          if (asStandby) {
+            // Freeze standby game cleanly on frame 1 in RAM (0% active CPU/GPU until smash!)
+            try { if (typeof emu.setVolume === 'function') emu.setVolume(0); } catch {}
+            try { if (typeof emu.pause === 'function') emu.pause(true); } catch {}
+          } else {
+            try { if (typeof emu.setVolume === 'function') emu.setVolume(soundOn ? 0.85 : 0); } catch {}
+            document.getElementById('splash').classList.add('hidden');
+            // Now that Game #1 is live, silently pre-boot Game #2 behind the scenes!
+            setTimeout(() => {
+              const bk = otherKey(activeKey);
+              if (!slots[bk].emu && games[standbyIdx]) {
+                bootIntoSlot(bk, games[standbyIdx], true);
+              }
+            }, 1400);
+          }
+        }, 240);
+      });
+    }
+
+    function updateTimerUI() {
+      const pill = document.getElementById('smash-pill');
+      if (smashArmed) {
+        pill.textContent = '💥 HIT TO SMASH!';
+        pill.classList.add('armed');
+      } else {
+        pill.textContent = `⏱ ${countdown}s`;
+        pill.classList.remove('armed');
+      }
+    }
+
+    function triggerSmashCut() {
+      if (smashing) return;
+      const bk = otherKey(activeKey);
+      const nextSlot = slots[bk];
+      // If standby isn't quite finished yet, wait a beat or fallback
+      if (!nextSlot.emu || !nextSlot.ready) return;
+
+      smashing = true;
+      smashArmed = false;
+      countdown = ROUND_SEC;
+      updateTimerUI();
+      playExplosionSFX();
+
+      playExplosionFX(() => {
+        // INSTANT 1-FRAME SWAP AT PEAK OF EXPLOSION FLASH!
+        const oldKey = activeKey;
+        const oldSlot = slots[oldKey];
+        activeKey = bk;
+        activeIdx = standbyIdx;
+        standbyIdx = (activeIdx + 1) % games.length;
+        swapsDone++;
+
+        // Pause old slot immediately & flip visibility
+        try { if (oldSlot.emu && oldSlot.emu.pause) oldSlot.emu.pause(true); } catch {}
+        try { if (oldSlot.emu && oldSlot.emu.setVolume) oldSlot.emu.setVolume(0); } catch {}
+        oldSlot.el.classList.remove('active');
+        nextSlot.el.classList.add('active');
+
+        // Hand controls & audio immediately to the pre-booted next side-scroller!
+        window.EJS_emulator = nextSlot.emu;
+        window.EJS_core = nextSlot.game.core || 'snes';
+        window.EJS_gameName = nextSlot.game.title;
+        document.title = nextSlot.game.title;
+        document.getElementById('next-label').textContent = `${activeIdx + 1}/${games.length} · 💥 SMASH`;
+        CouchControls.resetAudioUnlock();
+        try { if (nextSlot.emu.setVolume) nextSlot.emu.setVolume(soundOn ? 0.85 : 0); } catch {}
+        try { if (nextSlot.emu.play) nextSlot.emu.play(); } catch {}
+        CouchControls.autoResumeEmulator();
+
+        // After explosion clears, tear down old game & silently pre-load the following game behind the scenes!
+        setTimeout(() => {
+          smashing = false;
+          if (swapsDone >= 6) {
+            location.replace(`./smash.html?idx=${activeIdx}&sec=${ROUND_SEC}`);
+            return;
+          }
+          teardownSlot(oldKey);
+          setTimeout(() => bootIntoSlot(oldKey, games[standbyIdx], true), 350);
+        }, 650);
+      });
+    }
+
+    // Arm smash on the player's NEXT HIT (A or B button press) once 30s countdown hits 0!
+    document.addEventListener('pointerdown', (e) => {
+      if (!smashArmed || smashing) return;
+      const btn = e.target && e.target.closest && e.target.closest('[data-cc-btn="b"], [data-cc-btn="a"]');
+      if (btn) triggerSmashCut();
+    }, { capture: true, passive: true });
+
+    document.addEventListener('keydown', (e) => {
+      if (!smashArmed || smashing) return;
+      if (e.code === 'KeyS' || e.code === 'KeyX' || e.code === 'KeyZ') triggerSmashCut();
+    }, { capture: true });
+
+    document.getElementById('btn-smash').addEventListener('click', () => {
+      CouchControls.autoResumeEmulator();
+      triggerSmashCut();
+    });
+
+    document.getElementById('btn-sound').addEventListener('click', () => {
+      soundOn = !soundOn;
+      const b = document.getElementById('btn-sound');
+      b.textContent = soundOn ? '🔊' : '🔇';
+      b.classList.toggle('on', soundOn);
+      const emu = slots[activeKey].emu;
+      try { if (emu && emu.setVolume) emu.setVolume(soundOn ? 0.85 : 0); } catch {}
+      if (soundOn) CouchControls.autoResumeEmulator();
+    });
+
+    // 1-second round countdown timer
+    setInterval(() => {
+      if (smashing || !slots[activeKey].ready) return;
+      if (countdown > 0) {
+        countdown--;
+        if (countdown === 0) smashArmed = true;
+        updateTimerUI();
+      }
+    }, 1000);
+
+    (async function init() {
+      const list = await (await fetch('./api/roms')).json();
+      games = SIDE_SCROLLERS.map((s) => list.find((g) => g.slug === s)).filter(Boolean);
+      const startIdx = p.has('idx') ? parseInt(p.get('idx'), 10) : 0;
+      activeIdx = Number.isNaN(startIdx) ? 0 : ((startIdx % games.length) + games.length) % games.length;
+      standbyIdx = (activeIdx + 1) % games.length;
+
+      const first = games[activeIdx];
+      if (first) {
+        document.getElementById('splash-art').src = `/thumbs/${encodeURIComponent(first.slug)}.jpg?v=3`;
+        document.getElementById('splash-title').textContent = first.title;
+        bootIntoSlot('A', first, false);
+      }
+    })();
+  </script>
+</body>
+</html>
