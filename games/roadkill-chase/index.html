@@ -478,7 +478,7 @@ let sessionT = 0; // [LIGHT] clock never resets on death — evening keeps comin
 const player = { wx:0, wy:0, vx:0, vy:0, hp:100, maxhp:100, heading:-Math.PI/2,
                  fireCd:0, invuln:0, dmg:0, dead:false, sdx:0, sdy:0,
                  turret:-Math.PI/2, nitroT:0, shieldT:0, rapidT:0, magnetT:0,
-                 boostT:0, flashT:0, dustAcc:0 };
+                 boostT:0, flashT:0, dustAcc:0, turnSm:0 };
 let enemies=[], bullets=[], ebullets=[], booms=[], parts=[], wrecks=[],
     pickups=[], barrels=[], pads=[], floaters=[];
 let barrelTimer = 3, puTimer = 5, spawnAcc = 0, firstPU = true;
@@ -493,7 +493,7 @@ function reset(){
   player.hp = player.maxhp; player.invuln = 0; player.dmg = 0; player.dead = false;
   player.sdx = 0; player.sdy = 0; player.turret = -Math.PI/2; player.heading = -Math.PI/2;
   player.nitroT = 0; player.shieldT = 0; player.rapidT = 0; player.magnetT = 0;
-  player.boostT = 0; player.flashT = 0;
+  player.boostT = 0; player.flashT = 0; player.turnSm = 0;
   barrelTimer = 2.5; puTimer = 4.5; spawnAcc = 0; firstPU = true;
   nextPadDist = 110; nextBlockDist = 320; nextBossDist = 600;
 }
@@ -525,7 +525,7 @@ function makeEnemy(x, y, forceType, boss){
               fireCd:1+Math.random()*1.6, flash:0, ramCd:0,
               phase:Math.random()*6.28, mode:'stalk', teleT:0, chargeT:0,
               chargeA:0, burstN:0, burstT:0, boostT:0, dustAcc:0, nearCd:0,
-              scale: boss?1.55:0.79 };
+              turnSm:0, scale: boss?1.55:0.79 };
   e.sx = (Math.random()<0.5?-1:1)*(55+Math.random()*75);
   return e;
 }
@@ -676,13 +676,18 @@ function update(dt){
   player.vy += (dvy-player.vy)*accK;
   player.wx += player.vx*dt; player.wy += player.vy*dt;
   const spd = Math.hypot(player.vx, player.vy);
+  let pTurnInst = 0;
   if (spd > 30){
     const want = Math.atan2(player.vy, player.vx);
     let dh = want - player.heading;
     while (dh>Math.PI) dh -= Math.PI*2; while (dh<-Math.PI) dh += Math.PI*2;
     const mt = 2.4*dt;
-    player.heading += Math.max(-mt, Math.min(mt, dh));
+    const applied = Math.max(-mt, Math.min(mt, dh));
+    player.heading += applied;
+    pTurnInst = applied/Math.max(dt, 1e-4);
   }
+  // [TOPDOWN] smoothed turn rate drives the side-lean rendering
+  player.turnSm += (pTurnInst - player.turnSm) * Math.min(1, dt*6);
   if (player.vy < 0){ const gain = -player.vy*dt/45; game.dist += gain; game.score += gain; }
   if (player.invuln>0) player.invuln -= dt;
   if (player.flashT>0) player.flashT -= dt;
@@ -814,9 +819,13 @@ function update(dt){
       const sx=e.x-o.x, sy=e.y-o.y, d2=sx*sx+sy*sy, rr2 = e.boss||o.boss ? 96 : 64;
       if (d2>0.01 && d2<rr2*rr2){ const d=Math.sqrt(d2), p=(rr2-d)*22*dt; e.x+=sx/d*p; e.y+=sy/d*p; } }
     const espd = Math.hypot(e.vx,e.vy);
+    let eTurnInst = 0;
     if (espd>24){ const w2 = Math.atan2(e.vy,e.vx); let dh = w2-e.heading;
       while (dh>Math.PI) dh-=Math.PI*2; while (dh<-Math.PI) dh+=Math.PI*2;
-      e.heading += dh*Math.min(1,dt*6); }
+      const applied = dh*Math.min(1,dt*6); e.heading += applied;
+      eTurnInst = applied/Math.max(dt,1e-4); }
+    // [TOPDOWN] smoothed turn rate drives the side-lean rendering
+    e.turnSm += (eTurnInst - e.turnSm) * Math.min(1, dt*5);
     if (e.flash>0) e.flash-=dt;
     if (!eOnRoad && espd>200){ e.dustAcc += dt*10;
       while (e.dustAcc>1){ e.dustAcc--; dust(e.x-Math.cos(e.heading)*30, e.y-Math.sin(e.heading)*30); } }
@@ -930,6 +939,24 @@ function computeDusk(){
 function drawSprite(spr, x, y, ang, scale, alpha){
   const w = spr.w*scale, h = spr.h*scale;
   ctx.save(); ctx.translate(x,y); ctx.rotate(ang); ctx.globalAlpha = alpha==null?1:alpha;
+  ctx.drawImage(spr.img, -w/2, -h/2, w, h); ctx.restore();
+}
+/* [TOPDOWN] Vehicles are side-profile sprites; from the top-down camera the
+   flank must normally be FORESHORTENED (squash ~0.60 on the profile axis) so
+   the car reads as a roof/footprint. Only in a sharp turn does the body roll:
+   the profile un-compresses back toward 1.0 and shears toward the outside of
+   the turn, in proportion to the smoothed turn rate. */
+function vehLean(turnSm){
+  const a = Math.abs(turnSm||0);
+  let t = (a - 0.55) / (2.3 - 0.55); t = t<0 ? 0 : t>1 ? 1 : t;
+  return t*t*(3 - 2*t); // smoothstep: 0 straight, 1 at full-lock swoop
+}
+function drawVehicle(spr, x, y, ang, scale, alpha, turnSm){
+  const lean = vehLean(turnSm);
+  const squash = 0.60 + 0.40*lean;
+  const w = spr.w*scale, h = spr.h*scale*squash;
+  ctx.save(); ctx.translate(x,y); ctx.rotate(ang); ctx.globalAlpha = alpha==null?1:alpha;
+  if (lean > 0.01) ctx.transform(1, 0, -Math.sign(turnSm||0)*lean*0.18, 1, 0, 0); // roll shear
   ctx.drawImage(spr.img, -w/2, -h/2, w, h); ctx.restore();
 }
 function drawShadow(x, y, ang, r){
@@ -1106,12 +1133,12 @@ function draw(){
   // enemies
   for (const e of enemies){
     drawShadow(e.x, e.y, e.heading, e.boss?84:52);
-    drawSprite(e.spr, e.x, e.y, e.heading, e.scale, 1);
+    drawVehicle(e.spr, e.x, e.y, e.heading, e.scale, 1, e.turnSm);
     const tele = e.type==='rammer' && e.mode==='tele';
     if (e.flash>0 || tele){
       ctx.save(); ctx.globalAlpha = tele ? (0.35+0.35*Math.sin(game.t*30)) : e.flash*5;
       ctx.globalCompositeOperation='lighter';
-      drawSprite(e.spr, e.x, e.y, e.heading, e.scale, 1); ctx.restore();
+      drawVehicle(e.spr, e.x, e.y, e.heading, e.scale, 1, e.turnSm); ctx.restore();
     }
     if (e.hp<e.maxhp){ const f = Math.max(0, e.hp/e.maxhp), bw = e.boss?110:48;
       ctx.fillStyle='rgba(0,0,0,.55)'; ctx.fillRect(e.x-bw/2, e.y-(e.boss?86:38), bw, 5);
@@ -1121,7 +1148,7 @@ function draw(){
   if (!player.dead){
     drawShadow(player.wx, player.wy, player.heading, 52);
     const blink = player.invuln>0 && player.shieldT<=0 && ((performance.now()/60)|0)%2===0;
-    drawSprite(SPR.player, player.wx, player.wy, player.heading, 0.79, blink?0.45:1);
+    drawVehicle(SPR.player, player.wx, player.wy, player.heading, 0.79, blink?0.45:1, player.turnSm);
     if (player.shieldT>0){
       ctx.save(); ctx.translate(player.wx, player.wy);
       ctx.strokeStyle = 'rgba(111,232,255,'+(0.55+0.25*Math.sin(game.t*7))+')';
