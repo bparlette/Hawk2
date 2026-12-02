@@ -1,0 +1,1991 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>CLOBBER-OUT!! TURBO — 16-Bit Sprite-Sheet Boxing</title>
+<style>
+  :root {
+    --bg: #12080d;
+    --panel: #1f0e16;
+    --border: #f0b438;
+    --border-dim: #6e3b46;
+    --gold: #ffd454;
+    --red: #e83228;
+    --green: #38e078;
+    --cyan: #68e0f0;
+    --cream: #f8ecd4;
+    --text: #fdf4e4;
+    --muted: #c8a49c;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: radial-gradient(circle at 50% 15%, #301420 0%, var(--bg) 72%);
+    color: var(--text);
+    font-family: 'Trebuchet MS', 'Arial Black', Impact, sans-serif;
+    overflow: hidden;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  #app {
+    width: 100%; max-width: 880px; height: 100%; max-height: 820px;
+    display: flex; flex-direction: column; padding: 8px; gap: 8px;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    background: linear-gradient(180deg, #2e141f 0%, #190a11 100%);
+    border: 2px solid var(--border); border-radius: 6px;
+    padding: 5px 10px; flex-shrink: 0; gap: 8px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.5);
+    /* Stay tappable above the full-screen gptouch overlay (z 1000). */
+    position: relative; z-index: 1100;
+  }
+  .brand {
+    display: flex; align-items: center; gap: 8px; font-weight: 900; letter-spacing: 1.5px;
+    font-size: clamp(13px, 2.3vw, 17px); color: var(--gold);
+    text-shadow: 2px 2px 0 #78100c; font-style: italic;
+  }
+  .brand span.sub {
+    color: var(--cyan); font-size: 10.5px; font-weight: 800; letter-spacing: 1px;
+    font-style: normal; text-shadow: none; display: none;
+  }
+  @media (min-width: 640px) { .brand span.sub { display: inline; } }
+  .toolbar { display: flex; align-items: center; gap: 5px; flex-wrap: nowrap; }
+  .btn-sm {
+    background: #2b141e; color: var(--cream); border: 1.5px solid var(--border-dim);
+    border-radius: 4px; padding: 4px 8px; font-family: inherit; font-size: 11px; font-weight: 800;
+    letter-spacing: 0.5px; cursor: pointer; text-transform: uppercase; white-space: nowrap;
+  }
+  .btn-sm:hover { border-color: var(--gold); color: var(--gold); }
+  .btn-sm:active { transform: translateY(1px); }
+  .btn-sm.active { background: #4d2808; border-color: var(--gold); color: var(--gold); }
+  .btn-sm.head-btn { border-color: var(--cyan); color: var(--cyan); }
+  .btn-sm.sheet-btn { border-color: #f88838; color: #ffb468; }
+
+
+  /* Narrow phones (~390px): TURBO's longer brand + six toolbar buttons
+     overflow — shrink brand and buttons so nothing clips (house fix).
+     Placed after the base .btn-sm rules so it wins the cascade. The title
+     roster's fixed-size portrait canvases also force the 5-col grid wider
+     than a phone stage, clipping the last column — let them scale. */
+  @media (max-width: 480px) {
+    header { padding: 5px 5px; gap: 4px; }
+    .brand { font-size: 10px; letter-spacing: 0; gap: 3px; white-space: nowrap; min-width: 0; }
+    .toolbar { gap: 3px; flex-shrink: 0; }
+    .btn-sm { padding: 2px 2px; font-size: 8.5px; letter-spacing: 0; }
+    .overlay { padding: 8px; }
+    #ov-title .card { padding: 10px 8px; }
+    .roster-btn { min-width: 0; font-size: 8.5px; padding: 4px 2px 3px 2px; }
+    .roster-btn canvas { width: 100%; max-width: 100%; height: auto; }
+  }
+  #stage-wrap {
+    position: relative; flex: 1 1 auto; min-height: 240px;
+    background: #14080e; border: 3px solid var(--border); border-radius: 6px;
+    overflow: hidden; box-shadow: 0 12px 32px rgba(0,0,0,0.65);
+    display: flex; align-items: center; justify-content: center;
+  }
+  canvas#game {
+    width: 100%; height: 100%; display: block;
+    image-rendering: -moz-crisp-edges;
+    image-rendering: -webkit-crisp-edges;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+  /* No-zoom guard (house standard): touch-action is NOT inherited, so it is
+     set explicitly on every surface that actually receives touches. */
+  #stage-wrap, canvas#game,
+  .btn-sm, .btn-primary, .diff-btn, .file-label, .roster-btn {
+    touch-action: none;
+  }
+  /* gptouch A/B buttons glow gold while a star uppercut is banked. */
+  .gp-star {
+    background: rgba(248, 184, 0, 0.88) !important;
+    border-color: #fcfcfc !important;
+    color: #000000 !important;
+    box-shadow: 0 0 18px rgba(248, 216, 48, 0.85) !important;
+  }
+  #scanlines {
+    position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(
+      to bottom,
+      rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px,
+      rgba(0,0,0,0.18) 3px, rgba(0,0,0,0.18) 4px
+    );
+    opacity: 0.4; transition: opacity 0.15s;
+  }
+  #scanlines.off { opacity: 0; }
+
+  /* 16-Bit Neo-Geo Arcade Overlays */
+  .overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; padding: 12px;
+    background: rgba(16, 6, 11, 0.86);
+    z-index: 10; text-align: center; overflow-y: auto;
+  }
+  .overlay.hidden { display: none; }
+  .card {
+    background: linear-gradient(180deg, #2b131e 0%, #170910 100%);
+    border: 3px solid var(--gold); border-radius: 8px;
+    box-shadow: inset 0 0 0 2px #521a28, 0 14px 36px rgba(0,0,0,0.75);
+    padding: 14px 16px; max-width: 520px; width: 100%;
+  }
+  #ov-title .card { max-width: 690px; padding: 12px 14px; }
+  #ov-sheet .card { max-width: 720px; padding: 12px 14px; }
+
+  .title-logo {
+    font-size: clamp(20px, 4vw, 30px); font-weight: 900; letter-spacing: 2px;
+    color: var(--gold); text-shadow: 3px 3px 0 #8a1410;
+    margin: 0 0 4px 0; line-height: 1.1; text-transform: uppercase; font-style: italic;
+  }
+  .subtitle {
+    font-size: 11px; color: var(--cyan); letter-spacing: 2px; text-transform: uppercase;
+    margin-bottom: 10px; font-weight: 800;
+  }
+  .select-head-bar {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    margin-bottom: 8px; flex-wrap: wrap;
+  }
+  .select-head-bar .title-logo { font-size: clamp(18px, 3.4vw, 24px); margin: 0; }
+  .selected-name-tag {
+    font-size: clamp(12px, 2.2vw, 15px); font-weight: 900; color: var(--cyan);
+    letter-spacing: 1px; text-transform: uppercase;
+  }
+  .roster-grid {
+    display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px;
+    margin-bottom: 10px;
+  }
+  .roster-btn {
+    background: linear-gradient(180deg, #421d24 0%, #240d14 100%);
+    border: 2.5px solid #7d4548; border-radius: 5px;
+    padding: 5px 4px 4px 4px; cursor: pointer;
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+    color: var(--muted); font-family: inherit; font-size: 10px; font-weight: 900;
+    text-transform: uppercase; transition: border-color 0.08s, transform 0.08s;
+  }
+  .roster-btn:hover { border-color: var(--cyan); color: #fff; transform: translateY(-1px); }
+  .roster-btn.selected {
+    border-color: var(--gold);
+    background: linear-gradient(180deg, #6e2d18 0%, #3a1412 100%);
+    color: var(--gold); box-shadow: 0 0 12px rgba(255, 212, 84, 0.35);
+  }
+  .roster-btn canvas {
+    width: clamp(54px, 11vw, 92px); height: clamp(58px, 11.6vw, 96px);
+    image-rendering: pixelated; display: block;
+  }
+  .title-footer-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .diff-row { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+  .diff-btn {
+    background: #1b0b12; color: var(--muted); border: 2px solid #6e3b46; border-radius: 4px;
+    padding: 5px 12px; font-family: inherit; font-size: 11.5px; font-weight: 900;
+    cursor: pointer; letter-spacing: 1px;
+  }
+  .diff-btn.selected { background: #5a220c; border-color: var(--gold); color: var(--gold); }
+  .btn-primary {
+    background: linear-gradient(180deg, #f84828 0%, #b81814 100%);
+    color: #fff; border: 2.5px solid var(--gold); border-radius: 5px;
+    padding: 9px 22px; font-family: inherit; font-size: 14px; font-weight: 900;
+    letter-spacing: 2px; cursor: pointer; text-transform: uppercase; font-style: italic;
+    box-shadow: 0 4px 0 #5c0808; min-width: 170px;
+  }
+  .btn-primary:hover { filter: brightness(1.1); }
+  .btn-primary:active { transform: translateY(2px); box-shadow: 0 2px 0 #5c0808; }
+
+  .coach-tip {
+    background: #221018; border: 2px solid var(--gold); border-radius: 5px;
+    padding: 10px 12px; margin: 10px 0; font-size: 12px;
+    color: var(--cream); line-height: 1.45;
+  }
+  .stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 10px 0; }
+  .stat-box { background: #180a10; border: 2px solid #6e3b46; border-radius: 4px; padding: 7px 5px; }
+  .stat-val { font-size: 17px; font-weight: 900; color: var(--gold); }
+  .stat-lbl { font-size: 9.5px; color: var(--muted); text-transform: uppercase; margin-top: 2px; }
+
+  /* Swap Head & Sprite Sheet Inspector */
+  .head-swap-box {
+    display: flex; flex-direction: column; gap: 10px; text-align: left;
+    background: #180a10; border: 2px solid #6e3b46; border-radius: 5px; padding: 12px; margin: 10px 0;
+    font-size: 11.5px;
+  }
+  .head-swap-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: space-between; }
+  .head-input {
+    background: #0d0509; color: var(--gold); border: 2px solid #6e3b46; border-radius: 4px;
+    padding: 5px 8px; font-family: inherit; font-size: 12px; font-weight: 900;
+    text-transform: uppercase; flex: 1; min-width: 140px;
+  }
+  .head-preview-wrap { display: flex; align-items: center; gap: 12px; }
+  canvas#head-preview {
+    width: 64px; height: 68px; background: #3b1922; border: 2px solid var(--gold);
+    image-rendering: pixelated; flex-shrink: 0;
+  }
+  .file-label {
+    display: inline-block; background: #3b1c26; color: var(--cyan);
+    border: 2px solid var(--cyan); border-radius: 4px; padding: 6px 12px; cursor: pointer;
+    font-weight: 900; font-size: 11px; text-transform: uppercase;
+  }
+  .chk-row { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; cursor: pointer; }
+  .chk-row input { accent-color: var(--gold); }
+
+  .sheet-gallery {
+    display: flex; flex-direction: column; gap: 8px; text-align: left;
+    max-height: 360px; overflow-y: auto; margin: 8px 0;
+  }
+  .sheet-item {
+    background: #14080e; border: 1.5px solid #6e3b46; border-radius: 4px; padding: 6px;
+  }
+  .sheet-item-title {
+    font-size: 10px; font-weight: 900; color: var(--gold); letter-spacing: 1px; margin-bottom: 4px;
+  }
+  .sheet-item img {
+    max-width: 100%; height: auto; image-rendering: pixelated; display: block;
+    background: repeating-conic-gradient(#26121c 0% 25%, #1c0c14 0% 50%) 50% / 12px 12px;
+  }
+
+  /* Touch controls are the gamepress gptouch standard (floating stick on the
+     left half + round A/B buttons bottom-right), inlined in the script —
+     there is no DOM pad bar anymore, so the stage gets the full height. */
+  @media (max-width: 540px) {
+    .roster-grid { gap: 5px; }
+    .title-footer-row { justify-content: center; }
+    .title-footer-row .btn-primary { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">
+      🥊 CLOBBER-OUT!! TURBO <span class="sub">16-BIT SPRITE-SHEET EDITION</span>
+    </div>
+    <div class="toolbar">
+      <button id="btn-sheet" class="btn-sm sheet-btn" type="button" title="Inspect Dense Sprite Sheets">SHEET</button>
+      <button id="btn-swap-head" class="btn-sm head-btn" type="button" title="Swap Opponent Head">HEAD</button>
+      <button id="btn-crt" class="btn-sm active" type="button" title="Toggle CRT scanlines">CRT</button>
+      <button id="btn-mute" class="btn-sm" type="button" title="Toggle Sound">🔊 SFX</button>
+      <button id="btn-pause" class="btn-sm" type="button" title="Pause (P)">⏸ Pause</button>
+      <button id="btn-help" class="btn-sm" type="button" title="Controls & Tips">? Tips</button>
+    </div>
+  </header>
+
+  <div id="stage-wrap">
+    <canvas id="game"></canvas>
+    <div id="scanlines"></div>
+
+    <!-- TITLE / BIG-HEAD OPPONENT SELECT OVERLAY -->
+    <div id="ov-title" class="overlay">
+      <div class="card">
+        <div class="select-head-bar">
+          <h1 class="title-logo">CHOOSE OPPONENT</h1>
+          <div id="title-opp-name" class="selected-name-tag">VS "THE SMIRK"</div>
+        </div>
+        <div id="roster-grid" class="roster-grid" role="group" aria-label="Select Opponent"></div>
+        <div class="title-footer-row">
+          <div class="diff-row" role="group" aria-label="Difficulty">
+            <button class="diff-btn" data-diff="rookie" type="button">ROOKIE</button>
+            <button class="diff-btn selected" data-diff="pro" type="button">PRO</button>
+            <button class="diff-btn" data-diff="champ" type="button">CHAMP</button>
+          </div>
+          <button id="btn-start" class="btn-primary" type="button">PRESS START</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- DENSE SPRITE SHEET INSPECTOR OVERLAY -->
+    <div id="ov-sheet" class="overlay hidden">
+      <div class="card">
+        <h2 class="title-logo" style="font-size:22px;">DENSE 16-BIT SPRITE SHEETS</h2>
+        <div class="subtitle">EVERY FIGHTER FRAME SLICED LIVE FROM PACKED ATLAS PNGS</div>
+        <div class="sheet-gallery">
+          <div class="sheet-item">
+            <div class="sheet-item-title">OPPONENT BODY ATLAS — 14 PACKED FRAMES (840×240, 120×120 CELLS)</div>
+            <img id="img-sheet-opp" alt="Opponent Body Sprite Sheet">
+          </div>
+          <div class="sheet-item">
+            <div class="sheet-item-title">PLAYER KID SPARK ATLAS — 12 PACKED FRAMES (576×220, 96×110 CELLS)</div>
+            <img id="img-sheet-pl" alt="Player Sprite Sheet">
+          </div>
+          <div class="sheet-item">
+            <div class="sheet-item-title">CHALLENGER HEADS ATLAS — 10 PACKED 16-BIT PORTRAITS (260×112, 52×56 CELLS)</div>
+            <img id="img-sheet-heads" alt="Heads Sprite Sheet">
+          </div>
+        </div>
+        <button id="btn-sheet-close" class="btn-primary" type="button">BACK TO RING</button>
+      </div>
+    </div>
+
+    <!-- SWAP HEAD OVERLAY -->
+    <div id="ov-head" class="overlay hidden">
+      <div class="card">
+        <h2 class="title-logo" style="font-size:22px;">SWAP OPPONENT HEAD</h2>
+        <div class="subtitle">UPLOAD AN IMAGE OR CALL window.replaceOpponentHead()</div>
+        <div class="head-swap-box">
+          <div class="head-preview-wrap">
+            <canvas id="head-preview" width="52" height="56"></canvas>
+            <div style="display:flex; flex-direction:column; gap:6px; flex:1;">
+              <label class="file-label" for="head-file-input">CHOOSE IMAGE FILE</label>
+              <input id="head-file-input" type="file" accept="image/*" style="display:none;">
+              <label class="chk-row"><input id="chk-pixelate" type="checkbox" checked> 16-BIT PIXELIZE FILTER</label>
+            </div>
+          </div>
+          <div class="head-swap-row">
+            <span style="color:var(--muted); font-weight:900;">NAME:</span>
+            <input id="head-name-input" class="head-input" type="text" maxlength="16" value="SMIRK">
+          </div>
+        </div>
+        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+          <button id="btn-head-done" class="btn-primary" style="max-width:170px;" type="button">DONE</button>
+          <button id="btn-head-reset" class="btn-sm" style="padding:10px 14px; font-size:12px;" type="button">RESET BRUNO</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- BETWEEN ROUNDS OVERLAY -->
+    <div id="ov-round" class="overlay hidden">
+      <div class="card">
+        <h2 id="round-title" class="title-logo" style="font-size:26px;">END OF ROUND 1</h2>
+        <div id="round-sub" class="subtitle">CORNER BREAK</div>
+        <div class="stats-row">
+          <div class="stat-box"><div id="st-landed" class="stat-val">0</div><div class="stat-lbl">Landed</div></div>
+          <div class="stat-box"><div id="st-dodges" class="stat-val">0</div><div class="stat-lbl">Dodges</div></div>
+          <div class="stat-box"><div id="st-score" class="stat-val">0</div><div class="stat-lbl">Score</div></div>
+        </div>
+        <div id="coach-tip" class="coach-tip"></div>
+        <button id="btn-next-round" class="btn-primary" type="button">FIGHT ROUND 2</button>
+      </div>
+    </div>
+
+    <!-- PAUSE / TIPS OVERLAY -->
+    <div id="ov-pause" class="overlay hidden">
+      <div class="card">
+        <h2 id="pause-title" class="title-logo" style="font-size:24px;">BOUT PAUSED</h2>
+        <div class="coach-tip" style="text-align:left;">
+          <b>PRO TIPS TO WIN THE BELT:</b><br>
+          • <b>GUARD BREAK:</b> Gloves HIGH = rip Body Hooks (<b>Z/X</b>). Two body hits drop his guard so you can tag his chin (<b>Q/E</b>)!<br>
+          • <b>DODGE-CANCEL COUNTERS:</b> Dodge a swing with <b>A/D</b> and immediately counter—alternate L/R hands for faster combo chains!<br>
+          • <b>STAR UPPERCUT:</b> Hit his face when he <b>flexes/winks</b> or flashes a star on wind-up, then press <b>SPACE</b>. Below 25% HP it's an instant knockdown!<br>
+          • <b>RED "!" WARNING:</b> Overhead Hammer Smash is <b>unblockable</b>—dodge sideways!
+        </div>
+        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:10px;">
+          <button id="btn-resume" class="btn-primary" style="max-width:170px;" type="button">RESUME</button>
+          <button id="btn-restart-pause" class="btn-sm" style="padding:10px 16px; font-size:12px;" type="button">RESTART BOUT</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- GAME OVER / VICTORY OVERLAY -->
+    <div id="ov-end" class="overlay hidden">
+      <div class="card">
+        <h2 id="end-title" class="title-logo" style="font-size:30px;">KNOCKOUT!!</h2>
+        <div id="end-sub" class="subtitle">KID SPARK WINS BY TKO</div>
+        <div class="stats-row">
+          <div class="stat-box"><div id="end-score" class="stat-val">0</div><div class="stat-lbl">Final Score</div></div>
+          <div class="stat-box"><div id="end-kds" class="stat-val">0</div><div class="stat-lbl">Knockdowns</div></div>
+          <div class="stat-box"><div id="end-time" class="stat-val">0:00</div><div class="stat-lbl">Bout Time</div></div>
+        </div>
+        <div id="end-msg" class="coach-tip"></div>
+        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+          <button id="btn-rematch" class="btn-primary" style="max-width:190px;" type="button">REMATCH</button>
+          <button id="btn-menu" class="btn-sm" style="padding:10px 16px; font-size:12px;" type="button">TITLE SCREEN</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ============================================================================
+  // DENSE 16-BIT SPRITE SHEET ATLASES (PRE-BAKED PACKED PNGS)
+  // ============================================================================
+  const SHEET_URIS = {
+    opp:    "data:image/png;base64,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",
+    player: "data:image/png;base64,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",
+    heads:  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAQQAAABwCAYAAAD4zA5pAAAzI0lEQVR4nO19X2hbV9bvr3bJLaIxucEVIlyEUA7mIwg/DEEMJQTjFmOCGUy5hEGUoYRghpDHUuaaUMoQckvpwzyE8BFCKSWYEi4hlBCC6Q0mhFJMmAdhTBEaIcyHMZqQCWkx/cq1cx/OWVtrr7P2+SMdOUo+/cDIks452mv/WXv938AII4wwwggjjDDCCCOMMIITbwzqwZMThRdR3z95vjOw3x4ERvQMN0b0ZINMH8qJ2N/fj7x2bGzM/D+sg/U601N+2/6u+Xwfi+W3sPHkNwBA65fud68CPa/b+LwsejJ5EBESR4QLRNywDNTrTI83MWZ9V5k8ZJiAC8QchpGeXjDM49MLsqSnrwekJcSbGEPz+b55lXjZA9XvwEgMCz3lt2H6m/c9Zw58PFyfDws9r9v4DBM9Y/GX6JicKLzY399PzQwAGKYgsb+/j/Lb8frTIJCWniSg571MejgzAHyJgKAxATlOHMNAz+s2PsNGT0+chIjJEpJBtH45OM5N9LgklywwNjY2FPTESQhJ++Bl0DNIjOjxkfqGfonRJAMXDoIpTE4UXpTftnfOOJ1aIikTOYhJFzc+GkPolQm+DHpedaZ9EMyA0As9qS7OihiaiJXJQ5g+ljOfV8p58//KozYA4Lv2bwMbpMmJwotvP5zCRqtj/f5Gq4NKOW9e+Wf0P0d9e9cwkbjJOshJR8wt6YLJYnENmh4p6XAmJm1S/JUQZbPScBD0HCTS0pP4wl6JcVm1K5OHUDtVQnV+BgBwuHoGezsNAED7war/2txCySvi9599n/kgTU4UXuw8/AIAsLvVNJ/nih52t5qhV45Os2Xax8EZSRSTGMSkI+a28qidiDnFGXjTYFD0kGtUW/QEKeXEMYckGBQ9vTIDTgNJshtPfrPo4+uKwF3ISelJdFE/zEBKAUB3J67OzyBX9DBemArdS8yBUDj9SWaDxJkBx3hhCns7jVB79o5WMP50w7xqbeTMgzMMzhykxT5Lelo3lwAA6/fXLAmGMyYgbNCVbsdhUB8mJwovLr17BACwUn9mPueTnbDx5DfUpv1r69u7mD6WC9Hsui+K1qzp2d+34zySQpOiS14RQHd+8e82Wh0szJ20vq9v7yaWtGMvmJwovDi/2cD1f/NSEULMoHaqhJJXRN4rW9/niv7zaPHtHa2Y72jx8fcA8M7UYt+DRPRcfnLH/L6LCSQFZxJAl1GQZNFpttBublm7N5CNjUTSw3+XQEyCL5jpYzlLRaPvAVg7jZzAg15ERM/y3780c4SYLRAeL+pr/jnvf7qP3gNdCe/u6mMANtPJmmkTPZ0zFSx/dNpaxJo6yt/zxZ33yug0W6F15ALvO5p/f7zZiKXnzfQkduESz4irETcjIvjgALAWId+BXa+DAE0eyRQkU3LBxQyALr15+ANa8lq4u/rYLLzWL+l2iyjwyc/VLwCozgOlZgsLwXt65ZOr1GyhIlSgklc0ahHZdAC/zZJhZG3oO1w9Y/o/d6L7+R4AHK34r8H/AICnG8CJD8zr+NMNHGbjubfTMBIcLS5ahLXgmvr2LprPf82UDkLtVAl5r+zPg4AhUf/PCPWU3ldhr5lSMd2mjOD+UtFD3msCNxux10dyC0060HQWvqMQIyDbQBQT4IhafLTo9nYafakOmnRAz81aQpA7FdCVFGiHSCPKRdHzv9/cVOngTKH9YNUsbk1ic4G3Oc546k2M9SX1cHrS9D8hbhNxjQeBJLispASi5/0rC871YNquSKqu99p81SDVbiBe9U4dmNR8vm8Wv3yVtgIu5tEf0F1s8jUOSTohLeTiNb+VUCJxTTo5+Q4EJz7A3tGK+cOJD8zf8dpFMynzXhm5omfGp9NsYf3+mnmMNmmlHYTbIbyJMSyW3zK6fBZIKxHS9fLVNR6kNnDQ/E3jGk+CXpgBfa6975UZJIGTU7hsB9xQKHVSIGwwdBHAOXkc5OToxZag6drUNksnTdEu2T6XZEDQJASgN9dqSDpI2G7TVraD8smjSRhcD6W2L8ydDHlZCEl01ST0pIWLicjFoTGFKCmoFymB6Dl/64JhwFZbYwzYWcC12UVJCT3bEDRmwNFptpCHzhU1G0EUsuwkaWjSbAf0mpZZyc7nLks++chgRP2XBZK2l19j/ufjwMaF+iUHX38tzQJVh8RDLmIXk0gKGo+0TBnQ54lrUQBdQx3B38x8hpfWG+BCu7kVUs9cO32WNrMouqOgykZJPAvEBLhkwC2lsnEcaZgBXW+edbSCfzbupIrX5txaZVCsfWnVGEtEhz3IUeIpxx9Kh3qih+vaveyoHPw5rskYpf5wZnDp3SM90XP5yR3V65QG8j6++AyDY+oSLVZy5REqk4eM6pA2P4DoKZyvhp4bZ0Pj64LPq17Ua5etoXVzyUlPz8qS3Nlk9B6BJpHU5dJwwiSTNSm0Sd2Ld4Ffz1+TGnyyQi87Kd2nvY/ymkjwnY+YgWseJGoT29F6HWdXfyRRG7IGbZBRqjNgz2u5LvrxtrmYgsuWAfTBEFzBRhydZivUGb1a8/eOVoDN29jbafRsMAHcXo9ed1p5H5/U8rfkouF+/16R1U6qSWxx/SwjNiVdqduk2HJSP0MZxyjDYru5Zf40eBNjPRsZqT92t5rOed/LqyY5uJBWbbBsCGnEImk74MEVJCblvbLR2XveOTdvG6MW9+Hz9roMJJIeag+Bt6ufnVZOXjkIXFfli0YygrT09KsmcLis8xwumwigM4O09NDv0njw9gDRhlNNstmDbRCldvI2yojGqPdp6eESgivOJa36bNGYQHLWJCPaqDR6zD+k9xBc9gPyMhCkdwGAGoykWfG1iETz+U4Da9dvhKL7ADvwCdCt2pIe7gvm7ZJIK8G4rPbEFDSft7RmS2i+fElPP9b4OFoImmGKM9QoCSEuIlPSs/z3L0NMhhsqaU7JUPfQfGJ9/tW1W2rYOIfc/aVblcfZ3Gn5QUua10HSUzhfNfE4Wnh+r0wgCpKZS+atxaF8de0WLv/wzNDzBicmSXiyiyFwkBWdv+cNceUvEDG7W018de2WCSnliVA8JJMTyxOgiJ4H1SnjG+fBUgQZ1ionpGyrFk7tgraIuOuOh8tyaK4uY3TLjwGbt1O5SuM+lxJOnHXaNclcO28UPZ0zFdROlVgUZHTk42L5LSvwLcQcgrlDodor9WexzzG/q7gcJVOIo+dBdcpcP30sh4W5k5bLMc6GkGb8+PdEO9ANQJPrTxo3qV3tB6vIe2WUP7yOJ8933kjldqQOkllVIV1YDsSjp8G9DVQmD2H5o9MozQYEOXTGhbmTqJRtjsYXMIXn5uE2DHFmwDtEG6DDhSnkivoikGpF3CLii0a6tghJahlKjD/dwB6Af6xcDT5ZDZ5/1brO6itFHdIMV+Y7JSeAgyYR4DYkcrrisik3Wh1rPtWmj6C+vYvatL/RcMZ5p/Wrn8wEP9Q6D98lqj2T5uRi+S21XfXtXdS325brnP7q27uoTHav5xG5SbJDN578huWPTofmrIzrAKCOH33exT0crp7xn6Ewh5/X7xmVmmgDYPKIws/zwaNXCT3FIfDJnEYco0H3G+FP5hyEYY84nbWTNqz7SVo4XD2DHPxcAQ0XP182k5egDRBBeiC0eAWXrv3z+j1zrRXEwwaJxx30YkikHZAGvlLOG7uK3Nlq00dw7sJZgHRGR7yFM6JSSQkn2gCdGaSNq1j+6DTurj5GbfqIxbQX2PMrrL+4dMr9+5J5Vcp51LfbVgStZCz8f29iLLTJAeGU4qRMnK6XEijPRCV6KUI05J1ZfWxJ1p3mVZRm5zAOZsAOVCQZgq0lFPJNiX++8qhtcjkA4M2k6kKU+MRB4hiJS7KxG60OVh61Md3qoNLcQnU+4PLMSt8JFvHC3EnUtx/iTutXPzSWcTxrl99qYufhFyic/uQFAHCf9vHalFmsUQMkdc1PTx0NiXyA4NDM4Mk7m/6qwWedILHI74eOc9Hw/vRrARQsegBfMrrI2lMV6dYELhFJw65UZ9bvr6lx/IA97hyaqsg/l1JCbfoILv8AQ8/5Wxf85wp1kmdm8udQuyqT/lhVyn6/moSfIKHJ//W1UCQtifHnLpzF+3++roZgaynTJLHIPqlMHsJ37e74PKhOhVLLecIS0SXn1PGaPx4z0O0zSXJOrCS1wObSbm6ZzUIrQpT3yijNzmE5+H9n6TwKpz95kUpC0AwsvIO4gfHu6mNg9TFW6s8sJkId7XdyB7i/FjCF237cPYDS7JyfnQVg+SOYRssUWKCbxSbBd0O+w/F7adGUvCIqzS0s3/E/Xyy/ZQYu9FyuNsA2Fvqc3L04u4u0o+qqUbB2d2awdC1mb6KBlY/fd+qw1B+yfkL3fjtEnY830N1laQMAwrYjoGv/kZ/fZTsg2XY6zZZlX7myaBd88SbGUDtVMs8wXqyAGRBdPNXbD5iDlUq88vH7uPL1Q/McKUHI3Bwu+Wi1FWRbNWZZnZ8xG4SVmizULwluUCVo9it+3d3Vx/jro6dqn0n1W85xwxCidCMuqtHi1oo9mE5lNgSa7FcWp8yCow4jplAKOL0RxwtTyAEmVTVk2GNhtUliwmW4MuDvtLliw3Do0izw/XzT6P38emnVJuxuNY1qwItS0MI/+81PwZU/hZkm00ld/a2lR1thxVvENH19tVT7d3PdlcVwYowRNeFLZWvXb4SMgTQP/PHzf3/6WM5MKm33BsJxKEQfMQNNKpLSXh5ApbllRNjq/Ayq874lnH5D8xQZG8nmbfOdTL+voou8V8byR/Yi5GKzHnHrlux4WzvNls9sVh9jAX7It5RMueGP10Tgz9f0/7XrN0y/8YW8fn/NSqA6d+EsKuU169qoYCQOS0KIYgpaqjMH6WIy8YnrhlcWbdcULQ5fH2xa9oTxwpSVz07QDHr81bqOuaCiimzQa5RhUULqrEBXXcgF+eefisVzp/Wr6SeCLAtG4jXgJz1F0X+4egYzbKDbK382k0NOgL2dRrd2AHyDkiyaQgbfdnMLZ7/5KWAMfpvJMMzHlxttNVQmDxkPwvSxnEVPfXs3UBlnzGe5omdqN7SbW0ba4kVC6Dq1XxAdecjvyyNcD0IDZxpJbEB5r4zaKf8ekpK5miDjUTZaHd/Wc38N9e22qQClue5Lnn/v8dpFy45QFbRRPyZlAkBXYgy5TVx57poOqXFM2kk4d4syRBEW5k76RpOYhA/N9SfrJMjMRskM5PO157m8H/z9z+v3jFFIW4SuoBjOXDm4BMF9w646AUnCjC2vAd27eTtkYZYpulf/cgUr9WfG4EfiMKkABF7Oi9NIoHt4RieP9efjniYhxwpzJtoCusjoCkC1A0m4cjRc2akAVHouP7kT8iAAtlp27sJZ6/l0nazdqc3Xf6xcRd4rW8VjAKB99c/W2pF1E7RXSbvqdox0D4kiKPRKncT1Jm7QckW0EaTRQzY+KqIrLrw1qpwW3W+uFa431/M50yCdF4BRezhyRc/sRJ1my+8XNlmlgZZcbS7R1EU/VyNkKrMaIRf8L0VS3j/nLpzFueD/TrNlRGraueJyAGinI+bxXVtf5HdXH+Mc8zZpk1Z7L8Hp4rYMYlR5uHfMqEK68nlpkSt6eO/TM5jZaaD9YDWyAhK50jX6fl6/h7uBGnK4ascnlGbnjC0FgC8JsvkgbW5RSBykre1o3H9bKeexMHcS1fkZy9LO/wBbvNRSp01nBMTFZXvtHa1EBjm5oD1H/rmeQ6oI32HbzS0rZp1n1gFQ6efwJsZU5sqhBamE+uXEB/5vB/2nBVXxye8Swykj0Fd/yoGOPIPS7Jy5j49rySvawTCTh4zOL4NiJGjxhTYDlqFo/qdJD31n1/pZM9i5xkk+J67tHFHZoOOFKctNKv8MXWLeE3JFD5Vy3jzD+v7EB377mQ2FzwdOp2yvpHsM8MNKb5yYwtJPTfMn4WIGACzjDTWevwII6U40+fluGBURGCUJyIIpRM+lyUVcmlzEld99bF0fFQtvSQqBHQKASapyMZmNVgedZkvd4WSnc9ccPzaN+pirC5ye//X/TuBSZx+XOrok10tsO98J5eIztpXqGStlWBtXWnRSulm/vxYqo0/07NxYx86Nddw4e82ZFSvBJTRtZwfsRUzzrdNshTxNUoJKqnPLgjZEz5XffYwrv/sYN85es67nyW6yvVr2rytyseQVLUOqhWDh797/wo9mjcmO5MyA1AWAGRUDokxyxtJPTRObIF1jWoUkCRfHBWAZmjh+Xu9GZBFcnVSY7D5fSzaR9IDXUkyy0yrgOhoH74/draYq/pL6ANhqExkUx8b8eoSSGUTSk3cLeEmzBV3FO+R7jXbn+RRPfkPrl66akGZ84hLguHr08/o9VbJBoJ5xwx2BxHTNSxXFZC7/8MxqexJ6zt+6oBZG1ZhRVHbj+NMN43Hj/SBBhnizcQUJXhrKH15X6bFm1JPnO2+4MrloJ6NdzFhbU+pWdL1kBndXH6PTbPlBRJu3sXv/Cz9Ed/O2M8w2qr1x37sWi5WHHqNv8Z1I7oyulFsJbrfphx4JaQh1od96AFGG4l7oSSshACxyL1hcUm0gGwCpdVZBnBhDJjcq9kIPl3zGC1OqOzuKeY8/3TChyXESjFF1mdrIX6Xkp7U3sQ1B85drxi+t0Z1mKxSxSPev1J/hr4+eYqX+zDAFDt5phvMxXSktLOOUMgjOwWEFTOXAErh1W9vpBlmMQyKJ2qXp1lH59pK5ueoguIJ3Erc9Yufk7SBwiU/2OzcIakwrqVejH0imQP9bjEmM1/jTDVP/A0DYi0DXBNdj87ZZF9LwLJ8fBTVSkcQfqTZ08VvoRBmKLddcJ/Q9B0UwAnYCCr/3OFMfxp9uAMHgpS3FbsQ5rciqI5tMTv4culmGe+gmhnC/tPSWaDCLiNkP0hbxtOgRaoOmO7qYHEk4VP/ysPDq0PO0/nDZhEhd6Gd8XF4mVztKszDiMbn9eCQitasyeSiI00A3x0NAy0x1qXFJ6KEiq67wcV/tsd2A0uXI1YDufAyw0wCkFykmuzWqSHFs6HLUWXnSSyBPlpF+eCDIYmRimIwo0/yvFpFHKwA+iWu2Ey7dTbuORDUgSKBik+VuEJZNiNoVpbogIwNbv/RACG+rwzUKxBsaKX8AAHJFO4HLPMPBDAhZVH4ikA2Gfpe3RxpqKeag/vVDax7K1HI5b2meamd6avT1A37iklYsiMKuaXxyzIvC9f9xdNUkGTlLh9fIeziS1l+IPajFdaYjD1biueValpUmmvKwTRnUE6Vb9XOc2+RE4cU/G3dCn2spzeY7xtF55SY56XjGHrnmAHcthH5KfGv08CAd+V7usJQDIUFt1/zXUYVeOPo9eObHz96PjEjUjmejQihAlylpDFoawrUaAdJQ2ktJ+Th60gTfEaLU2yTqAF1XmPQi6YmVEKLgCmNOwmG1A181nUpGBg4CkS4fxoEPFzaQKzZwcXYOCyLST8sudJ3YBGRzFDsgbCJcqlKszcQIKKek+Xw/lEUqd2j6jOiQyLKUPMACidiOSuA7OvcKnLtwNnTALoFsCPyV/5YMotPK3fWDOAlBCzaTiGMGcUwhieuekOiw1yRSAmBLCnGQB1m6LKh8EnB/aa9wSQka4sKltSpLHHxy8eIVZD/I6jBROslaM2TydtKBszI70RVHQvfJnVOeLg30Zjtw0fPthz4druIeWpivxoQJPBuVSzcyAlGm7PcjHXB6WjeXLHU6qqygRNQi1piCy+YyXphKJF33LCEkSdnlIqUWfWes8iIVVqsBx8XwrCCtvjSpjI+auyAdaoWrCAV/325uWZMv64NRVXqonSc+MJJNaRaYWfKvpYVTYiqA3MmIvihmwBOjsjy8lkMuJllfANTvoi6FlMykAXSl7i8WmZ8xCESpDVHzC4hwjVKcAUmAFJcREX8Qh0TcT0oJ3MAYVXCV57bLrD56DmDr39RxfHGVZuf6OuRVo2fn4RchXZnv+Fyc5GKflqil7TQEuYjIfpCFdMDpad30V3qUr1qzCQDh3VTWnuTXyDJdhH5sBxKTE4UXl961qyhJKYHsBnYqvQ9NjdEMnvKUcg4ZXdkvPTQ+QPw5DYA7fsVV99N4H8T4kw0pznZASEywxhQAvZIOdXCSKsMaM5A2hSyZAadHMgWCy2UoF5EsX0Y7zczSefU8RLo2C9Fao+efjTshFcF1vJqWwUcJSZSByOmWxkR+b5bMgNMTxRRk3Qoty1AuHh4nAoRD7umeLJkBp0dj2tLbJQPiuNrGoaXya/M4qapASH2AZRqmAOh+allXgadMS3vCIJgBp4eYAgBV95KIMhTyAh4u28EgmAGnhzOFKD+7VsuPVzOOu36QzIDAmQJBs3XItrqyFyVjPChmQOBeB01KMGqDMvfiUqNdWaJpvXKpCedMIa7enqsajLxW2wVyRW+gzIAQJym4xGzAZgp8t3kZzEDSQ3BJPpp6pBl3XZIOMFhmQCCmQHC5qnl7CZI+6VUAbGlikMyAQJJCnAvS+kwwCGlABcJSRxo1gaNn/+r+frgWYFQhTo0h0PdaRZyDYAaENEyBoHkYZDFZrk4cBDMgcKagMTFpC5E7ZZTL9CCZAYEzBV6JSxZ1AdznRgDhoj28Hw6CGRDimEIUonIvuKTbCzMAemQIgM4UooJBgLDhB7D1OLId9BN81CuSuCM1pgCE1QMAL40ZEKSkoCVXabqp/P6gbCBxkEwB6JbjB6KNqVF1CoBs3Nlp0Q9T4NBclb0yA6APhgB0z4bzS4Z3EZfc4qqjQCmZBz04BKJHMoa4WHpAZwYUkjwM9LiYmYTrRKZhoufbD6esepBxZdJcat+wzDctjsRVOQmILwnQDz2ZuVUAmzFEMQVudKzOz7z0gZFwMgYHM5C7KBUTfVXpAWCCmAAMLT3EGIBktRMBn9ZhnW8utVUD36TemVoEkA09mbtW6P/y2+GTbwjTx3KxBSeGAZweqZNrMe+EV5EeIJzhR3gV6Ln07pHQWRrcFuIqCDJM0MYH0NUJYgJAtvQMrGPijpYf1kFxYUTPcGNEzwgjjDDCCCOMMMIII4wwwggjjDDCwWFkmBhhhCFDnEGRI2vj4sjLkBAjeoYbrzI9aRhAHPqlc2BxCK4qS4SxsW7I87AO1utMD2URyjJhVL+CF359Feh51cYnSybgwoHmMnAQcXGD4gIN1jAMFPD60kNMYOVRG7VTJbW4CzEECiqjYi7A8NHzKo7PQTACiYGmP3P0OzASL3viva70UIivVnCU11gE7BLmstTbsNDzqo7Py2AGhIEUSOGIKr7aL7IsL5YUryM9XC1wvRKIOfADZFwYjU96vExmQMi0hBrHIAeHcJCT7nWk5w+lQyG1IAlz4DUwozBs40Np+L0WsB0kPRozmDn9PwfxUwCAtYf/x/ld5lWXD2LxAL5YODlReHEQnPt1oyeJZKC9lrwiKuUtK+XZtcCGZXyo0K+smiwL/Ebd33y+PzB6hkEy4Iijsa+aigeBQXPu142eP5QOqecuJHm9+PmyWikpijm8jPHhpfvkUYCAu+KTq9AvYRDVsF3fvSwJgdDz2Y6El7F4gMHtRFnQI6tF0WSL2pEGSU/5bbtCVVoJYbwwhcN05mCxgbzXRDV4lqz9wJnEQYxP0qMDqR7C4eoZ7O00UCp6/nkUiC9p3k39xsAln2FFT+cyvAxkzbmzYAZ8gnLQYqlMHsKd1q/q/YOgh07R7llC+I4dZx9zWEj7war/msEZiC56CNTX2tmMWlEUrTS5q+iIq1ZmvzUW41SFly0hALqUkOgot/ObDXMsfByyOrNQQ1ZHn6WhR4IzAn4mogZaLCuP2oYx8P7Jkp4H1anQokkrIcz8LdnZmVqpeqpElCU9AEJSgVadGwif6i2R5Ngzc21Qxr4feobNdqBBo62vw14JSY51S/oc7YSnYQHRGVX1l6M06y+UktfCdETNxazRCzPYaHUwk+DZfBFxiSGudFlPdCgqAhBmBkD6GoRxTOG/KiK5X5LdlB/HRuBHbPGB5KfvkpuLJiM3+GjMgJhEv8enu+jhTI2YEtHFz6eUh5kkqYGnnYdA5c/7EU05PXIcBiEhRO2ohH7K50tpB3DbC9JIBnFwHZCapdQDAP+sX4+7tG/86/Ej9fOpc98AGIDbUYOchPwkJqB7/txMcP14YQrvsfvfg31K8d3Vx1bEHBnsvImxTHdV10EztWmbmS3MxYup6kGrAfhkzQEoFT3kveBkpc++z4weooPaTSL2zNJ5jBemMBO0i/p+JlgsM8qzXDto4oNIM6CD22akaqYdrS6R9Mh0eV3W9LxKcHKLOOlALibt9FwXRweiOTdNup/pNNsA7QerPR/TrdGjGQb5bgTo4imnQ0IeHZ/kJJ5edlVJDze8yaPPSrNz5jQf3i7ZTq3dSY4ol0yhH3o6Z/zfcxkQCa7xSMoENAzCNiKlg3emlwYuKXApYercN2h89SfzPxAtJfQsIZBYTQeEcnWAgx8GIo/AJshBo/e5eXuSHq9NobTTAG5+0muzVcQxAw0u63US3TTqeLh+0PWx26XJtePCQm1iiycNMwCQ6Y7Kq3TL8SBEnnDdIzMAcGASwjvTS6HPsmAS2nPTQuUUaWwHLsNPlDUYiJ50EhrnTrMLuehJ4tuOOvyjVzoIpCat319LJfW4pB2gG6xDzOBw9YxpZ1S7kkgIcYa3fsdHsx24zmLMclxCz8jIlsA9DVxCSAONUaR9hpQQgAwCkyS44U364QFYB2tqx1Ul5eRxpzH3C9qRfMOhXRsg75WtU5RdB3OmZWrSOl+dB3Czd/pcXp4kln9uG3DZDJJY47MYH2nL2Wh1rLBqoHsKNbBmrrEliVX/KPudBlCYSjy/OLKW3mhBAm5JIIvdnZ7tMiw2vvqTxRQ0pGYImmRAXgU5ONqx13IRxS2mQYlxmkHRGDLrz1CZbGP62ONgMvpqD7E9ro8ntmIzoymwar4rzc5lQgdA3hlfbag0twCsIu/5k/pwNdxWbbH04prL2rDo2mDkKeJd9cKfd3dX/fFqN2/4niD4YxWn/mjBVrJwTJb4z/yp0Gf/sbMZ+ux/FE44n6Fd/5/Ba+5M9/m79z5P1TaLIcQFU2iLSHMxJmUGSeFiCtRel/iTJDjE5epsPv/VDyZ69BTAT5bRjovj2iIDbHXAlQ/gTYyhtvrYnH7dKz3khZGRigAPz72HXNHvO9OPymKR3gSXd4EQxQyyGJ/69i7q222z+Kn/NXD1otNsIQ8AgYQ3DsXgKzxbHNJdnoSeKPzr8SP895NhRgCEFz4tdpc08c/6dbP4Xff2CkMY6XEETd8G3Gc28kmo+up70OUk0liBo+iRIrZcpBxELzEOLhmdu3A2xBTGn27g5/V7WL+/huU7DfP8xfJboUQcnnizMHcS7eYWlu801NOVNXq8iTErToLaJY80A+y4fX7SdpSBMUpdkweTSvCFdvmHZ7H0kHeB00FMtDZ9xHl2ozTQJrYtBMwAsA3fmnrIJYjal98nOv2amAdXF4ghSAnBtaj/W0cX/fkz4hiCJiFEeRvepMaf32ygcL6K+vauM/6eMwO5QGhSbjz5DZXtXWy0brHJ30SuaPvpe4EmKXSaLVx694iVkBJnFCUGwCMiF8tvheIngO7i4bs90fvVtVtYCCaTWWA7DXx17RZW6s9CEoVchCUApc3bwPUbuPL1Q9afvwEoxNLTtX10Ud/eBVYf+390Hat3UN/eRe3UFqrz8BOZNm+HGANfNAS5eMJCvY769m4ooUsGVGmbjDnyffoIzl04C8C2ifA4BN6+9oNVlXHs7TSAEx8Y+rDTMONamp0LMRNOO41raXYONRMjM/jU75cB1YaQJHSYZ/dx0I5lRL1gl4xbHEmxd7QCbN4GkI3Rh8RsHkfBj0KvNLeMDaE6P4NSsKuTAZKuJfF0/f4a6tu7uLI45RRhffG9uxPNLJ3HRusKVurPsPLx+8h7Zetw0qh2a+BqHACrTBq9+hLDve6iivAmyOjKpKC+iQN3NUr7AakH1F9dOwzQZgwa6AZidZotgDFqINjxueQTLHJiCp1my/k8E0QG4NyFs6hf+hqtX9xp1C5EqQ3DAoshyN0mDjyZBuARct1r+M60Un+Glfr3qE0fYWqF7cc3DCJY9AQy+OS9srVTV8p5LMydxOUfwhF/i+W3VGlHNSgGiyYUQv3oKbyJRqgIB7eXUOAPAJSaLUy3Ombh0LHqnHnyMG+a8NT3d8XuLumRp2nL95q77lwgDnNdmTOyXNELG3oZ0+XRo9zYytVCDs6oo+oPAHY8C0k8kgZa4NQ/LnvMCrMtkEoGJtGQgRHQ1RyehAYAXv0ZgO7YU+5K7VQJ37V7M6D+6/Ejy+gH9Kf392szkHiTxLf3ryxgI1gQGrQj3YHuwthodbDyqB26j66jcl4Aui6++2uYWfInlHR1/SwMct3nPTZMAPAndt4ro3VzCeUPr78AAFJ/Csdy6sQheuRi4hV2/B3Yv7f5fB+16RxKXhFXvn5oJizRU5rtMrK8V0b964c4F0zIjVbHWhSVyUOm7Ve+foh6oCrw/ly+0zBqENHTOVMx11C75WLjC4l7L7oM9x4WAHWnDxlHeapzwDz8vmDG1m9+wqenjuLchbMqY+C7LakNfHxkPQneDzwWhNtaCLSpECTNQCC1KZDqAIWT/80royY2G5p//txeQ3V+BtX5Gfzo56H0pDbs3vu8b0mB2xdcbsZeYCSEklfsdkSgx3JdWxPrLGbAcg+AcJwC7cD+PX4nV8r+bnKYcW7SXXVm0LUwyzBWkiAkKpOH0HwelhIkM+AgAyBnYpVyHnmvjNopf8evb7dD4i21BfAncWl2DpXmFmqAZUyka/5Guxi1NVh4lclDfj/98Ew+3nyvMQNpeJOGtFzRM4uEmEKn2cLx6hkjTnOMF6aAraZRlYDH+OujpwCAW3/6N5S8Impffo8KY+zUB7tbTdS3d52qpz+O3ZwVLUKRkPfKvsom+jgK3OYBBJJQQNN4YcqExXMvSa7oYWbJM8VUckUPVYdaGhXFmgRZqQ9ZMgNAqAyVch6VMsyupnFwfi3fZWrsc76Qa6dKmFk6j7XrN7DBRGnADzqpwjb4jD/dCFKGi5aoTTsCibwL8AeFdoW0A6TprPS/z6y6CUIAzOLxxcY1ALDoMZb5whRqp0r+gpsFZpbOoySYFU22XNFDienGtEinWx3MLJ0PhWhbhluhJizMnVSlAiscGf6iQLOFklc0v8f7n2gh0OLOe2UsAKiUtyxV4YfAIOcCGWur8zMhu0ilnPcN0IIZJIkUjQNvN2e6PCBMGiYBWMzB9fvcjtEPaDH3whiyZgQEwxC4SFYp5wGx47t2VOLeCCLISl5RrRMws3Te4rb0W7RD7QWf7+00gnDbe1j+yDZM0eKiz/hO2HFICIDblkAMgFx+tLgXHM+hSVqdn+nuPMFnezsNjLN2rl2/Ydp2vKa7xmQWZHXe7w/Nzx6ni/uqU/fZtPNZwUXM1SYNfpqrkdpHz7SyNNFdPFSuTMYjECPgNQ4J3O/PmTMxWfJmaK5EV9yDliMStXBdEahJKitlCb64o5jDoJgAx5tPnu+8cePE1AsEdgRfV+qExFKXeE2d+t6nZ/Dz+r3Q59q1aLYsHZys3GT9BfyaeLliA6VZ/xYaJEpwkpOC1xW4cWJKzZyTTIFb42mRJ8luJDr5ZDcLMdiJZ5bOo/1gFaWLwc5LYjvbiYkJ0iLMFT1jPOO5AESP5qbjOrfW3rjiH4ahicQmul/2M+VGyN+R11FINjELHitC9Cz//Uus31+zvCB+pGE47J3/nsZ85OeSCUkmFgcthZ1LF7/PoE6Chqh6BjymYVCwVIaSV0QNCBnCgLCEQJyci118sriyATnT4LqitjPxQZCDz7+PG2AStXlFJgp4IZD4HpW7QO3vMJeW3PmMLaQw5VdMuv9FbIIR+cWBdKoPjdH0sZwxrsrnGu9B4DXgBjrq//HCVIg5WTQ5ipBoEkWcJKTBFf6uwTWvXPNG0gEAOPGBFWeh0RaXsp4Uf3/wY+p7/ujIa9HyEL79MLpv08JiCMSZN1phCYEgObmW2szfqxFfQlwlwyK/3iweJaZ+D7AGNE08gnQ5Eh2UFKMFp0jxk9yMnDnQ9VYCV8GvYqyJ7/I3+PX/WLmamB6OTrNlbBLm+VQDIWgvYFv/c0VPD0pSioZIuJgBYe36DadrklCdn8HGtVtqhS3rt4QE4Jpv1F6u51MKeIhOuBd6VJGbrNQH18LP4hm9Moo3AT+EkdQGAMBZAGf03UxycpqEScqI8UGi+4mpyMF2JdgANvfWQpeJHhkaS1WQSULgdMjdVTIZkiDMxNtphPRTVxESPvHIzmDe80QpANi8HSqrRvQs/dRtE08VJrikCwqn5nEI9e1dLMwVLemArtVeXZASnOy3r67dCoUuh+bbjY+NW5VLCBTMJb0BUfUdaKPgjBrwJTue4CUjMek5cbk2ezuNRKndT57vvMFzNbJY/Gmg/R5nErHpz2aQApzfbABVu+Nl8AjgnoTqDhNMFr5DGSt9sDDG2f3ac+jzd6YWI4nT6OmcqRi1YbH8ViiizzLyMV3fYPO2pfJw2qMmKakEvmt0FcdrF7thtME1hcnuLpqUHs4UtAhCXnlqXUThEd1kDJX9nQRykXLdnXsUktKD81VVQogql6YW19lphHJFKuU8ZoqeUc32AFz9yxXLOyOZAWcecfMtCgfNDFz4481GrORgZfI8eb7zRhyxUo3oNFtmV3BxXPqOdijS6bW6+mbnTJCPH9de+T0tAi4hcDos8Z3vkJu3sXv/C6xdv4Gvrt0yOfnkOpSuKw5uUzheuwgA+L9//SQUidkLPRxSDaP2EDOQQWMr9We4u/oY7Qer/rUBjbv3vzD3c/tMaGyFmqBJCL3QQ0zLFfbM2yElA/oD/LHJe2WUvKK/6AN7F7Vvd6upVpSKYoZJ1ofEsDADQlx71FwGAg8u0iL7ouBKAwbAApR8WMFJQm0g9LKDSVTKedQAk3gksbvVtGoeSFcdPWOj5UdZljzp0lo1uw2pR6XZOSP1APCZwsrVQL9uhqz2vYCCvKQNgZjwRqtj9flGq2PiOtrNLbSbN0wUJgD87XLXO0DPkdBsBlmWg4vKmZBqpQaKQDzO6ODfHS5M4XDVvidJvYiDhrajD5LJJCqy6mIKcecTcJsBSQayVBkAqwioFmsuxcR3phZ7LuJ5+ckdXP3LFSsbkcCjIHkyDWAfZQbYag+AUAw+GWjzXhm5+U9CTOwfK1f7KsXOy47ZuSF2RiCJzRKuoqXtB6tWbkaU7k7fy37qh55CoDbIjFPeRkLSeIE4Lwfdp7lqk9oMNPRzWEsSo2A/jKHnEmohq7yys/IgEg18QlIWJBmQaBFaulsQOUc7dJzBMit0K+5shXZ/mpSkm8odjCInKYuz5KhEBPj08ef1gygbgtZu+t+4QplxE4CJmyBPjnTluaztPDIwS/DnuVyZcVb/qPnDXbLmOTsNy9DaC9Iyg16SlP7jS/t9VIUlCdd5nLFFHvb3953FUXikH4eWPMN3VhmCu/zRaTUGHwhLCr1IB5ye8tuwaiBwOgja4TJyRwXs8FfeblfBUk4P5V70e1ALnfas5UoA4aIh9F5KZFq7OTQDIgdtBv2WLJf0AGGmKYOMtI1Ii1B0MSvZP/zzfg6eAYDvL5yOZAxk6Dv15Z1ef8Lg0ceLiQyH71972HsZdp7P4EpwoknYZmHFnClQeDPlAkjxG4CZpBpM0Yu4xiaATLbRmAEtLKptUN9uYzqojUAoeUUTVUgptla5LuNVYHSI+7PcTV0SAg+e4ok+hx02Gv5ei9RzBf1oQVq9QI5HHDMgfHXtFgA9iUxeT/PMuGLFvdrvDgq0eNPs7lHP6jdQKZIh+JzR31UJmmGROj7vlXHl64esmlKQ4RgsBB6jDnQLjLp0N0Jpdg7tB6t9h4uSb5hOFqZQZm0SUujtRsuvfnSn9Su8wO6gHUqzfn/NMAk605FPKiqp1ny+j09PHTXJPv3S81278EJrDwBjzAVsm0eluYWSDNMWi4WgSQYuCSELei7/gBeX3j1iPpPxBFq7ckXPSoen+0pMEtoDTBEYUgd8o+I9IKj1sBK4IKkP+pFG0yKLugaPPl7s+xmxEoJEnJdh+aPTlmsRQNfl9ajdzQQ0i2fO+PY7zavIe2WL27/3qe8GK80i02PPCDz8l0CTKVf0cO7CWVTYYq5MBrn3F//dek5JPDcnGP5M0UPl0SXUpnO4+PlytjSwrEsuaeUAlDzfqKgdesIlBtNu8WzyvESFBWfpXZBwBluJMGRKIMt7XUP22vUblrTgUi0q5Ty+p5oOJz7o237wKiOWIZCUQLaEcDhzB9VAVKaBWJg7aUkFlD1odqT5T6xafocLvvGQcgn8un9+2jShX12O08OlBFrkPALTb2s3Rbk6D6wEbrk7rV+Brx9iGX+2jIiAw20VLJ6rf7mC6WM+M+jXFiLpufwDXlTKW8bXzsPA856dAqzVG3SBJIyS50s9g7IdaPR86whhlkFKmkQpDbZRqcx52H1CNp/CpHdg0sEwITHBZJAjcFsCRXtpLjp54KuMKbewedvo3YMW3ThTAMJnI2o7C8VSkMtSVgSWkP1ANA2Knm8/nArpz1ruflT1Yk1l0K6jZwPZMQNJz4+fve+0IfD2yLZqWY4uaEbhLMcnzqj4MtCXUZEg7Qk8jLl7KEh4UfDKPL7xrYncfDjBhwaRT9Z+fMBJ6JGSAh1yQsVbFtCtOUhFWyioB/DVI66zctjFW7oTdFB66ZPnO2/88SZefPth8PtEiSi/Tu85k/OZlX+NlqBFn/PXQTIDouf3n31vMQXp1eHtdRk6eVsBt02CcJB2g2FET8EWmqRAi4PrqJpVXVqJtZTZgzTqpJUUZKCPDMpS1YfAzz0o5ibp4ZKCRJSLjSMu6CcLI2ISSElBYwqyvWmyEfl9g5hvr5qE0Jc/nyCPIecVhzmk+kCQHH5QYrUL/TIFF7PjOAhmwOnR1AeJqLoBLq/CoCUDDVHqgxT5Y4OQAsg4i0HNt/8SDAHQmQI/6IRnm3G4ToUmHDQzIHB6KIeDMwUeFpzknAJO30EyAwItIlmJOKrIiflsgMFHvSINUwDcwWEaU3iZaoKMaOylKpIsnNIPLX11AhFDC0nbVaUOC4T1OBrMwulPAPRHUD/g9PDELpkroKk5QHjHHRZ6dh76rtuonTOu2AlPaX7Z9LRuLqm2AI0paIlw9DmlNA+DzUALdY5iDlr1pCzoyKQj+EKSuyqHVBOAruEQGI6BAcKMDuhKQESTzFLkOw/VNhg2eogxAO6dlIOYwrCOz4+fvW8+09RQCWJ2w8QIJHpJiMqSjsxdRfT/pXfD7jjOwfspOHFQ4PRIZidPbHrV6Nl5+EWkzv2q0SMNjxyvynzjSMIYBkHHwDomjqBXYVA4RvQMN143ekYYYYQRRhhhhBGGB/8fm53nNtKVcxkAAAAASUVORK5CYII="
+  };
+
+  const SHEETS = { opp: new Image(), player: new Image(), heads: new Image() };
+  let sheetsLoaded = 0;
+
+  // Dense frame index maps for Opponent (7x2, 120x120) and Player (6x2, 96x110)
+  const OPP_FRAME = {
+    idle1: 0, idle2: 1, guardHi: 2, guardLo: 3, windL: 4, windR: 5, windH: 6,
+    strikeL: 7, strikeR: 8, strikeD: 9, taunt: 10, hurt: 11, stun: 12, down: 13
+  };
+  const PL_FRAME = {
+    idle1: 0, idle2: 1, dodgeL: 2, dodgeR: 3, block: 4, punchHL: 5,
+    punchHR: 6, punchBL: 7, punchBR: 8, star: 9, hurt: 10, down: 11
+  };
+
+  // ============================================================================
+  // REPLACEABLE OPPONENT HEAD MODULE (SLICES FROM DENSE HEADS ATLAS OR CUSTOM)
+  // ============================================================================
+  const ROSTER_PRESETS = [
+    { id: 'smirk',     name: 'SMIRK',     fullName: '"THE SMIRK"',     slot: 0 },
+    { id: 'buzzcut',   name: 'BUZZCUT',   fullName: '"BUZZCUT"',       slot: 1 },
+    { id: 'flattop',   name: 'FLAT-TOP',  fullName: '"FLAT-TOP"',      slot: 2 },
+    { id: 'fringe',    name: 'FRINGE',    fullName: '"THE FRINGE"',    slot: 3 },
+    { id: 'specs',     name: 'SPECS',     fullName: '"SPECS"',         slot: 4 },
+    { id: 'biggrin',   name: 'BIG GRIN',  fullName: '"BIG GRIN"',      slot: 5 },
+    { id: 'theprof',   name: 'THE PROF',  fullName: '"THE PROF"',      slot: 6 },
+    { id: 'stoneface', name: 'STONEFACE', fullName: '"STONEFACE"',     slot: 7 },
+    { id: 'quiff',     name: 'THE QUIFF', fullName: '"THE QUIFF"',     slot: 8 },
+    { id: 'bruno',     name: 'BRUNO',     fullName: '"IRON JAW" BRUNO',slot: 9 }
+  ];
+
+  const OPPONENT_HEAD_CONFIG = {
+    name: 'SMIRK',
+    fullName: '"THE SMIRK"',
+    mode: 'atlas',        // 'atlas' | 'image' | 'custom'
+    atlasSlot: 0,         // 0..9 in 5x2 heads_atlas.png (52x56 cells)
+    pixelateImage: true,
+    customImage: null,
+    processedImage: null,
+    customDraw: null
+  };
+  let activeRosterId = 'smirk';
+
+  function buildProcessedHeadCanvas(img, pixelate) {
+    const w = pixelate ? 36 : 52, h = pixelate ? 38 : 56;
+    const c = document.createElement('canvas');
+    c.width = w; c.height = h;
+    const cctx = c.getContext('2d');
+    cctx.imageSmoothingEnabled = !pixelate;
+    cctx.save();
+    cctx.beginPath();
+    cctx.ellipse(w / 2, h / 2, w * 0.44, h * 0.46, 0, 0, Math.PI * 2);
+    cctx.clip();
+    const iw = img.naturalWidth || img.width || w;
+    const ih = img.naturalHeight || img.height || h;
+    const s = Math.min(iw, ih);
+    cctx.drawImage(img, (iw - s) / 2, (ih - s) / 2, s, s, 0, 0, w, h);
+    cctx.restore();
+    if (pixelate) {
+      const id = cctx.getImageData(0, 0, w, h);
+      const d = id.data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 80) { d[i + 3] = 0; continue; }
+        d[i + 3] = 255;
+        d[i] = Math.round(d[i] / 36) * 36;
+        d[i + 1] = Math.round(d[i + 1] / 36) * 36;
+        d[i + 2] = Math.round(d[i + 2] / 36) * 36;
+      }
+      cctx.putImageData(id, 0, 0);
+    }
+    cctx.strokeStyle = '#140e18';
+    cctx.lineWidth = 2;
+    cctx.beginPath();
+    cctx.ellipse(w / 2, h / 2, w * 0.44, h * 0.46, 0, 0, Math.PI * 2);
+    cctx.stroke();
+    return c;
+  }
+
+  window.replaceOpponentHead = function replaceOpponentHead(opts = {}) {
+    if (typeof opts.name === 'string' && opts.name.trim()) {
+      const clean = opts.name.trim().toUpperCase().slice(0, 14);
+      OPPONENT_HEAD_CONFIG.name = clean;
+      OPPONENT_HEAD_CONFIG.fullName = opts.fullName ? String(opts.fullName).toUpperCase() : clean;
+      const el = document.getElementById('title-opp-name');
+      if (el) el.textContent = 'VS ' + OPPONENT_HEAD_CONFIG.fullName;
+      const inp = document.getElementById('head-name-input');
+      if (inp) inp.value = clean;
+    }
+    if (typeof opts.pixelate === 'boolean') OPPONENT_HEAD_CONFIG.pixelateImage = opts.pixelate;
+    if (typeof opts.customDraw === 'function') {
+      OPPONENT_HEAD_CONFIG.mode = 'custom';
+      OPPONENT_HEAD_CONFIG.customDraw = opts.customDraw;
+      renderHeadPreview();
+      return;
+    }
+    if (typeof opts.atlasSlot === 'number') {
+      OPPONENT_HEAD_CONFIG.mode = 'atlas';
+      OPPONENT_HEAD_CONFIG.atlasSlot = Math.max(0, Math.min(9, opts.atlasSlot));
+      renderHeadPreview();
+      return;
+    }
+    if (opts.imageUrl) {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        OPPONENT_HEAD_CONFIG.mode = 'image';
+        OPPONENT_HEAD_CONFIG.customImage = img;
+        OPPONENT_HEAD_CONFIG.processedImage = buildProcessedHeadCanvas(img, OPPONENT_HEAD_CONFIG.pixelateImage);
+        renderHeadPreview();
+      };
+      img.src = opts.imageUrl;
+      return;
+    }
+    renderHeadPreview();
+  };
+
+  function selectRosterOpponent(id) {
+    const f = ROSTER_PRESETS.find(r => r.id === id) || ROSTER_PRESETS[0];
+    activeRosterId = f.id;
+    OPPONENT_HEAD_CONFIG.mode = 'atlas';
+    OPPONENT_HEAD_CONFIG.atlasSlot = f.slot;
+    OPPONENT_HEAD_CONFIG.name = f.name;
+    OPPONENT_HEAD_CONFIG.fullName = f.fullName;
+    const el = document.getElementById('title-opp-name');
+    if (el) el.textContent = 'VS ' + f.fullName;
+    const inp = document.getElementById('head-name-input');
+    if (inp) inp.value = f.name;
+    document.querySelectorAll('.roster-btn').forEach(b => {
+      b.classList.toggle('selected', b.getAttribute('data-id') === f.id);
+    });
+    renderHeadPreview();
+  }
+
+  function buildRosterGridUI() {
+    const grid = document.getElementById('roster-grid');
+    if (!grid) return;
+    grid.innerHTML = '';
+    ROSTER_PRESETS.forEach(f => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'roster-btn' + (f.id === activeRosterId ? ' selected' : '');
+      btn.setAttribute('data-id', f.id);
+      const c = document.createElement('canvas');
+      c.width = 52; c.height = 56;
+      const cctx = c.getContext('2d');
+      cctx.imageSmoothingEnabled = false;
+      const col = f.slot % 5, row = Math.floor(f.slot / 5);
+      if (SHEETS.heads.complete && SHEETS.heads.naturalWidth > 0) {
+        cctx.drawImage(SHEETS.heads, col * 52, row * 56, 52, 56, 0, 0, 52, 56);
+      }
+      btn.appendChild(c);
+      const lbl = document.createElement('span');
+      lbl.textContent = f.name;
+      btn.appendChild(lbl);
+      btn.addEventListener('click', () => selectRosterOpponent(f.id));
+      grid.appendChild(btn);
+    });
+  }
+
+  function renderHeadPreview() {
+    const prev = document.getElementById('head-preview');
+    if (!prev) return;
+    const pctx = prev.getContext('2d');
+    pctx.imageSmoothingEnabled = false;
+    pctx.clearRect(0, 0, prev.width, prev.height);
+    if (OPPONENT_HEAD_CONFIG.mode === 'image' && OPPONENT_HEAD_CONFIG.processedImage) {
+      pctx.drawImage(OPPONENT_HEAD_CONFIG.processedImage, 0, 0, prev.width, prev.height);
+    } else if (SHEETS.heads.complete && SHEETS.heads.naturalWidth > 0) {
+      const s = OPPONENT_HEAD_CONFIG.atlasSlot;
+      pctx.drawImage(SHEETS.heads, (s % 5) * 52, Math.floor(s / 5) * 56, 52, 56, 0, 0, 52, 56);
+    }
+  }
+
+  function drawOpponentHeadFromSheet(targetCtx, cx, cy, expression, isHurtFlash) {
+    const cfg = OPPONENT_HEAD_CONFIG;
+    const w = 52, h = 56;
+    const dx = Math.round(cx - w / 2), dy = Math.round(cy - h / 2);
+
+    if (cfg.mode === 'custom' && typeof cfg.customDraw === 'function') {
+      cfg.customDraw(targetCtx, { x: cx, y: cy, expression, isHurtFlash });
+      return;
+    }
+
+    targetCtx.save();
+    targetCtx.imageSmoothingEnabled = false;
+    if (cfg.mode === 'image' && cfg.processedImage) {
+      targetCtx.drawImage(cfg.processedImage, dx, dy, w, h);
+    } else if (SHEETS.heads.complete && SHEETS.heads.naturalWidth > 0) {
+      const s = cfg.atlasSlot;
+      targetCtx.drawImage(SHEETS.heads, (s % 5) * 52, Math.floor(s / 5) * 56, 52, 56, dx, dy, w, h);
+    }
+
+    if (isHurtFlash || expression === 'hurt') {
+      targetCtx.fillStyle = 'rgba(255, 64, 32, 0.38)';
+      targetCtx.beginPath();
+      targetCtx.ellipse(cx, cy, 18, 20, 0, 0, Math.PI * 2);
+      targetCtx.fill();
+    } else if (expression === 'angry') {
+      targetCtx.fillStyle = '#ff3020';
+      targetCtx.fillRect(Math.round(cx - 10), Math.round(cy - 6), 6, 3);
+      targetCtx.fillRect(Math.round(cx + 4),  Math.round(cy - 6), 6, 3);
+    } else if (expression === 'ko') {
+      targetCtx.strokeStyle = '#140e18'; targetCtx.lineWidth = 3;
+      targetCtx.beginPath();
+      targetCtx.moveTo(cx - 11, cy - 8); targetCtx.lineTo(cx - 4, cy - 1);
+      targetCtx.moveTo(cx - 4, cy - 8);  targetCtx.lineTo(cx - 11, cy - 1);
+      targetCtx.moveTo(cx + 4, cy - 8);  targetCtx.lineTo(cx + 11, cy - 1);
+      targetCtx.moveTo(cx + 11, cy - 8); targetCtx.lineTo(cx + 4, cy - 1);
+      targetCtx.stroke();
+    }
+    targetCtx.restore();
+  }
+
+  // ==================== 16-BIT FM-SYNTH ARCADE AUDIO ====================
+  class SoundEngine {
+    constructor() { this.ctx = null; this.muted = false; this.bgmTimer = null; this.bgmStep = 0; }
+    unlock() {
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (AC) this.ctx = new AC();
+      }
+      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    }
+    toggleMute() { this.muted = !this.muted; if (this.muted) this.stopBgm(); return this.muted; }
+    tone(freq, dur, type = 'sawtooth', vol = 0.10, slideTo = null, delay = 0) {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime + delay;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      if (slideTo !== null) osc.frequency.exponentialRampToValueAtTime(Math.max(24, slideTo), now + dur);
+      gain.gain.setValueAtTime(vol, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(gain); gain.connect(this.ctx.destination);
+      osc.start(now); osc.stop(now + dur + 0.01);
+    }
+    noise(dur, vol = 0.14, hp = 300, lp = 3400, delay = 0) {
+      if (this.muted || !this.ctx) return;
+      const now = this.ctx.currentTime + delay;
+      const len = Math.max(1, Math.floor(this.ctx.sampleRate * dur));
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) data[i] = Math.random() * 2 - 1;
+      const src = this.ctx.createBufferSource(); src.buffer = buf;
+      const f1 = this.ctx.createBiquadFilter(); f1.type = 'highpass'; f1.frequency.setValueAtTime(hp, now);
+      const f2 = this.ctx.createBiquadFilter(); f2.type = 'lowpass'; f2.frequency.setValueAtTime(lp, now);
+      const gain = this.ctx.createGain();
+      gain.gain.setValueAtTime(vol, now); gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(f1); f1.connect(f2); f2.connect(gain); gain.connect(this.ctx.destination);
+      src.start(now);
+    }
+    bell(count = 1) {
+      for (let i = 0; i < count; i++) {
+        const d = i * 0.22;
+        this.tone(920, 0.45, 'triangle', 0.16, 905, d);
+        this.tone(1380, 0.35, 'sine', 0.11, 1365, d);
+      }
+    }
+    whoosh() { this.noise(0.07, 0.08, 800, 3200); this.tone(280, 0.06, 'triangle', 0.05, 120); }
+    dodge() { this.tone(420, 0.08, 'triangle', 0.08, 760); }
+    hitBody(combo = 1) { this.tone(Math.min(240, 135 + combo * 16), 0.12, 'triangle', 0.22, 46); this.noise(0.09, 0.17, 140, 1100); }
+    hitHead(combo = 1) { this.tone(Math.min(520, 270 + combo * 32), 0.10, 'sawtooth', 0.14, 85); this.noise(0.10, 0.19, 450, 3200); }
+    guardBreak() { this.tone(520, 0.07, 'square', 0.11, 780); this.tone(780, 0.09, 'square', 0.10, 980, 0.06); }
+    block() { this.tone(185, 0.08, 'sawtooth', 0.10, 95); this.noise(0.05, 0.09, 250, 1200); }
+    playerHit() { this.tone(120, 0.20, 'sawtooth', 0.18, 42); this.noise(0.16, 0.22, 110, 1600); }
+    starGet() { this.tone(659, 0.07, 'triangle', 0.12, null, 0); this.tone(880, 0.07, 'triangle', 0.12, null, 0.06); this.tone(1318, 0.16, 'square', 0.11, null, 0.12); }
+    starPunch() { this.tone(240, 0.16, 'sawtooth', 0.18, 840, 0); this.tone(160, 0.26, 'square', 0.18, 45, 0.10); this.noise(0.24, 0.25, 180, 3600, 0.08); }
+    tell() { this.tone(820, 0.07, 'square', 0.09, 1120); }
+    tellHeavy() { this.tone(380, 0.11, 'sawtooth', 0.11, 240); this.tone(760, 0.11, 'square', 0.09, 520, 0.06); }
+    knockdown() { this.tone(320, 0.40, 'sawtooth', 0.16, 52); this.noise(0.36, 0.20, 90, 1400, 0.08); }
+    countBeep(final = false) { this.tone(final ? 987 : 587, final ? 0.32 : 0.10, 'square', 0.10); }
+    winFanfare() { [523, 659, 784, 1046, 784, 1046].forEach((n, i) => this.tone(n, i === 5 ? 0.38 : 0.10, 'sawtooth', 0.10, null, [0,0.1,0.2,0.3,0.44,0.56][i])); }
+    loseJingle() { [392, 370, 349, 293].forEach((n, i) => this.tone(n, 0.22, 'sawtooth', 0.10, null, i * 0.18)); }
+    startBgm() {
+      if (this.muted || this.bgmTimer) return;
+      const bass = [110, 110, 130, 146, 110, 110, 164, 146, 98, 98, 123, 130, 110, 130, 146, 164];
+      const lead = [0, 440, 523, 587, 0, 659, 587, 523, 440, 0, 493, 523, 587, 523, 493, 440];
+      this.bgmTimer = setInterval(() => {
+        if (this.muted || !this.ctx || state.mode !== 'fight') return;
+        const i = this.bgmStep % bass.length;
+        this.tone(bass[i], 0.11, 'sawtooth', 0.045);
+        if (lead[i]) this.tone(lead[i], 0.09, 'triangle', 0.04);
+        if (i % 4 === 2) this.noise(0.035, 0.035, 1600, 5200);
+        this.bgmStep++;
+      }, 145);
+    }
+    stopBgm() { if (this.bgmTimer) { clearInterval(this.bgmTimer); this.bgmTimer = null; } }
+  }
+  const sfx = new SoundEngine();
+
+  // ==================== 16-BIT ARCADE 384x264 VIRTUAL CANVAS ====================
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const stageWrap = document.getElementById('stage-wrap');
+  const V_W = 384, V_H = 264;
+
+  const buf = document.createElement('canvas');
+  buf.width = V_W; buf.height = V_H;
+  const g = buf.getContext('2d');
+  g.imageSmoothingEnabled = false;
+
+  function resizeCanvas() {
+    const rect = stageWrap.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(320, Math.floor(rect.width * dpr));
+    canvas.height = Math.max(220, Math.floor(rect.height * dpr));
+    ctx.imageSmoothingEnabled = false;
+  }
+  window.addEventListener('resize', resizeCanvas);
+
+  // ==================== GAME STATE ====================
+  const DIFFS = {
+    rookie: { name: 'ROOKIE', oppHp: 115, speedMul: 0.85, dmgMul: 0.78, aggro: 0.85 },
+    pro:    { name: 'PRO',    oppHp: 145, speedMul: 1.0,  dmgMul: 1.0,  aggro: 1.0 },
+    champ:  { name: 'CHAMP',  oppHp: 180, speedMul: 1.18, dmgMul: 1.25, aggro: 1.24 }
+  };
+
+  const state = {
+    mode: 'title',
+    prevModeBeforeModal: 'title',
+    diff: 'pro',
+    round: 1,
+    clock: 180,
+    totalElapsed: 0,
+    score: 0,
+    hitStop: 0,
+    shake: 0,
+    flash: 0,
+    flashColor: '#fff',
+    bannerText: '',
+    bannerSub: '',
+    bannerTimer: 0,
+    crowdExcited: 0,
+    cameraFlashes: [],
+    particles: [],
+    bursts: [],
+    floatingTexts: [],
+    stats: { landed: 0, dodges: 0, oppKdsTotal: 0, playerKdsTotal: 0, oppKdsRound: 0, playerKdsRound: 0 },
+    kd: { who: null, count: 0, timer: 0, mash: 0, targetMash: 8, oppRiseAt: 5, done: false, tko: false, refX: -36 },
+    player: {
+      hp: 100, displayHp: 100, maxHp: 100,
+      hearts: 20, maxHearts: 20,
+      stars: 0, maxStars: 3,
+      tired: false, tiredTimer: 0,
+      state: 'idle', stateTimer: 0, stateDur: 0,
+      punchDealt: false, dodgeJustSuccess: false,
+      xOffset: 0, yOffset: 0, lastHand: 'R', combo: 0
+    },
+    opp: {
+      hp: 145, displayHp: 145, maxHp: 145,
+      guard: 'high', guardTimer: 1.4, bodyHitsWhileHigh: 0,
+      state: 'idle', stateTimer: 0, stateDur: 0,
+      attackType: null, attackDealt: false, attackTimer: 1.5,
+      counterWindow: false, starWindow: false,
+      speech: '', speechTimer: 0, hurtDir: 0, stunHits: 0, breathe: 0
+    }
+  };
+
+  const COACH_TIPS = [
+    'HIT HIS BODY TWICE WHEN HE GUARDS HIGH TO DROP HIS HANDS AND OPEN HIS CHIN!',
+    'WHEN HE FLEXES & WINKS, TAG HIS FACE FOR A GUARANTEED STAR UPPERCUT!',
+    'DODGE HIS SWINGS WITH A/D AND IMMEDIATELY COUNTER — ALTERNATE L/R FOR FASTER COMBOS!',
+    'RED "!" OVERHEAD SMASHES CANNOT BE BLOCKED — DODGE SIDEWAYS!'
+  ];
+
+  function spawnParticles(x, y, color, count = 12, speed = 110) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = (0.35 + Math.random() * 0.85) * speed;
+      state.particles.push({
+        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 35,
+        life: 0.25 + Math.random() * 0.24, maxLife: 0.49,
+        size: Math.random() < 0.5 ? 2 : 3, color
+      });
+    }
+  }
+  function spawnSweat(x, y, dir) {
+    for (let i = 0; i < 7; i++) {
+      state.particles.push({
+        x: x + (Math.random() - 0.5) * 12, y: y + (Math.random() - 0.5) * 8,
+        vx: (dir || (Math.random() < 0.5 ? -1 : 1)) * (55 + Math.random() * 65),
+        vy: -60 - Math.random() * 55,
+        life: 0.36 + Math.random() * 0.18, maxLife: 0.54, size: 2, color: '#9cf8fc'
+      });
+    }
+  }
+  function spawnBurst(x, y, r = 18) { state.bursts.push({ x, y, r, life: 0.14, maxLife: 0.14 }); }
+  function addFloatingText(x, y, text, color = '#ffd454', size = 12) {
+    state.floatingTexts.push({ x, y, text, color, size, life: 0.82, maxLife: 0.82 });
+  }
+  function setBanner(text, sub = '', dur = 1.6) { state.bannerText = text; state.bannerSub = sub; state.bannerTimer = dur; }
+  function triggerShake(amount = 5, flash = 0, color = '#ffffff') {
+    state.shake = Math.max(state.shake, amount);
+    if (flash > 0) { state.flash = Math.max(state.flash, flash); state.flashColor = color; }
+  }
+  function updateStarButtonUI() {
+    // No pad bar anymore: a banked star makes the gptouch A/B buttons glow
+    // gold (A+B together throws the uppercut).
+    if (!touchCtl || !touchCtl._buttons) return;
+    const ready = state.player.stars > 0 && state.mode === 'fight' && !state.player.tired;
+    ['a', 'b'].forEach(id => {
+      const b = touchCtl._buttons[id];
+      if (b && b.el) b.el.classList.toggle('gp-star', ready);
+    });
+  }
+
+  function showOverlay(id) {
+    ['ov-title', 'ov-sheet', 'ov-head', 'ov-round', 'ov-pause', 'ov-end'].forEach(oid => {
+      document.getElementById(oid).classList.toggle('hidden', oid !== id);
+    });
+  }
+
+  function startNewBout() {
+    sfx.unlock();
+    const d = DIFFS[state.diff];
+    state.round = 1; state.score = 0; state.totalElapsed = 0;
+    state.stats = { landed: 0, dodges: 0, oppKdsTotal: 0, playerKdsTotal: 0, oppKdsRound: 0, playerKdsRound: 0 };
+    state.player.maxHp = 100; state.player.hp = 100; state.player.displayHp = 100;
+    state.player.hearts = 20; state.player.stars = 0; state.player.tired = false;
+    state.opp.maxHp = d.oppHp; state.opp.hp = d.oppHp; state.opp.displayHp = d.oppHp;
+    startRound(1);
+  }
+
+  function startRound(num) {
+    state.round = num; state.clock = 180;
+    state.stats.oppKdsRound = 0; state.stats.playerKdsRound = 0;
+    state.particles = []; state.bursts = []; state.floatingTexts = [];
+    if (num > 1) {
+      state.player.hp = Math.min(state.player.maxHp, state.player.hp + 35);
+      state.player.displayHp = state.player.hp;
+      state.player.hearts = 20; state.player.tired = false;
+      state.opp.hp = Math.min(state.opp.maxHp, state.opp.hp + Math.round(state.opp.maxHp * 0.28));
+      state.opp.displayHp = state.opp.hp;
+    }
+    resetFightersToNeutral();
+    showOverlay(null);
+    state.mode = 'intro';
+    setBanner(`ROUND ${num}`, num === 3 ? 'FINAL ROUND!' : 'FIGHT!', 1.65);
+    sfx.bell(2);
+    updateStarButtonUI();
+  }
+
+  function resetFightersToNeutral() {
+    const p = state.player;
+    p.state = 'idle'; p.stateTimer = 0; p.stateDur = 0; p.punchDealt = false;
+    p.dodgeJustSuccess = false; p.xOffset = 0; p.yOffset = 0; p.combo = 0;
+    const o = state.opp;
+    o.state = 'idle'; o.stateTimer = 0; o.stateDur = 0; o.attackType = null;
+    o.attackDealt = false; o.counterWindow = false; o.starWindow = false;
+    o.guard = 'high'; o.guardTimer = 1.2; o.attackTimer = 1.25; o.bodyHitsWhileHigh = 0;
+    o.speech = ''; o.speechTimer = 0; o.stunHits = 0;
+  }
+
+  function openModal(ovId) {
+    state.prevModeBeforeModal = state.mode;
+    if (state.mode === 'fight') state.mode = 'paused';
+    showOverlay(ovId);
+  }
+  function closeModal() {
+    if (state.prevModeBeforeModal === 'fight') { state.mode = 'fight'; showOverlay(null); }
+    else if (state.prevModeBeforeModal === 'title') { state.mode = 'title'; showOverlay('ov-title'); }
+    else showOverlay(null);
+  }
+
+  function togglePause(fromHelp = false) {
+    if (state.mode === 'fight') {
+      state.mode = 'paused';
+      document.getElementById('pause-title').textContent = fromHelp ? 'BOXING GUIDE' : 'BOUT PAUSED';
+      showOverlay('ov-pause');
+    } else if (state.mode === 'paused') {
+      state.mode = 'fight';
+      showOverlay(null);
+    } else if (state.mode === 'title' && fromHelp) {
+      document.getElementById('pause-title').textContent = 'BOXING GUIDE';
+      showOverlay('ov-pause');
+    }
+  }
+
+  // ==================== PLAYER ACTIONS ====================
+  function handleAction(action) {
+    sfx.unlock();
+    if (state.mode === 'knockdown') {
+      if (state.kd.who === 'player' && !state.kd.done &&
+          (action === 'star' || action.startsWith('head') || action.startsWith('body'))) {
+        state.kd.mash++;
+        sfx.tone(320 + state.kd.mash * 40, 0.05, 'square', 0.08);
+        triggerShake(2);
+      }
+      return;
+    }
+    if (state.mode !== 'fight') return;
+    const p = state.player;
+
+    if (action === 'dodgeLeft' || action === 'dodgeRight') {
+      if (p.state === 'idle' || p.state === 'block') {
+        p.state = action === 'dodgeLeft' ? 'dodgeL' : 'dodgeR';
+        p.stateDur = 0.34; p.stateTimer = p.stateDur; p.dodgeJustSuccess = false;
+        sfx.dodge();
+      }
+      return;
+    }
+    if (action === 'block') {
+      if (p.state === 'idle') { p.state = 'block'; p.stateDur = 0.36; p.stateTimer = p.stateDur; }
+      else if (p.state === 'block') p.stateTimer = Math.max(p.stateTimer, 0.18);
+      return;
+    }
+    if (p.tired) {
+      addFloatingText(192, 195, 'TIRED! DODGE!', '#f878f8', 11);
+      sfx.tone(140, 0.08, 'square', 0.07);
+      return;
+    }
+
+    const canPunch = (p.state === 'idle' || p.state === 'block' ||
+      ((p.state === 'dodgeL' || p.state === 'dodgeR') && p.dodgeJustSuccess));
+
+    if (action === 'star') {
+      if (p.stars <= 0) { addFloatingText(192, 195, 'NO STARS!', '#ffd454', 11); return; }
+      if (canPunch) {
+        p.stars--; p.state = 'star'; p.stateDur = 0.42; p.stateTimer = p.stateDur;
+        p.punchDealt = false; p.dodgeJustSuccess = false;
+        sfx.starPunch(); updateStarButtonUI();
+      }
+      return;
+    }
+
+    const map = { headLeft: 'punchHL', headRight: 'punchHR', bodyLeft: 'punchBL', bodyRight: 'punchBR' };
+    const nextState = map[action];
+    if (!nextState) return;
+    if (canPunch) {
+      const isLeft = (nextState === 'punchHL' || nextState === 'punchBL');
+      const alternating = (isLeft && p.lastHand === 'R') || (!isLeft && p.lastHand === 'L');
+      p.state = nextState; p.stateDur = alternating ? 0.19 : 0.24; p.stateTimer = p.stateDur;
+      p.punchDealt = false; p.dodgeJustSuccess = false;
+      sfx.whoosh();
+    }
+  }
+
+  function resolvePlayerPunch() {
+    const p = state.player, o = state.opp;
+    const isStar = p.state === 'star';
+    const isHead = p.state === 'punchHL' || p.state === 'punchHR' || isStar;
+    const isLeft = p.state === 'punchHL' || p.state === 'punchBL';
+    const hitX = 192 + (isLeft ? -16 : 16);
+    const hitY = isHead ? 105 : 148;
+
+    if (o.state === 'down') return;
+
+    if (!isStar && o.starWindow) {
+      o.starWindow = false; o.counterWindow = false;
+      if (p.stars < p.maxStars) {
+        p.stars++; sfx.starGet();
+        addFloatingText(192, 74, '★ STAR GET! ★', '#ffd454', 13);
+        updateStarButtonUI();
+      }
+      spawnBurst(hitX, hitY, 22);
+      if (isHead) spawnSweat(192, 98, isLeft ? 1 : -1);
+      applyOppDamage(isHead ? 15 : 12, hitX, hitY, isLeft ? 1 : -1, true, 'COUNTER!');
+      return;
+    }
+
+    if (isStar) {
+      const dmg = (o.hp <= o.maxHp * 0.25) ? o.hp : 36;
+      state.hitStop = 0.13; triggerShake(9, 0.35, '#ffd454');
+      spawnBurst(192, 98, 34);
+      spawnSweat(192, 92, 1); spawnSweat(192, 92, -1);
+      spawnParticles(192, 100, '#ffd454', 24, 150);
+      spawnParticles(192, 100, '#ff3828', 14, 120);
+      applyOppDamage(dmg, 192, 88, 0, true, 'MEGA UPPERCUT!');
+      state.score += 1200; state.crowdExcited = 1.0;
+      return;
+    }
+
+    const oppVulnerable = (o.state === 'stunned' || o.state === 'recover' || o.state === 'hurt' || o.state === 'taunt' || o.counterWindow);
+    const blocked = !oppVulnerable && ((isHead && o.guard === 'high') || (!isHead && o.guard === 'low'));
+    if (blocked) {
+      sfx.block(); drainHearts(2);
+      spawnParticles(hitX, hitY, '#d8c8b8', 7, 70);
+      addFloatingText(hitX, hitY - 10, 'BLOCKED', '#c8b8b0', 11);
+      p.combo = 0; return;
+    }
+
+    const altBonus = ((isLeft && p.lastHand === 'R') || (!isLeft && p.lastHand === 'L')) ? 2 : 0;
+    p.lastHand = isLeft ? 'L' : 'R'; p.combo++;
+    const dmg = (isHead ? 9 : 8) + altBonus + (o.state === 'stunned' ? 3 : 0);
+
+    if (isHead) { sfx.hitHead(p.combo); spawnSweat(192, 98, isLeft ? 1 : -1); }
+    else {
+      sfx.hitBody(p.combo);
+      if (o.state === 'idle' && o.guard === 'high') {
+        o.bodyHitsWhileHigh++;
+        if (o.bodyHitsWhileHigh >= 2) {
+          o.bodyHitsWhileHigh = 0; o.guard = 'low'; o.guardTimer = 1.4;
+          sfx.guardBreak(); addFloatingText(192, 126, 'CHIN OPEN!', '#68e0f0', 12);
+        }
+      }
+    }
+
+    state.hitStop = 0.038; triggerShake(4, 0.07, '#ffffff');
+    spawnBurst(hitX, hitY, 18);
+    spawnParticles(hitX, hitY, isHead ? '#ffd454' : '#68e0f0', 11, 105);
+    const label = o.counterWindow ? 'COUNTER!' : (p.combo >= 3 ? `${p.combo}X COMBO!` : (isHead ? 'POW!' : 'BAM!'));
+    applyOppDamage(dmg, hitX, hitY, isLeft ? 1 : -1, o.state === 'stunned' || o.counterWindow, label);
+    state.score += 150 + p.combo * 45; state.stats.landed++;
+    state.crowdExcited = Math.min(1, state.crowdExcited + 0.25);
+  }
+
+  function applyOppDamage(dmg, x, y, dir, stunExtend, label) {
+    const o = state.opp;
+    o.hp = Math.max(0, o.hp - dmg); o.hurtDir = dir;
+    addFloatingText(x, y - 10, label, '#ffd454', 12);
+    if (o.hp <= 0) { triggerKnockdown('opp'); return; }
+    if (o.state === 'stunned') {
+      o.stunHits++; o.stateTimer = Math.min(o.stateTimer + 0.14, 0.78);
+      if (o.stunHits >= 5) { o.state = 'idle'; o.guard = Math.random() < 0.5 ? 'high' : 'low'; o.attackTimer = 0.72; o.stunHits = 0; }
+    } else if (stunExtend || o.state === 'recover' || o.state === 'taunt') {
+      o.state = 'stunned'; o.stateDur = 0.98; o.stateTimer = 0.98; o.stunHits = 1;
+      o.attackType = null; o.counterWindow = false; o.starWindow = false;
+    } else { o.state = 'hurt'; o.stateDur = 0.20; o.stateTimer = 0.20; }
+  }
+
+  function drainHearts(amount) {
+    const p = state.player;
+    p.hearts = Math.max(0, p.hearts - amount);
+    if (p.hearts === 0 && !p.tired) { p.tired = true; p.tiredTimer = 2.4; addFloatingText(192, 185, 'EXHAUSTED!', '#f878f8', 12); }
+  }
+  function gainHearts(amount) {
+    const p = state.player;
+    p.hearts = Math.min(p.maxHearts, p.hearts + amount);
+    if (p.tired && p.hearts >= 4) { p.tired = false; p.tiredTimer = 0; }
+  }
+
+  // ==================== OPPONENT AI ====================
+  function chooseNextOppAttack() {
+    const o = state.opp, d = DIFFS[state.diff], r = Math.random();
+    if (r < 0.17) {
+      o.state = 'taunt'; o.stateDur = 1.15 / d.speedMul; o.stateTimer = o.stateDur;
+      o.starWindow = true; o.speech = 'TOO SLOW!'; o.speechTimer = 1.0; sfx.tell(); return;
+    }
+    let type = 'leftHook';
+    if (state.round === 1) type = r < 0.48 ? 'leftHook' : (r < 0.80 ? 'rightHaymaker' : 'hammerSmash');
+    else if (state.round === 2) type = r < 0.34 ? 'leftHook' : (r < 0.56 ? 'rightHaymaker' : (r < 0.78 ? 'combo1' : 'hammerSmash'));
+    else type = r < 0.28 ? 'combo1' : (r < 0.50 ? 'hammerSmash' : (r < 0.76 ? 'spin1' : 'rightHaymaker'));
+    startOppWindup(type);
+  }
+
+  function startOppWindup(type) {
+    const o = state.opp, d = DIFFS[state.diff];
+    o.attackType = type; o.state = 'windup'; o.attackDealt = false; o.counterWindow = false; o.starWindow = false;
+    const specs = {
+      leftHook: { dur: 0.62, say: 'HUP!', heavy: false }, rightHaymaker: { dur: 0.74, say: 'HO-HO!', heavy: false },
+      hammerSmash: { dur: 0.88, say: 'CRUSH!', heavy: true }, combo1: { dur: 0.56, say: '1 - 2!', heavy: false },
+      combo2: { dur: 0.42, say: 'BAM!', heavy: false }, spin1: { dur: 0.78, say: 'ANCHOR!', heavy: true },
+      spin2: { dur: 0.40, say: 'SPIN!', heavy: false }, spin3: { dur: 0.42, say: 'WHAM!', heavy: true }
+    };
+    const sp = specs[type];
+    o.stateDur = sp.dur / d.speedMul; o.stateTimer = o.stateDur;
+    o.speech = sp.say; o.speechTimer = 0.75;
+    if (sp.heavy) sfx.tellHeavy(); else sfx.tell();
+  }
+
+  function resolveOppStrike() {
+    const o = state.opp, p = state.player, d = DIFFS[state.diff], type = o.attackType;
+    const unblockable = (type === 'hammerSmash' || type === 'spin1' || type === 'spin3');
+    const isDodging = (p.state === 'dodgeL' || p.state === 'dodgeR');
+    const isBlocking = (p.state === 'block');
+
+    if (isDodging) {
+      p.dodgeJustSuccess = true; state.stats.dodges++; state.score += 200; gainHearts(4);
+      addFloatingText(192, 180, 'NICE DODGE!', '#38e078', 12);
+      if (type === 'combo1') { startOppWindup('combo2'); return; }
+      if (type === 'spin1') { startOppWindup('spin2'); return; }
+      if (type === 'spin2') { startOppWindup('spin3'); return; }
+      o.state = 'recover'; o.stateDur = (type === 'hammerSmash' || type === 'spin3') ? 1.15 : 0.88;
+      o.stateTimer = o.stateDur; o.counterWindow = true; return;
+    }
+
+    if (isBlocking && !unblockable) {
+      sfx.block(); drainHearts(3); p.hp = Math.max(1, p.hp - Math.round(3 * d.dmgMul));
+      triggerShake(3); addFloatingText(192, 184, 'GUARD!', '#68e0f0', 11);
+      if (type === 'combo1') { startOppWindup('combo2'); return; }
+      if (type === 'spin2') { startOppWindup('spin3'); return; }
+      o.state = 'recover'; o.stateDur = 0.55; o.stateTimer = o.stateDur; return;
+    }
+
+    const dmg = Math.round((unblockable ? 26 : (type === 'rightHaymaker' ? 20 : 14)) * d.dmgMul);
+    p.hp = Math.max(0, p.hp - dmg); p.combo = 0;
+    if (p.stars > 0) { p.stars--; updateStarButtonUI(); }
+    drainHearts(4); sfx.playerHit(); state.hitStop = 0.08;
+    triggerShake(8, 0.28, '#e83228'); spawnBurst(192, 198, 24);
+    spawnParticles(192, 198, '#e83228', 16, 120);
+    addFloatingText(192, 174, unblockable ? 'SMASHED!' : 'OUCH!', '#ff4838', 13);
+    if (p.hp <= 0) { triggerKnockdown('player'); return; }
+    p.state = 'hurt'; p.stateDur = 0.36; p.stateTimer = 0.36;
+    o.state = 'recover'; o.stateDur = 0.55; o.stateTimer = 0.55;
+  }
+
+  function triggerKnockdown(who) {
+    state.mode = 'knockdown'; sfx.knockdown();
+    triggerShake(10, 0.35, who === 'opp' ? '#ffd454' : '#e83228'); state.crowdExcited = 1.0;
+    if (who === 'opp') {
+      state.opp.state = 'down'; state.stats.oppKdsRound++; state.stats.oppKdsTotal++; state.score += 1500;
+      const tko = state.stats.oppKdsRound >= 3;
+      const riseAt = tko ? 11 : (state.stats.oppKdsTotal === 1 ? 5 : (state.stats.oppKdsTotal === 2 ? 7 : (Math.random() < 0.55 ? 11 : 8)));
+      state.kd = { who: 'opp', count: 0, timer: 0.85, mash: 0, targetMash: 0, oppRiseAt: riseAt, done: false, tko, refX: -36 };
+      setBanner(tko ? 'T.K.O.!!' : 'DOWN!!', tko ? '3 KNOCKDOWNS!' : `${OPPONENT_HEAD_CONFIG.name} HITS THE MAT!`, 1.7);
+    } else {
+      state.player.state = 'down'; state.stats.playerKdsRound++; state.stats.playerKdsTotal++;
+      const tko = state.stats.playerKdsRound >= 3;
+      state.kd = { who: 'player', count: 0, timer: 0.85, mash: 0, targetMash: 7 + state.stats.playerKdsTotal * 3, oppRiseAt: 0, done: false, tko, refX: -36 };
+      setBanner(tko ? 'T.K.O.!!' : 'KNOCKED DOWN!', tko ? '3 KNOCKDOWNS!' : 'MASH PUNCH / SPACE TO RISE!', 2.0);
+    }
+    updateStarButtonUI();
+  }
+
+  function finishBout(playerWon, method) {
+    state.mode = 'gameOver'; sfx.stopBgm();
+    if (playerWon) sfx.winFanfare(); else sfx.loseJingle();
+    const oppFull = OPPONENT_HEAD_CONFIG.fullName;
+    document.getElementById('end-title').textContent = playerWon ? 'VICTORY!!' : 'DEFEAT';
+    document.getElementById('end-title').style.color = playerWon ? 'var(--gold)' : 'var(--red)';
+    document.getElementById('end-sub').textContent = playerWon ? `KID SPARK WINS BY ${method}!` : `${oppFull} WINS BY ${method}`;
+    document.getElementById('end-score').textContent = state.score.toLocaleString();
+    document.getElementById('end-kds').textContent = `${state.stats.oppKdsTotal} - ${state.stats.playerKdsTotal}`;
+    document.getElementById('end-time').textContent = `${Math.floor(state.totalElapsed / 60)}:${String(Math.floor(state.totalElapsed % 60)).padStart(2, '0')}`;
+    document.getElementById('end-msg').textContent = playerWon
+      ? `YOU DETHRONED ${oppFull} ON ${DIFFS[state.diff].name} MODE! PICK ANOTHER CHALLENGER OR INSPECT THE DENSE SPRITE SHEETS.`
+      : `${oppFull} KEPT THE BELT! BREAK HIS HIGH GUARD WITH 2 BODY HOOKS AND PUNISH HIS WINK FOR STARS.`;
+    showOverlay('ov-end');
+  }
+
+  // ==================== UPDATE LOOP ====================
+  function update(dt) {
+    // Smooth fighting-game trailing damage drain bars
+    state.player.displayHp += (state.player.hp - state.player.displayHp) * Math.min(1, dt * 6);
+    state.opp.displayHp += (state.opp.hp - state.opp.displayHp) * Math.min(1, dt * 6);
+
+    if (Math.random() < (0.04 + state.crowdExcited * 0.16)) {
+      state.cameraFlashes.push({ x: 20 + Math.floor(Math.random() * (V_W - 40)), y: 66 + Math.floor(Math.random() * 44), life: 0.14 });
+    }
+    state.crowdExcited = Math.max(0, state.crowdExcited - dt * 0.35);
+    for (let i = state.cameraFlashes.length - 1; i >= 0; i--) { state.cameraFlashes[i].life -= dt; if (state.cameraFlashes[i].life <= 0) state.cameraFlashes.splice(i, 1); }
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const pt = state.particles[i]; pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vy += 260 * dt; pt.life -= dt;
+      if (pt.life <= 0) state.particles.splice(i, 1);
+    }
+    for (let i = state.bursts.length - 1; i >= 0; i--) { state.bursts[i].life -= dt; if (state.bursts[i].life <= 0) state.bursts.splice(i, 1); }
+    for (let i = state.floatingTexts.length - 1; i >= 0; i--) { const ft = state.floatingTexts[i]; ft.y -= 24 * dt; ft.life -= dt; if (ft.life <= 0) state.floatingTexts.splice(i, 1); }
+
+    state.shake = Math.max(0, state.shake - dt * 28);
+    state.flash = Math.max(0, state.flash - dt * 1.8);
+    if (state.bannerTimer > 0) state.bannerTimer = Math.max(0, state.bannerTimer - dt);
+    state.opp.breathe += dt * 4.5;
+
+    if (state.mode === 'title' || state.mode === 'paused' || state.mode === 'roundEnd' || state.mode === 'gameOver') return;
+    if (state.hitStop > 0) { state.hitStop -= dt; return; }
+    if (state.mode === 'intro') { if (state.bannerTimer <= 0) { state.mode = 'fight'; sfx.startBgm(); updateStarButtonUI(); } return; }
+    if (state.mode === 'knockdown') { updateKnockdown(dt); return; }
+
+    state.totalElapsed += dt;
+    state.clock = Math.max(0, state.clock - dt * 2.1);
+    if (state.clock <= 0) {
+      sfx.bell(3); sfx.stopBgm();
+      if (state.round >= 3) {
+        const ps = state.player.hp / state.player.maxHp + state.stats.oppKdsTotal * 0.45;
+        const os = state.opp.hp / state.opp.maxHp + state.stats.playerKdsTotal * 0.45;
+        finishBout(ps >= os, 'DECISION');
+      } else {
+        state.mode = 'roundEnd';
+        document.getElementById('round-title').textContent = `END OF ROUND ${state.round}`;
+        document.getElementById('st-landed').textContent = state.stats.landed;
+        document.getElementById('st-dodges').textContent = state.stats.dodges;
+        document.getElementById('st-score').textContent = state.score.toLocaleString();
+        document.getElementById('coach-tip').textContent = 'COACH: "' + COACH_TIPS[state.round % COACH_TIPS.length] + '"';
+        document.getElementById('btn-next-round').textContent = `FIGHT ROUND ${state.round + 1}`;
+        showOverlay('ov-round');
+      }
+      return;
+    }
+
+    const p = state.player;
+    if (p.tired) { p.tiredTimer -= dt; if (p.tiredTimer <= 0) { p.tired = false; p.hearts = Math.max(p.hearts, 8); } }
+    if (p.state !== 'idle') {
+      p.stateTimer -= dt;
+      if (!p.punchDealt && (p.state.startsWith('punch') || p.state === 'star')) {
+        if ((p.stateDur - p.stateTimer) >= (p.state === 'star' ? 0.16 : 0.08)) { p.punchDealt = true; resolvePlayerPunch(); }
+      }
+      if (p.stateTimer <= 0) { p.state = 'idle'; p.stateTimer = 0; p.dodgeJustSuccess = false; }
+    }
+    const targetX = p.state === 'dodgeL' ? -52 : (p.state === 'dodgeR' ? 52 : 0);
+    const targetY = p.state === 'block' ? 8 : (p.state === 'star' ? -18 : 0);
+    p.xOffset += (targetX - p.xOffset) * Math.min(1, dt * 26);
+    p.yOffset += (targetY - p.yOffset) * Math.min(1, dt * 26);
+
+    const o = state.opp, d = DIFFS[state.diff];
+    if (o.speechTimer > 0) { o.speechTimer -= dt; if (o.speechTimer <= 0) o.speech = ''; }
+    if (o.state === 'idle') {
+      o.guardTimer -= dt;
+      if (o.guardTimer <= 0) { o.guard = (o.guard === 'high') ? 'low' : 'high'; o.bodyHitsWhileHigh = 0; o.guardTimer = (0.9 + Math.random() * 1.1) / d.aggro; }
+      o.attackTimer -= dt;
+      if (o.attackTimer <= 0) chooseNextOppAttack();
+      return;
+    }
+    o.stateTimer -= dt;
+    if (o.state === 'windup') {
+      o.starWindow = ((o.attackType === 'rightHaymaker' || o.attackType === 'spin3') && o.stateTimer < 0.26 && o.stateTimer > 0.04);
+      o.counterWindow = o.starWindow;
+      if (o.stateTimer <= 0) { o.starWindow = false; o.counterWindow = false; o.state = 'strike'; o.stateDur = 0.22; o.stateTimer = 0.22; o.attackDealt = false; }
+      return;
+    }
+    if (o.state === 'strike') {
+      if (!o.attackDealt && (o.stateDur - o.stateTimer) >= 0.06) { o.attackDealt = true; resolveOppStrike(); }
+      if (o.state === 'strike' && o.stateTimer <= 0) { o.state = 'recover'; o.stateDur = 0.5; o.stateTimer = 0.5; }
+      return;
+    }
+    if (o.state === 'taunt') {
+      o.starWindow = (o.stateTimer > 0.14 && o.stateTimer < o.stateDur - 0.14);
+      if (o.stateTimer <= 0) { o.starWindow = false; o.state = 'idle'; o.attackTimer = 0.85 / d.aggro; }
+      return;
+    }
+    if (o.stateTimer <= 0) { o.state = 'idle'; o.counterWindow = false; o.starWindow = false; o.stunHits = 0; o.attackTimer = (0.85 + Math.random() * 0.9) / d.aggro; }
+  }
+
+  function updateKnockdown(dt) {
+    const kd = state.kd;
+    kd.refX = Math.min(64, kd.refX + dt * 210);
+    if (kd.done) return;
+    if (kd.tko) { if (state.bannerTimer <= 0) { kd.done = true; finishBout(kd.who === 'opp', 'T.K.O.'); } return; }
+    if (kd.who === 'player' && kd.mash >= kd.targetMash && kd.count < 10) {
+      kd.done = true; state.player.hp = Math.round(state.player.maxHp * 0.52); state.player.displayHp = state.player.hp;
+      state.player.hearts = 16; state.player.tired = false; resetFightersToNeutral();
+      state.mode = 'fight'; setBanner('UP AT ' + Math.max(1, kd.count) + '!', 'FIGHT ON!', 1.2); sfx.bell(1); return;
+    }
+    kd.timer -= dt;
+    if (kd.timer <= 0) {
+      kd.count++; kd.timer = 0.82; sfx.countBeep(kd.count === 10);
+      if (kd.who === 'opp' && kd.count === kd.oppRiseAt) {
+        kd.done = true;
+        state.opp.hp = Math.round(state.opp.maxHp * Math.max(0.32, 0.65 - state.stats.oppKdsTotal * 0.12));
+        state.opp.displayHp = state.opp.hp; resetFightersToNeutral();
+        state.mode = 'fight'; setBanner(`${OPPONENT_HEAD_CONFIG.name} UP!`, `RISES AT ${kd.count}!`, 1.2); sfx.bell(1); return;
+      }
+      if (kd.count >= 10) {
+        kd.done = true; setBanner('K.O.!!', kd.who === 'opp' ? `${OPPONENT_HEAD_CONFIG.name} IS OUT!` : 'YOU ARE OUT!', 1.6);
+        setTimeout(() => { if (state.mode === 'knockdown') finishBout(kd.who === 'opp', 'K.O.'); }, 1200);
+      }
+    }
+  }
+
+  // ==================== 16-BIT NEO-GEO UNDERGROUND GYM RENDERER ====================
+  function render() {
+    g.save();
+    g.fillStyle = '#14080e'; g.fillRect(0, 0, V_W, V_H);
+    if (state.shake > 0.4) {
+      g.translate(Math.round((Math.random() - 0.5) * state.shake * 2), Math.round((Math.random() - 0.5) * state.shake * 2));
+    }
+
+    drawUndergroundGymArena();
+    drawOpponentFromSheet();
+    drawPlayerFromSheet();
+    drawReferee();
+    drawVFX();
+    drawFightingGameHUD();
+    drawBanner();
+
+    if (state.flash > 0.05 && Math.floor(performance.now() / 35) % 2 === 0) {
+      g.fillStyle = state.flashColor; g.globalAlpha = Math.min(0.42, state.flash);
+      g.fillRect(0, 48, V_W, V_H - 48); g.globalAlpha = 1;
+    }
+    g.restore();
+
+    const cw = canvas.width, ch = canvas.height;
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#12080d'; ctx.fillRect(0, 0, cw, ch);
+    const scale = Math.min(cw / V_W, ch / V_H);
+    const dw = Math.floor(V_W * scale), dh = Math.floor(V_H * scale);
+    ctx.drawImage(buf, 0, 0, V_W, V_H, Math.floor((cw - dw) / 2), Math.floor((ch - dh) / 2), dw, dh);
+  }
+
+  function drawUndergroundGymArena() {
+    // 1. Warm Terracotta Brick Wall Backdrop
+    const wallGrad = g.createLinearGradient(0, 48, 0, 128);
+    wallGrad.addColorStop(0, '#2a1019');
+    wallGrad.addColorStop(1, '#4a1d24');
+    g.fillStyle = wallGrad; g.fillRect(0, 48, V_W, 82);
+
+    // Brick courses
+    g.fillStyle = '#1e0b12';
+    for (let by = 52; by < 126; by += 8) {
+      g.fillRect(0, by, V_W, 1);
+      const off = ((by / 8) % 2) * 10;
+      for (let bx = off; bx < V_W; bx += 20) g.fillRect(bx, by, 1, 8);
+    }
+
+    // Flickering Neon "FIGHT NIGHT" sign in upper center brick wall
+    const neonOn = Math.floor(performance.now() / 240) % 7 !== 0;
+    g.fillStyle = '#12060a'; g.fillRect(132, 54, 120, 18);
+    g.strokeStyle = neonOn ? '#ff4438' : '#682020'; g.lineWidth = 2; g.strokeRect(133, 55, 118, 16);
+    g.font = '900 10px monospace'; g.textAlign = 'center';
+    g.fillStyle = neonOn ? '#ffd454' : '#784828';
+    g.fillText('★ FIGHT NIGHT ★', 192, 66);
+
+    // Overhead Hanging Cage Lamps + Warm Amber Spotlight Cones
+    g.save();
+    g.globalAlpha = 0.14;
+    g.fillStyle = '#ffd478';
+    g.beginPath(); g.moveTo(86, 48); g.lineTo(18, 195); g.lineTo(165, 195); g.closePath(); g.fill();
+    g.beginPath(); g.moveTo(298, 48); g.lineTo(219, 195); g.lineTo(366, 195); g.closePath(); g.fill();
+    g.restore();
+
+    // Smoky Club Spectators cheering in warm amber rim-light
+    const cheer = Math.floor(state.opp.breathe * 2.0) % 2;
+    const exc = state.crowdExcited > 0.12;
+    for (let row = 0; row < 2; row++) {
+      const y = 96 + row * 12;
+      for (let i = 0; i < 28; i++) {
+        const x = 4 + i * 14 + row * 6;
+        const bob = (exc && (i + row + cheer) % 2 === 0) ? -3 : 0;
+        g.fillStyle = row === 0 ? '#1c0c14' : '#2a121c';
+        g.fillRect(x, y + 6 + bob, 11, 14);
+        g.beginPath(); g.arc(x + 5, y + 3 + bob, 4, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#e89058'; g.fillRect(x + 2, y + bob, 5, 1); // warm rim light on heads
+        if (exc && (i + cheer) % 2 === 0) { g.fillStyle = '#2a121c'; g.fillRect(x - 2, y + bob, 3, 7); g.fillRect(x + 10, y + bob, 3, 7); }
+      }
+    }
+
+    state.cameraFlashes.forEach(cf => {
+      g.fillStyle = '#fff8d8';
+      g.fillRect(cf.x - 4, cf.y, 9, 1); g.fillRect(cf.x, cf.y - 4, 1, 9);
+      g.fillRect(cf.x - 1, cf.y - 1, 3, 3);
+    });
+
+    // 2. Vintage Cream/Tan Canvas Ring Mat (completely different from blue NES ring!)
+    const matGrad = g.createLinearGradient(0, 126, 0, V_H);
+    matGrad.addColorStop(0, '#b89d72');
+    matGrad.addColorStop(0.25, '#d4bc92');
+    matGrad.addColorStop(1, '#a88c60');
+    g.fillStyle = matGrad; g.fillRect(0, 126, V_W, V_H - 126);
+
+    // Painted Crimson & Gold Center Ring Emblem
+    g.save();
+    g.globalAlpha = 0.26;
+    g.strokeStyle = '#a81818'; g.lineWidth = 4;
+    g.beginPath(); g.ellipse(192, 188, 74, 24, 0, 0, Math.PI * 2); g.stroke();
+    g.strokeStyle = '#d89818'; g.lineWidth = 2;
+    g.beginPath(); g.ellipse(192, 188, 56, 17, 0, 0, Math.PI * 2); g.stroke();
+    g.restore();
+
+    // Perspective ring apron border lines
+    g.strokeStyle = '#6e1c1c'; g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(26, 134); g.lineTo(V_W - 26, 134);
+    g.lineTo(V_W + 10, V_H); g.lineTo(-10, V_H);
+    g.closePath(); g.stroke();
+
+    // Mahogany & Brass Corner Posts
+    g.fillStyle = '#14080e'; g.fillRect(8, 80, 14, 62); g.fillRect(V_W - 22, 80, 14, 62);
+    g.fillStyle = '#781c18'; g.fillRect(10, 82, 10, 58); g.fillStyle = '#c83828'; g.fillRect(11, 82, 3, 58);
+    g.fillStyle = '#781c18'; g.fillRect(V_W - 20, 82, 10, 58); g.fillStyle = '#c83828'; g.fillRect(V_W - 19, 82, 3, 58);
+    g.fillStyle = '#ffd454'; g.fillRect(9, 79, 12, 4); g.fillRect(V_W - 21, 79, 12, 4);
+
+    // 3 Crimson / Gold / Cream Braided Ring Ropes
+    [{ y: 90, c: '#d82820', hi: '#ff7860' }, { y: 106, c: '#e8b438', hi: '#ffe888' }, { y: 122, c: '#f0e2c8', hi: '#ffffff' }].forEach(r => {
+      g.fillStyle = '#14080e'; g.fillRect(0, r.y - 1, V_W, 5);
+      g.fillStyle = r.c; g.fillRect(0, r.y, V_W, 3);
+      g.fillStyle = r.hi; g.fillRect(0, r.y, V_W, 1);
+      g.fillStyle = '#ffd454'; g.fillRect(21, r.y - 1, 5, 5); g.fillRect(V_W - 26, r.y - 1, 5, 5);
+    });
+  }
+
+  function drawOpponentFromSheet() {
+    const o = state.opp;
+    if (!SHEETS.opp.complete || !SHEETS.opp.naturalWidth) return;
+
+    // Pick exact packed frame index from the 14-frame dense opponent sprite sheet!
+    let pose = 'idle1';
+    if (o.state === 'down') pose = 'down';
+    else if (o.state === 'hurt') pose = 'hurt';
+    else if (o.state === 'stunned' || o.state === 'recover') pose = 'stun';
+    else if (o.state === 'taunt') pose = 'taunt';
+    else if (o.state === 'windup') {
+      if (o.attackType === 'leftHook' || o.attackType === 'combo1') pose = 'windL';
+      else if (o.attackType === 'rightHaymaker' || o.attackType === 'combo2') pose = 'windR';
+      else pose = 'windH';
+    } else if (o.state === 'strike') {
+      if (o.attackType === 'leftHook' || o.attackType === 'combo1') pose = 'strikeL';
+      else if (o.attackType === 'rightHaymaker' || o.attackType === 'combo2') pose = 'strikeR';
+      else pose = 'strikeD';
+    } else {
+      pose = o.guard === 'low' ? 'guardLo' : (Math.floor(o.breathe * 1.4) % 2 === 0 ? 'idle1' : 'idle2');
+    }
+
+    const idx = OPP_FRAME[pose] || 0;
+    const col = idx % 7, row = Math.floor(idx / 7);
+
+    let cx = 192, cy = 148;
+    if (o.state === 'hurt') { cx += o.hurtDir * 9; cy -= 4; }
+    else if (o.state === 'stunned') { cx += (Math.floor(performance.now() / 55) % 2 === 0 ? -4 : 4); }
+    else if (o.state === 'strike') { cy += 10; }
+
+    // Ground shadow on tan canvas
+    g.fillStyle = 'rgba(28, 12, 16, 0.38)';
+    g.beginPath(); g.ellipse(cx, o.state === 'down' ? 188 : 196, o.state === 'down' ? 62 : 42, 9, 0, 0, Math.PI * 2); g.fill();
+
+    // Slice & draw 120x120 packed body frame from dense sheet!
+    g.drawImage(SHEETS.opp, col * 120, row * 120, 120, 120, Math.round(cx - 60), Math.round(cy - 60), 120, 120);
+
+    // Draw modular 16-bit head sliced from dense heads atlas onto the boxer's neck!
+    if (o.state === 'down') {
+      drawOpponentHeadFromSheet(g, cx + 44, cy + 25, 'ko', false);
+      const t = performance.now() * 0.006;
+      for (let i = 0; i < 3; i++) {
+        drawTinyStar(cx + 44 + Math.cos(t + i * 2.1) * 20, cy - 4 + Math.sin(t + i * 2.1) * 5, 5, '#ffd454');
+      }
+      return;
+    }
+
+    let expr = 'normal';
+    if (o.state === 'hurt' || o.state === 'stunned') expr = 'hurt';
+    else if (o.state === 'taunt') expr = 'wink';
+    else if (o.state === 'windup' || o.state === 'strike') expr = 'angry';
+
+    const headOffX = pose === 'windL' ? 4 : (pose === 'windR' ? -4 : (pose === 'hurt' ? 5 : (pose === 'stun' ? -4 : 0)));
+    const headOffY = pose === 'idle2' ? -2 : (pose === 'windH' ? -4 : (pose === 'hurt' ? -6 : (pose.startsWith('strike') ? 5 : 0)));
+    drawOpponentHeadFromSheet(g, cx + headOffX, cy - 44 + headOffY, expr, o.state === 'hurt');
+
+    // Red "!" warning for unblockable attacks
+    if (o.state === 'windup' && (o.attackType === 'hammerSmash' || o.attackType === 'spin1' || o.attackType === 'spin3')) {
+      if (Math.floor(performance.now() / 75) % 2 === 0) {
+        g.fillStyle = '#e82818'; g.strokeStyle = '#ffd454'; g.lineWidth = 2;
+        g.beginPath(); g.arc(cx, cy - 82, 11, 0, Math.PI * 2); g.fill(); g.stroke();
+        g.fillStyle = '#fff'; g.font = '900 14px monospace'; g.textAlign = 'center'; g.fillText('!', cx, cy - 77);
+      }
+    }
+    if (o.starWindow) {
+      const sr = Math.floor(performance.now() / 70) % 2 === 0 ? 11 : 7;
+      drawTinyStar(cx, cy - 48, sr, '#ffd454');
+    }
+    if (o.state === 'idle' && state.mode === 'fight') {
+      g.font = '900 9px monospace'; g.textAlign = 'center';
+      g.fillStyle = 'rgba(20,8,14,0.75)'; g.fillRect(cx - 28, 200, 56, 12);
+      g.fillStyle = '#ffd454'; g.fillText(o.guard === 'high' ? 'GUARD:HI' : 'GUARD:LO', cx, 209);
+    }
+    if (o.speech) {
+      g.font = '900 10px monospace';
+      const tw = g.measureText(o.speech).width + 12;
+      const bx = Math.min(V_W - tw - 6, cx + 32), by = Math.max(52, cy - 70);
+      g.fillStyle = '#14080e'; g.fillRect(bx - 1, by - 1, tw + 2, 16);
+      g.fillStyle = '#fdf4e4'; g.fillRect(bx, by, tw, 14);
+      g.fillStyle = '#c81818'; g.textAlign = 'left'; g.fillText(o.speech, bx + 6, by + 10);
+    }
+  }
+
+  function drawPlayerFromSheet() {
+    const p = state.player;
+    if (!SHEETS.player.complete || !SHEETS.player.naturalWidth) return;
+
+    let pose = 'idle1';
+    if (p.state === 'down') pose = 'down';
+    else if (p.state === 'hurt') pose = 'hurt';
+    else if (p.state === 'dodgeL') pose = 'dodgeL';
+    else if (p.state === 'dodgeR') pose = 'dodgeR';
+    else if (p.state === 'block') pose = 'block';
+    else if (p.state === 'punchHL') pose = 'punchHL';
+    else if (p.state === 'punchHR') pose = 'punchHR';
+    else if (p.state === 'punchBL') pose = 'punchBL';
+    else if (p.state === 'punchBR') pose = 'punchBR';
+    else if (p.state === 'star') pose = 'star';
+    else pose = Math.floor(state.opp.breathe * 1.6) % 2 === 0 ? 'idle1' : 'idle2';
+
+    const idx = PL_FRAME[pose] || 0;
+    const col = idx % 6, row = Math.floor(idx / 6);
+    const hurtShift = p.state === 'hurt' ? (Math.floor(performance.now() / 45) % 2 === 0 ? -4 : 4) : 0;
+    const cx = Math.round(192 + p.xOffset + hurtShift);
+    const cy = Math.round(212 + p.yOffset);
+
+    if (p.state !== 'down') {
+      g.fillStyle = 'rgba(28, 12, 16, 0.36)';
+      g.beginPath(); g.ellipse(cx, 252, 28, 6, 0, 0, Math.PI * 2); g.fill();
+    }
+
+    g.save();
+    if (p.tired) g.filter = 'hue-rotate(190deg) saturate(1.2)';
+    g.drawImage(SHEETS.player, col * 96, row * 110, 96, 110, Math.round(cx - 48), Math.round(cy - 68), 96, 110);
+    g.restore();
+  }
+
+  function drawReferee() {
+    if (state.mode !== 'knockdown') return;
+    const kd = state.kd;
+    const rx = Math.round(kd.refX), ry = 166;
+    const armUp = (kd.timer > 0.45) || kd.count >= 10 || kd.tko;
+    // Crisp 16-bit referee
+    g.fillStyle = '#140e18'; g.fillRect(rx - 12, ry - 18, 24, 30);
+    g.fillStyle = '#fcf8f0'; g.fillRect(rx - 10, ry - 16, 20, 26);
+    g.fillStyle = '#140e18'; for (let s = -8; s <= 6; s += 5) g.fillRect(rx + s, ry - 16, 2, 26);
+    g.fillStyle = '#241e2e'; g.fillRect(rx - 10, ry + 10, 8, 22); g.fillRect(rx + 2, ry + 10, 8, 22);
+    g.fillStyle = '#f0a870'; g.beginPath(); g.arc(rx, ry - 26, 9, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = '#fcf8f0'; g.lineWidth = 5;
+    g.beginPath(); g.moveTo(rx + 10, ry - 10); g.lineTo(rx + (armUp ? 26 : 18), ry - (armUp ? 34 : 4)); g.stroke();
+
+    if (kd.count > 0 && !kd.tko) {
+      g.font = '900 44px Impact, sans-serif'; g.textAlign = 'center';
+      g.lineWidth = 5; g.strokeStyle = '#14080e'; g.strokeText(String(kd.count), 192, 126);
+      g.fillStyle = kd.count >= 8 ? '#ff3828' : '#ffd454'; g.fillText(String(kd.count), 192, 126);
+    }
+    if (kd.who === 'player' && !kd.tko && !kd.done) {
+      const pct = Math.min(1, kd.mash / kd.targetMash);
+      g.fillStyle = '#14080e'; g.fillRect(82, 218, 220, 24);
+      g.strokeStyle = '#ffd454'; g.lineWidth = 2; g.strokeRect(83, 219, 218, 22);
+      g.fillStyle = '#38e078'; g.fillRect(86, 222, Math.round(212 * pct), 16);
+      g.fillStyle = '#fff'; g.font = '900 10px monospace'; g.textAlign = 'center';
+      g.fillText('MASH PUNCH / SPACE TO RISE!', 192, 234);
+    }
+  }
+
+  function drawFightingGameHUD() {
+    // Sleek 16-bit Neo-Geo / Street-Fighter style top HUD bar
+    const hudGrad = g.createLinearGradient(0, 0, 0, 48);
+    hudGrad.addColorStop(0, '#2a101a'); hudGrad.addColorStop(1, '#12060b');
+    g.fillStyle = hudGrad; g.fillRect(0, 0, V_W, 48);
+    g.fillStyle = '#f0b438'; g.fillRect(0, 46, V_W, 2);
+
+    // Center K.O. Emblem + Clock
+    g.fillStyle = '#5c1414'; g.fillRect(166, 4, 52, 22);
+    g.strokeStyle = '#ffd454'; g.lineWidth = 2; g.strokeRect(167, 5, 50, 20);
+    const mins = Math.floor(state.clock / 60), secs = Math.floor(state.clock % 60);
+    g.font = '900 13px monospace'; g.textAlign = 'center'; g.fillStyle = '#fff8dc';
+    g.fillText(`${mins}:${String(secs).padStart(2, '0')}`, 192, 20);
+    g.font = '900 9px monospace'; g.fillStyle = '#ffd454';
+    g.fillText(`RND ${state.round} • ${String(state.score).padStart(6, '0')}`, 192, 39);
+
+    // Left: Kid Spark HP Bar (with trailing damage drain!)
+    g.textAlign = 'left'; g.font = '900 10px monospace'; g.fillStyle = '#38e078';
+    g.fillText('KID SPARK', 10, 12);
+    drawNeoBar(10, 15, 148, 12, state.player.hp / state.player.maxHp, state.player.displayHp / state.player.maxHp, '#28d868', '#ffd454');
+
+    // Hearts & Stars under Spark bar
+    g.font = '900 10px monospace'; g.fillStyle = state.player.tired ? '#f878f8' : '#ff6870';
+    g.fillText(`♥ ${String(state.player.hearts).padStart(2, '0')}`, 10, 40);
+    for (let i = 0; i < state.player.maxStars; i++) {
+      drawTinyStar(58 + i * 16, 36, 5, i < state.player.stars ? '#ffd454' : '#4a2830');
+    }
+
+    // Right: Opponent HP Bar (drains inward toward center like Neo-Geo fighters!)
+    g.textAlign = 'right'; g.font = '900 10px monospace'; g.fillStyle = '#ff6854';
+    g.fillText(OPPONENT_HEAD_CONFIG.name.slice(0, 12), V_W - 10, 12);
+    drawNeoBar(V_W - 158, 15, 148, 12, state.opp.hp / state.opp.maxHp, state.opp.displayHp / state.opp.maxHp, '#e83228', '#ffd454');
+
+    // Knockdown pips
+    g.font = '900 9px monospace'; g.fillStyle = '#c8a49c'; g.fillText('KD:', V_W - 44, 40);
+    for (let i = 0; i < 3; i++) {
+      g.fillStyle = i < state.stats.oppKdsRound ? '#ffd454' : '#4a2830';
+      g.fillRect(V_W - 38 + i * 10, 33, 7, 7);
+    }
+  }
+
+  function drawNeoBar(x, y, w, h, pct, trailPct, fg, border) {
+    pct = Math.max(0, Math.min(1, pct)); trailPct = Math.max(pct, Math.min(1, trailPct));
+    g.fillStyle = '#18080e'; g.fillRect(x, y, w, h);
+    g.fillStyle = '#fff0a8'; g.fillRect(x + 2, y + 2, Math.round((w - 4) * trailPct), h - 4);
+    g.fillStyle = fg; g.fillRect(x + 2, y + 2, Math.round((w - 4) * pct), h - 4);
+    g.fillStyle = 'rgba(255,255,255,0.28)'; g.fillRect(x + 2, y + 2, Math.round((w - 4) * pct), 3);
+    g.strokeStyle = border; g.lineWidth = 1.5; g.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+  }
+
+  function drawTinyStar(cx, cy, r, col) {
+    g.save(); g.fillStyle = col; g.strokeStyle = '#14080e'; g.lineWidth = 1;
+    g.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const rad = i % 2 === 0 ? r : r * 0.45;
+      const a = -Math.PI / 2 + i * (Math.PI / 5);
+      if (i === 0) g.moveTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad);
+      else g.lineTo(cx + Math.cos(a) * rad, cy + Math.sin(a) * rad);
+    }
+    g.closePath(); g.fill(); g.stroke(); g.restore();
+  }
+
+  function drawVFX() {
+    state.bursts.forEach(b => {
+      const t = b.life / b.maxLife;
+      drawTinyStar(b.x, b.y, b.r * (1.2 - t * 0.4), '#ffd454');
+      drawTinyStar(b.x, b.y, b.r * 0.55, '#ffffff');
+    });
+    state.particles.forEach(pt => { g.fillStyle = pt.color; g.fillRect(Math.round(pt.x), Math.round(pt.y), pt.size, pt.size); });
+    state.floatingTexts.forEach(ft => {
+      g.save(); g.globalAlpha = Math.max(0, ft.life / ft.maxLife);
+      g.font = `900 ${ft.size}px Impact, sans-serif`; g.textAlign = 'center';
+      g.lineWidth = 3; g.strokeStyle = '#14080e'; g.strokeText(ft.text, ft.x, ft.y);
+      g.fillStyle = ft.color; g.fillText(ft.text, ft.x, ft.y); g.restore();
+    });
+  }
+
+  function drawBanner() {
+    if (state.bannerTimer <= 0 || !state.bannerText) return;
+    g.fillStyle = 'rgba(20, 8, 14, 0.85)'; g.fillRect(0, 104, V_W, 52);
+    g.fillStyle = '#ffd454'; g.fillRect(0, 104, V_W, 2); g.fillRect(0, 154, V_W, 2);
+    g.font = 'italic 900 26px Impact, sans-serif'; g.textAlign = 'center';
+    g.lineWidth = 4; g.strokeStyle = '#680c0c'; g.strokeText(state.bannerText, 192, 132);
+    g.fillStyle = '#ffd454'; g.fillText(state.bannerText, 192, 132);
+    if (state.bannerSub) { g.font = '900 10px monospace'; g.fillStyle = '#68e0f0'; g.fillText(state.bannerSub, 192, 148); }
+  }
+
+  // ==================== GPTOUCH — GAMEPRESS TOUCH STANDARD (inlined) ====================
+  // Lifted from gamepress kit/gptouch.js (the house standard, same code our
+  // other games ship): floating joystick anchoring under the thumb anywhere
+  // on the LEFT half, round A/B buttons bottom-right, PointerEvent pointerId
+  // isolation so stick and buttons never cancel each other, getInput() read
+  // once per frame with auto-consuming press edges. ESM exports stripped for
+  // this single-file build; logic unchanged.
+  function gpIsTouchDevice() {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+    try {
+      if (new URLSearchParams(location.search).get('touch') === '0') return false;
+    } catch (e) { /* non-browser */ }
+    return ('ontouchstart' in window)
+      || (navigator.maxTouchPoints > 0)
+      || (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+  }
+  function gpClampStick(dx, dy, maxRadius) {
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1e-9 || maxRadius <= 0) return { x: 0, y: 0, mag: 0 };
+    const cl = Math.min(dist, maxRadius);
+    const nx = dx / dist, ny = dy / dist, m = cl / maxRadius;
+    return { x: nx * m, y: ny * m, mag: m };
+  }
+  function gpStickVector(dx, dy, maxRadius, deadzone = 0) {
+    const c = gpClampStick(dx, dy, maxRadius);
+    if (c.mag < deadzone || c.mag < 1e-9) return { x: 0, y: 0, mag: 0 };
+    const m = deadzone >= 1 ? 1 : (c.mag - deadzone) / (1 - deadzone);
+    return { x: (c.x / c.mag) * m, y: (c.y / c.mag) * m, mag: m };
+  }
+  const GP_BTN_STYLE = {
+    position: 'absolute',
+    borderRadius: '50%',
+    border: '2px solid rgba(255,255,255,.45)',
+    background: 'rgba(20,20,35,.38)',
+    color: '#fff',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontFamily: 'system-ui, sans-serif',
+    fontWeight: '800',
+    transform: 'scale(1)',
+    transition: 'transform .06s ease, background .06s ease',
+    WebkitTapHighlightColor: 'transparent',
+    userSelect: 'none',
+    pointerEvents: 'auto',
+    touchAction: 'none',
+  };
+  class GPTouchController {
+    constructor(options = {}) {
+      this.maxRadius = options.maxRadius || 56;
+      this.deadzone = options.deadzone ?? 0.18;
+      this.zIndex = options.zIndex || 1000;
+      this.enabled = false;
+      this.vector = { x: 0, y: 0 };
+      this._peak = { x: 0, y: 0 }; // strongest stick excursion since last getInput()
+      this._buttons = {};
+      this._defs = (options.buttons && options.buttons.length ? options.buttons : [
+        { id: 'a', label: 'A' },
+        { id: 'b', label: 'B' },
+      ]).slice(0, 4);
+      this._activeStickId = null;
+      this._stickOrigin = { x: 0, y: 0 };
+      this._els = null;
+      this._onDown = null; this._onMove = null; this._onUp = null;
+      const want = options.force === true || gpIsTouchDevice();
+      if (want && typeof document !== 'undefined') {
+        this._initDOM();
+        this._bindEvents();
+        this.enabled = true;
+      }
+    }
+    _initDOM() {
+      const overlay = document.createElement('div');
+      Object.assign(overlay.style, {
+        position: 'fixed', inset: '0', width: '100vw', height: '100vh',
+        pointerEvents: 'auto', touchAction: 'none', userSelect: 'none',
+        WebkitUserSelect: 'none', WebkitTapHighlightColor: 'transparent',
+        zIndex: String(this.zIndex),
+      });
+      const base = document.createElement('div');
+      Object.assign(base.style, {
+        position: 'absolute', width: this.maxRadius * 2 + 'px', height: this.maxRadius * 2 + 'px',
+        borderRadius: '50%', border: '2px solid rgba(255,255,255,.4)',
+        background: 'rgba(255,255,255,.07)', transform: 'translate(-50%,-50%)',
+        display: 'none', pointerEvents: 'none',
+      });
+      const knob = document.createElement('div');
+      Object.assign(knob.style, {
+        position: 'absolute', width: Math.round(this.maxRadius * 0.92) + 'px', height: Math.round(this.maxRadius * 0.92) + 'px',
+        borderRadius: '50%', background: 'rgba(255,255,255,.5)',
+        boxShadow: '0 0 12px rgba(255,255,255,.35)', transform: 'translate(-50%,-50%)',
+        display: 'none', pointerEvents: 'none',
+      });
+      overlay.appendChild(base);
+      overlay.appendChild(knob);
+      // Right-side circular cluster, primary button biggest and lowest.
+      this._defs.forEach((def, i) => {
+        const size = def.size || (i === 0 ? 84 : 64);
+        const el = document.createElement('div');
+        Object.assign(el.style, GP_BTN_STYLE, {
+          right: (20 + i * 92) + 'px',
+          bottom: (96 - i * 30) + 'px',
+          width: size + 'px', height: size + 'px',
+          fontSize: Math.round(size * 0.32) + 'px',
+        });
+        el.textContent = def.label || def.id.toUpperCase();
+        el.dataset.gptouch = def.id;
+        overlay.appendChild(el);
+        this._buttons[def.id] = { held: false, pressed: false, el, pointerId: null, def };
+      });
+      document.body.appendChild(overlay);
+      this._els = { overlay, base, knob };
+    }
+    _hitButton(x, y) {
+      for (const id in this._buttons) {
+        const b = this._buttons[id];
+        const r = b.el.getBoundingClientRect();
+        if (x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8) return b;
+      }
+      return null;
+    }
+    _bindEvents() {
+      const { overlay, base, knob } = this._els;
+      this._onDown = (e) => {
+        if (e.cancelable) e.preventDefault();
+        const b = this._hitButton(e.clientX, e.clientY);
+        if (b && b.pointerId === null) {
+          b.pointerId = e.pointerId;
+          b.held = true; b.pressed = true;
+          b.el.style.transform = 'scale(0.86)';
+          b.el.style.background = 'rgba(255,255,255,.45)';
+          e.preventDefault();
+          return;
+        }
+        if (e.clientX < window.innerWidth / 2 && this._activeStickId === null && !b) {
+          this._activeStickId = e.pointerId;
+          this._peak = { x: 0, y: 0 };
+          this._stickOrigin = { x: e.clientX, y: e.clientY };
+          base.style.left = e.clientX + 'px'; base.style.top = e.clientY + 'px'; base.style.display = 'block';
+          knob.style.left = e.clientX + 'px'; knob.style.top = e.clientY + 'px'; knob.style.display = 'block';
+          e.preventDefault();
+        }
+      };
+      this._onMove = (e) => {
+        if (e.pointerId !== this._activeStickId) return;
+        const dx = e.clientX - this._stickOrigin.x;
+        const dy = e.clientY - this._stickOrigin.y;
+        const v = gpStickVector(dx, dy, this.maxRadius, this.deadzone);
+        this.vector.x = v.x; this.vector.y = v.y;
+        // Latch the peak excursion: a flick shorter than one frame (down,
+        // out, up between two polls) must still register on the next
+        // getInput() instead of vanishing when the vector snaps back to 0.
+        if (Math.abs(v.x) > Math.abs(this._peak.x)) this._peak.x = v.x;
+        if (Math.abs(v.y) > Math.abs(this._peak.y)) this._peak.y = v.y;
+        const c = gpClampStick(dx, dy, this.maxRadius);
+        const dist = Math.hypot(dx, dy) || 1e-9;
+        knob.style.left = (this._stickOrigin.x + (dx / dist) * c.mag * this.maxRadius) + 'px';
+        knob.style.top = (this._stickOrigin.y + (dy / dist) * c.mag * this.maxRadius) + 'px';
+        if (e.cancelable) e.preventDefault();
+      };
+      const release = (e) => {
+        if (e.pointerId === this._activeStickId) {
+          this._activeStickId = null;
+          this.vector.x = 0; this.vector.y = 0;
+          base.style.display = 'none'; knob.style.display = 'none';
+        }
+        for (const id in this._buttons) {
+          const b = this._buttons[id];
+          if (e.pointerId === b.pointerId) {
+            b.pointerId = null; b.held = false;
+            b.el.style.transform = 'scale(1)';
+            b.el.style.background = 'rgba(20,20,35,.38)';
+          }
+        }
+      };
+      this._onUp = release;
+      overlay.addEventListener('pointerdown', this._onDown);
+      overlay.addEventListener('pointermove', this._onMove);
+      overlay.addEventListener('pointerup', this._onUp);
+      overlay.addEventListener('pointercancel', this._onUp);
+      this._onTouch = (e) => { if (e.cancelable) e.preventDefault(); };
+      overlay.addEventListener('touchstart', this._onTouch, { passive: false });
+      overlay.addEventListener('touchmove', this._onTouch, { passive: false });
+      this._onGesture = (e) => { e.preventDefault(); };
+      document.addEventListener('gesturestart', this._onGesture, { passive: false });
+      document.addEventListener('gesturechange', this._onGesture, { passive: false });
+    }
+    getInput() {
+      const out = {
+        x: Math.abs(this._peak.x) > Math.abs(this.vector.x) ? this._peak.x : this.vector.x,
+        y: Math.abs(this._peak.y) > Math.abs(this.vector.y) ? this._peak.y : this.vector.y,
+      };
+      this._peak = { x: 0, y: 0 };
+      for (const id in this._buttons) {
+        const b = this._buttons[id];
+        out[id] = b.held;
+        out[id + 'Pressed'] = b.pressed;
+        b.pressed = false;
+      }
+      if (!('a' in out)) { out.a = false; out.aPressed = false; }
+      if (!('b' in out)) { out.b = false; out.bPressed = false; }
+      return out;
+    }
+  }
+
+  // Cherie's mapping: stick side = dodge, stick back (down) = block,
+  // A = left head, B = right head, down+A/B = body shots, A+B = star.
+  // Button ORDER matters: the controller lays defs out right-to-left
+  // (defs[0] is the rightmost button), so 'b' goes first — on screen the
+  // LEFT button is A (left punch) and the RIGHT button is B (right punch).
+  // Punch side matches the button's physical side; A-right/B-left felt
+  // mirrored in play ("still wrong controls", Dec 2).
+  let touchCtl = null;
+  try {
+    touchCtl = new GPTouchController({
+      buttons: [{ id: 'b', label: 'B' }, { id: 'a', label: 'A' }],
+      zIndex: 1000,
+    });
+  } catch (e) { touchCtl = null; }
+  let touchVis = null;
+  let dodgeLatchL = false, dodgeLatchR = false;
+
+  function pollTouchControls() {
+    if (!touchCtl || !touchCtl.enabled) return;
+    // The overlay only exists during play: title / menus / pause keep their
+    // DOM buttons, and the header (z 1100) stays tappable even mid-fight.
+    const want = state.mode === 'fight' || state.mode === 'knockdown' || state.mode === 'intro';
+    if (touchVis !== want) {
+      touchVis = want;
+      if (touchCtl._els) touchCtl._els.overlay.style.display = want ? 'block' : 'none';
+      if (!want) { dodgeLatchL = false; dodgeLatchR = false; }
+    }
+    if (!want) return;
+    const ti = touchCtl.getInput();
+    const down = ti.y > 0.42 && Math.abs(ti.y) >= Math.abs(ti.x) * 0.8;
+    // Buttons first: a press while the stick is back is a body shot, not a block.
+    if (ti.aPressed && ti.b) { handleAction('star'); return; }
+    if (ti.bPressed && ti.a) { handleAction('star'); return; }
+    if (ti.aPressed && ti.bPressed) { handleAction('star'); return; }
+    if (ti.aPressed) { handleAction(down ? 'bodyLeft' : 'headLeft'); return; }
+    if (ti.bPressed) { handleAction(down ? 'bodyRight' : 'headRight'); return; }
+    // Stick: sideways flick = dodge (edge-triggered per push, re-arms near centre).
+    if (ti.x < -0.5 && Math.abs(ti.x) > Math.abs(ti.y)) {
+      if (!dodgeLatchL) { dodgeLatchL = true; handleAction('dodgeLeft'); }
+    } else if (ti.x > -0.25) dodgeLatchL = false;
+    if (ti.x > 0.5 && Math.abs(ti.x) > Math.abs(ti.y)) {
+      if (!dodgeLatchR) { dodgeLatchR = true; handleAction('dodgeRight'); }
+    } else if (ti.x < 0.25) dodgeLatchR = false;
+    // Stick back held = block (refreshes the guard while held).
+    if (down) handleAction('block');
+  }
+
+  // ==================== INPUT & UI BINDINGS ====================
+  const KEY_MAP = {
+    KeyA: 'dodgeLeft', ArrowLeft: 'dodgeLeft', KeyD: 'dodgeRight', ArrowRight: 'dodgeRight',
+    KeyS: 'block', ArrowDown: 'block', KeyQ: 'headLeft', KeyE: 'headRight',
+    KeyZ: 'bodyLeft', KeyX: 'bodyRight', KeyJ: 'bodyLeft', KeyL: 'bodyRight',
+    KeyU: 'headLeft', KeyO: 'headRight', Space: 'star', Enter: 'star'
+  };
+
+  window.addEventListener('keydown', (e) => {
+    if (document.activeElement && document.activeElement.tagName === 'INPUT') return;
+    if (e.code === 'KeyP' || e.code === 'Escape') {
+      if (state.mode === 'fight' || state.mode === 'paused') { e.preventDefault(); togglePause(false); }
+      return;
+    }
+    const act = KEY_MAP[e.code];
+    if (act) {
+      if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+      if (!e.repeat || act === 'block') handleAction(act);
+    }
+  });
+
+  document.querySelectorAll('.diff-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.diff-btn').forEach(b => b.classList.remove('selected'));
+      btn.classList.add('selected'); state.diff = btn.getAttribute('data-diff');
+    });
+  });
+
+  document.getElementById('btn-sheet').addEventListener('click', () => openModal('ov-sheet'));
+  document.getElementById('btn-sheet-close').addEventListener('click', closeModal);
+  document.getElementById('btn-swap-head').addEventListener('click', () => { renderHeadPreview(); openModal('ov-head'); });
+  document.getElementById('btn-head-done').addEventListener('click', () => {
+    const nv = document.getElementById('head-name-input').value.trim();
+    if (nv) window.replaceOpponentHead({ name: nv });
+    closeModal();
+  });
+  document.getElementById('btn-head-reset').addEventListener('click', () => selectRosterOpponent('bruno'));
+  document.getElementById('chk-pixelate').addEventListener('change', (e) => {
+    OPPONENT_HEAD_CONFIG.pixelateImage = e.target.checked;
+    if (OPPONENT_HEAD_CONFIG.customImage) {
+      OPPONENT_HEAD_CONFIG.processedImage = buildProcessedHeadCanvas(OPPONENT_HEAD_CONFIG.customImage, OPPONENT_HEAD_CONFIG.pixelateImage);
+      renderHeadPreview();
+    }
+  });
+  document.getElementById('head-file-input').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (ev) => window.replaceOpponentHead({ imageUrl: ev.target.result, pixelate: document.getElementById('chk-pixelate').checked });
+    reader.readAsDataURL(file);
+  });
+
+  document.getElementById('btn-start').addEventListener('click', startNewBout);
+  document.getElementById('btn-next-round').addEventListener('click', () => startRound(state.round + 1));
+  document.getElementById('btn-resume').addEventListener('click', () => { if (state.mode === 'paused') togglePause(false); else showOverlay('ov-title'); });
+  document.getElementById('btn-restart-pause').addEventListener('click', startNewBout);
+  document.getElementById('btn-rematch').addEventListener('click', startNewBout);
+  document.getElementById('btn-menu').addEventListener('click', () => { sfx.stopBgm(); state.mode = 'title'; resetFightersToNeutral(); showOverlay('ov-title'); });
+  document.getElementById('btn-pause').addEventListener('click', () => togglePause(false));
+  document.getElementById('btn-help').addEventListener('click', () => togglePause(true));
+  document.getElementById('btn-mute').addEventListener('click', () => {
+    sfx.unlock(); const m = sfx.toggleMute();
+    const b = document.getElementById('btn-mute');
+    b.textContent = m ? '🔇 MUTED' : '🔊 SFX'; b.classList.toggle('active', !m);
+    if (!m && state.mode === 'fight') sfx.startBgm();
+  });
+  document.getElementById('btn-crt').addEventListener('click', () => {
+    const el = document.getElementById('scanlines'); el.classList.toggle('off');
+    document.getElementById('btn-crt').classList.toggle('active', !el.classList.contains('off'));
+  });
+
+  // ==================== NO-ZOOM GUARD (house standard) ====================
+  // iOS Safari has ignored user-scalable=no since iOS 10, so pinch and
+  // double-tap zoom are blocked at the gesture level instead. Game input is
+  // pointerdown-driven (pad buttons) or click-driven (menu buttons) and is
+  // never eaten: the suppressor only cancels the *default action* of a rapid
+  // second touchend, and taps landing on click-driven buttons are exempt.
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(evt => {
+    document.addEventListener(evt, (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  });
+  document.addEventListener('dblclick', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  let lastTouchEnd = 0;
+  document.addEventListener('touchend', (e) => {
+    const now = performance.now();
+    const onClickControl = e.target && e.target.closest &&
+      e.target.closest('.btn-primary, .btn-sm, .diff-btn, .file-label, .roster-btn, input, label, a');
+    if (!onClickControl && now - lastTouchEnd < 350 && e.cancelable) {
+      e.preventDefault();
+    }
+    lastTouchEnd = now;
+  }, { passive: false });
+
+  // ==================== BOOT & MAIN LOOP ====================
+  let rafId = null, lastTime = 0;
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - lastTime) / 1000 || 0.016);
+    lastTime = ts; pollTouchControls(); update(dt); render();
+    rafId = requestAnimationFrame(loop);
+  }
+
+  window.onload = () => {
+    resizeCanvas();
+    // Populate live Sprite Sheet Inspector images
+    document.getElementById('img-sheet-opp').src = SHEET_URIS.opp;
+    document.getElementById('img-sheet-pl').src = SHEET_URIS.player;
+    document.getElementById('img-sheet-heads').src = SHEET_URIS.heads;
+
+    const onSheetLoad = () => {
+      sheetsLoaded++;
+      if (sheetsLoaded >= 3) {
+        buildRosterGridUI();
+        selectRosterOpponent('smirk');
+      }
+    };
+    SHEETS.opp.onload = onSheetLoad;
+    SHEETS.player.onload = onSheetLoad;
+    SHEETS.heads.onload = onSheetLoad;
+    SHEETS.opp.src = SHEET_URIS.opp;
+    SHEETS.player.src = SHEET_URIS.player;
+    SHEETS.heads.src = SHEET_URIS.heads;
+
+    if (rafId) cancelAnimationFrame(rafId);
+    lastTime = performance.now();
+    rafId = requestAnimationFrame(loop);
+  };
+})();
+</script>
+</body>
+</html>
