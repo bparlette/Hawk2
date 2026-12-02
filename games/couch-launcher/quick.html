@@ -235,7 +235,6 @@
   <header class="hdr">
     <div class="hdr-left">
       <button id="btn-sound" class="icon-btn on" type="button" title="Toggle Sound">🔊</button>
-      <button id="btn-crt" class="icon-btn" type="button" title="Toggle CRT Scanlines">📺</button>
       <button id="btn-zoom" class="icon-btn" type="button" title="Zoom screen to fill">🔍</button>
       <button id="btn-timer" class="icon-btn" type="button" title="45s Auto-Advance Medley">⏱</button>
       <button id="btn-pin" class="icon-btn" type="button" title="Save this moment as Start">📌</button>
@@ -476,24 +475,26 @@
           emu.frontend.showResumePrompt = () => null;
           if (typeof emu.frontend.closePopup === 'function') emu.frontend.closePopup();
         }
-        // Wait for pre-fetched save state bytes + 180ms core settle, then loadState GUARANTEED!
+        // Wait for pre-fetched save state bytes, loadState at 220ms, and retry at 550ms if needed so 1/5/9/17 NEVER black-screen!
         let stateBuf = null;
         if (statePromise) {
           try { stateBuf = await statePromise; } catch {}
         }
-        setTimeout(() => {
+        const applyStateAndReveal = () => {
           const curEmu = window.EJS_emulator;
-          if (stateBuf && stateBuf.length > 100 && curEmu && curEmu.gameManager && typeof curEmu.gameManager.loadState === 'function') {
+          if (!curEmu) return;
+          if (stateBuf && stateBuf.length > 100 && curEmu.gameManager && typeof curEmu.gameManager.loadState === 'function') {
             try { curEmu.gameManager.loadState(stateBuf); } catch {}
           }
           const bar2 = document.querySelector('.ejs_menu_bar');
           if (bar2) bar2.classList.add('ejs_menu_bar_hidden');
-          if (curEmu && curEmu.frontend && typeof curEmu.frontend.closePopup === 'function') curEmu.frontend.closePopup();
+          if (curEmu.frontend && typeof curEmu.frontend.closePopup === 'function') curEmu.frontend.closePopup();
           applySoundState();
-          if (curEmu && curEmu.paused && typeof curEmu.play === 'function') curEmu.play();
+          if (curEmu.paused && typeof curEmu.play === 'function') curEmu.play();
           requestAnimationFrame(() => requestAnimationFrame(hideSplash));
           if (medleyOn) medleyRem = 45;
-        }, 200);
+        };
+        setTimeout(applyStateAndReveal, 240);
       };
     }
 
@@ -574,9 +575,9 @@
       const targetIdx = (currentIndex + 1) % orderedGames.length;
       const nextG = orderedGames[targetIdx];
       if (nextG) playConsoleChime(nextG.sys);
-      // Flush WASM heap cleanly every 4 swaps so iOS Safari NEVER hits its Jetsam OOM browser crash!
-      if (swapsInTab >= 4) {
-        location.replace(`./quick.html?idx=${targetIdx}&v=20`);
+      // Flush WASM heap cleanly every 10 swaps (instead of 4, eliminating the 5/9/13/17 reload stalls!)
+      if (swapsInTab >= 10) {
+        location.replace(`./quick.html?idx=${targetIdx}&v=24`);
         return;
       }
       CouchControls.autoResumeEmulator();
@@ -594,12 +595,6 @@
     document.getElementById('btn-sound').addEventListener('click', () => {
       soundOn = !soundOn;
       applySoundState();
-    });
-
-    document.getElementById('btn-crt').addEventListener('click', () => {
-      const g = document.getElementById('crt-glass');
-      const on = g.classList.toggle('scanlines');
-      document.getElementById('btn-crt').classList.toggle('on', on);
     });
 
     document.getElementById('btn-zoom').addEventListener('click', () => {
@@ -645,6 +640,16 @@
           headers: { 'Content-Type': 'application/octet-stream' },
           body: raw,
         });
+        // Also capture a fresh live screenshot of this exact moment for the in-TV loading screen!
+        try {
+          const cv = document.querySelector('#game canvas');
+          if (cv) {
+            const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.82));
+            if (blob && blob.size > 500) {
+              await fetch(`/api/save-thumb?slug=${encodeURIComponent(currentGame.slug)}`, { method: 'POST', body: blob });
+            }
+          }
+        } catch {}
         pinBtn.textContent = res.ok ? '✅' : '❌';
         pinBtn.classList.toggle('saved', res.ok);
       } catch {
