@@ -1,0 +1,1184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Avalanche Bowling — roll it down</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#8f96c8;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;image-rendering:pixelated;image-rendering:crisp-edges;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;text-shadow:0 2px 0 rgba(60,60,120,.55),0 0 12px rgba(80,80,160,.6);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;}
+  .chip{background:rgba(38,40,92,.55);border:2px solid rgba(255,255,255,.35);border-radius:14px;padding:5px 11px;font-weight:800;font-size:17px;letter-spacing:.3px;backdrop-filter:blur(2px);}
+  .chip small{display:block;font-size:10px;font-weight:700;opacity:.85;letter-spacing:1.2px;}
+  #hudMeter{left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));width:min(88vw,430px);text-align:center;}
+  #meterLabel{font-size:15px;font-weight:800;margin-bottom:5px;}
+  #meterBarWrap{height:14px;border-radius:8px;background:rgba(30,32,80,.55);border:2px solid rgba(255,255,255,.4);overflow:hidden;}
+  #meterBar{height:100%;width:0%;border-radius:6px;background:linear-gradient(90deg,#aee3ff,#fff);transition:width .15s;}
+  #toast{top:22%;left:50%;transform:translateX(-50%);font-size:30px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
+  #hint{bottom:calc(64px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:13px;font-weight:700;opacity:.9;text-align:center;width:92vw;}
+  #musicBtn:not(.playing){animation:musicPulse 1.6s ease-in-out infinite;}
+  @keyframes musicPulse{0%,100%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 0 rgba(255,217,138,.55);}50%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 10px rgba(255,217,138,0);}}
+  #endCard{position:fixed;inset:0;z-index:1400;display:none;align-items:center;justify-content:center;background:rgba(24,26,64,.45);}
+  #endCard .panel{background:rgba(38,40,92,.88);border:3px solid rgba(255,255,255,.5);border-radius:22px;padding:22px 26px;color:#fff;text-align:center;max-width:min(88vw,400px);box-shadow:0 10px 40px rgba(10,10,40,.5);}
+  #endCard h1{margin:0 0 4px;font-size:27px;letter-spacing:.5px;text-shadow:0 2px 0 rgba(60,60,120,.6);}
+  #endCard .sub{font-size:13px;font-weight:700;opacity:.9;margin-bottom:14px;}
+  #endCard .row{display:flex;justify-content:space-between;gap:26px;font-size:17px;font-weight:800;padding:5px 2px;border-top:1px solid rgba(255,255,255,.18);}
+  #endCard .row span:first-child{opacity:.85;font-size:12px;letter-spacing:1.1px;padding-top:3px;}
+  #endCard .note{font-size:13px;font-weight:700;opacity:.92;margin:13px 0 4px;line-height:1.45;}
+  #againBtn{margin-top:14px;padding:12px 26px;border-radius:999px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;font-size:17px;font-weight:800;letter-spacing:.4px;color:#fff;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);font-family:inherit;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="hudTop">
+  <div class="chip"><small id="hudLeftLbl">BALL</small><span id="hudLeft">Ø 0.40 m</span></div>
+  <div class="chip" style="text-align:right"><small id="hudRightLbl">TIME LEFT</small><span id="hudRight">2:00</span></div>
+</div>
+<div class="hud" id="hudMeter">
+  <div id="meterLabel">grow your ball — bigger ball, bigger avalanche!</div>
+  <div id="meterBarWrap"><div id="meterBar"></div></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="hint">drag anywhere to walk — push the ball over fresh snow to grow it</div>
+<div id="endCard"><div class="panel">
+  <h1>🏔️ AVALANCHE COMPLETE!</h1>
+  <div class="sub">the ball has come to rest at the lodge</div>
+  <div class="row"><span>THINGS COLLECTED</span><span id="endCount">0</span></div>
+  <div class="row"><span>FINAL BALL</span><span id="endSize">Ø 0.00 m</span></div>
+  <div class="row"><span>BIGGEST CATCH</span><span id="endBig">—</span></div>
+  <div class="row"><span>KIDS ROLLED</span><span id="endKids">0</span></div>
+  <div class="note" id="endNote"></div>
+  <button id="againBtn" onclick="location.reload()">↻ ROLL AGAIN</button>
+</div></div>
+<button id="musicBtn" data-snowmusic-ui onclick="SnowMusic.toggle()" aria-label="toggle music" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 64px);left:50%;transform:translateX(-50%);z-index:1300;padding:10px 20px;border-radius:999px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;font-size:16px;font-weight:800;letter-spacing:.4px;color:#fff;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);">🎵 MUSIC: OFF</button>
+
+<script src="music.js"></script>
+<script>SnowMusic.attach();</script>
+<script>
+  // keep the music button's label honest: it polls the real playing state,
+  // so auto-start on first tap anywhere flips it to ON without a button tap.
+  (function(){
+    var btn = document.getElementById('musicBtn');
+    function sync(){
+      var on = !!(window.SnowMusic && SnowMusic.isPlaying());
+      btn.textContent = on ? '🔊 MUSIC: ON' : '🎵 MUSIC: OFF';
+      btn.classList.toggle('playing', on);
+    }
+    btn.addEventListener('click', function(){ setTimeout(sync, 80); });
+    setInterval(sync, 600); sync();
+  })();
+</script>
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ---------- guards: no double-tap zoom / gestures ----------
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive:false });
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
+
+// ---------- canvas: low internal resolution, chunky pixels ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const buf = document.createElement('canvas');
+const b = buf.getContext('2d');
+let VW = 0, VH = 0;           // screen css px
+let BW = 0, BH = 0;           // internal pixel buffer
+function resize(){
+  VW = innerWidth; VH = innerHeight;
+  cv.width = VW; cv.height = VH;
+  const scale = Math.max(2, Math.round(VW / 150));   // ~150 internal px across a phone
+  BW = Math.ceil(VW / scale); BH = Math.ceil(VH / scale);
+  buf.width = BW; buf.height = BH;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- utils ----------
+const clamp = (v,a,c) => v<a?a:(v>c?c:v);
+const lerp = (a,c,t) => a+(c-a)*t;
+const dist2 = (x1,y1,x2,y2) => { const dx=x2-x1, dy=y2-y1; return dx*dx+dy*dy; };
+function mulberry32(seed){ let t = seed>>>0; return function(){ t+=0x6D2B79F5; let r=Math.imul(t^t>>>15,1|t); r^=r+Math.imul(r^r>>>7,61|r); return ((r^r>>>14)>>>0)/4294967296; }; }
+const rng = mulberry32(20261202);
+const norm2 = (x, y) => { const m = Math.hypot(x, y) || 1; return [x/m, y/m]; };
+
+// ---------- palette (lavender-blue dusk, from Big Snowman) ----------
+const PAL = {
+  snowA:'#c3c6e8', snowB:'#b7bbdf', snowC:'#cfd2ef', drift:'#d8dbf4',
+  shadow:'rgba(96,102,166,0.42)', track:'rgba(146,152,205,0.55)',
+  pineDark:'#3d4a63', pineMid:'#55688a', pineSnow:'#e8ecff', trunk:'#4a3b47',
+  bare:'#5d4a56', rock:'#8d90b8', rockHi:'#c9cdea',
+  lampGlow:'rgba(255,196,92,', charCoat:'#d84f4f', charHat:'#e8762c'
+};
+const COATS = ['#d84f4f','#2e9e7b','#e8a13c','#7a5fd0','#3c78d8','#e56ba0'];
+
+// ---------- sprites (procedural, drawn once — Big Snowman's set + slope props) ----------
+function mkSprite(w,h,fn){ const c=document.createElement('canvas'); c.width=w; c.height=h; fn(c.getContext('2d'),w,h); return c; }
+function silhouette(src, color){
+  const c = document.createElement('canvas'); c.width=src.width; c.height=src.height;
+  const g = c.getContext('2d'); g.drawImage(src,0,0); g.globalCompositeOperation='source-in'; g.fillStyle=color; g.fillRect(0,0,c.width,c.height);
+  return c;
+}
+function pineSprite(s, snowy){
+  return mkSprite(24*s, 30*s, (g) => {
+    const R = mulberry32(s*77+ (snowy?5:9));
+    g.fillStyle = PAL.trunk; g.fillRect(11*s, 26*s, 2*s, 4*s);
+    for (let tier=0; tier<5; tier++){
+      const ty = 26*s - tier*5*s, wdt = (11 - tier*1.7)*s;
+      g.fillStyle = tier%2 ? PAL.pineMid : PAL.pineDark;
+      g.beginPath(); g.moveTo(12*s-wdt/2, ty); g.lineTo(12*s+wdt/2, ty); g.lineTo(12*s, ty-6.5*s); g.closePath(); g.fill();
+      if (snowy){ g.fillStyle = PAL.pineSnow; const n = 3+(R()*4|0);
+        for (let i=0;i<n;i++){ const px = 12*s + (R()-0.5)*wdt*0.8, py = ty - R()*3*s; g.fillRect(px, py, (1.6+R()*2)*s, 1.1*s); } }
+    }
+    g.fillStyle = PAL.pineSnow; g.fillRect(11*s, 0, 2*s, 2.4*s);
+  });
+}
+function bareSprite(v){
+  return mkSprite(30, 34, (g) => {
+    const R = mulberry32(v*131+7);
+    g.strokeStyle = PAL.bare; g.lineWidth = 1.6; g.lineCap='round';
+    const branch = (x,y,ang,len,w,depth) => {
+      if (depth<=0 || len<1.6) return;
+      const nx = x+Math.cos(ang)*len, ny = y+Math.sin(ang)*len;
+      g.lineWidth = w; g.beginPath(); g.moveTo(x,y); g.lineTo(nx,ny); g.stroke();
+      const n = depth>3 ? 2 : (R()<0.75?2:1);
+      for (let i=0;i<n;i++) branch(nx, ny, ang + (R()-0.5)*1.15 - 0.12, len*(0.68+R()*0.16), Math.max(0.6,w*0.66), depth-1);
+    };
+    branch(15, 33, -Math.PI/2, 9, 2.2, 5);
+    g.fillStyle = 'rgba(232,236,255,0.85)';
+    for (let i=0;i<7;i++) g.fillRect(4+R()*22, 6+R()*16, 1.6, 1);
+  });
+}
+const BULB_COLS = ['#ff5a4e','#ffd23e','#57d977','#4eb8ff','#ff9ff3','#ffb35c'];
+const CHALET_BULBS = [];
+for (let i=0;i<=10;i++){ const t=i/10; CHALET_BULBS.push({ x: 8+80*t, y: 54 + Math.sin(t*Math.PI)*7, c: BULB_COLS[i % BULB_COLS.length] }); }
+const TREE_BULBS = [];
+for (let k=0;k<27;k++){ const t=k/26, ang = t*Math.PI*5.5, rad = 40*(1-t)+4;
+  TREE_BULBS.push({ x: 55 + Math.cos(ang)*rad, y: 122 - t*100, c: BULB_COLS[k % BULB_COLS.length] }); }
+function starPath(g, x, y, r){ g.beginPath(); for (let i=0;i<8;i++){ const a = i*Math.PI/4 - Math.PI/2, rr = i%2 ? r*0.45 : r;
+  const px = x+Math.cos(a)*rr, py = y+Math.sin(a)*rr; i ? g.lineTo(px,py) : g.moveTo(px,py); } g.closePath(); }
+function chaletSprite(v){
+  return mkSprite(96, 84, (g) => {
+    g.fillStyle = '#6b4630'; g.fillRect(16, 46, 64, 38);
+    g.fillStyle = 'rgba(0,0,0,0.18)'; for (let y=53; y<84; y+=7) g.fillRect(16, y, 64, 1);
+    g.fillStyle = '#54382a'; g.fillRect(16,46,4,38); g.fillRect(76,46,4,38);
+    g.fillStyle = '#7a5138'; g.beginPath(); g.moveTo(26,48); g.lineTo(48,24); g.lineTo(70,48); g.closePath(); g.fill();
+    g.fillStyle = '#503a2c'; g.beginPath(); g.moveTo(2,52); g.lineTo(48,6); g.lineTo(94,52); g.lineTo(84,52); g.lineTo(48,16); g.lineTo(12,52); g.closePath(); g.fill();
+    g.fillStyle = '#eef1ff'; g.beginPath(); g.moveTo(10,44); g.lineTo(48,6); g.lineTo(86,44); g.lineTo(76,44); g.lineTo(48,15); g.lineTo(20,44); g.closePath(); g.fill();
+    g.fillStyle = '#c9cdea'; g.fillRect(20, 42, 56, 3);
+    const cx = v === 1 ? 24 : 64;
+    g.fillStyle = '#787d99'; g.fillRect(cx, 8, 10, 22); g.fillStyle = '#eef1ff'; g.fillRect(cx-1, 6, 12, 4);
+    const win = (x, y) => { g.fillStyle = '#8a5a20'; g.fillRect(x-1, y-1, 12, 14); g.fillStyle = '#ffd98a'; g.fillRect(x, y, 10, 12);
+      g.fillStyle = '#fff3c4'; g.fillRect(x+2, y+2, 3, 4); g.fillStyle = '#8a5a20'; g.fillRect(x+4, y, 2, 12); g.fillRect(x, y+5, 10, 2); };
+    win(24, 60); win(62, 60); win(43, 32);
+    g.fillStyle = '#4e3427'; g.fillRect(43, 64, 11, 20);
+    g.fillStyle = '#2e7d4f'; g.beginPath(); g.arc(48.5, 70, 3.2, 0, 7); g.fill();
+    g.fillStyle = '#d84f4f'; g.beginPath(); g.arc(48.5, 70, 1.2, 0, 7); g.fill();
+    g.strokeStyle = 'rgba(30,30,50,0.7)'; g.lineWidth = 1; g.beginPath();
+    CHALET_BULBS.forEach((bl, i) => { i ? g.lineTo(bl.x, bl.y) : g.moveTo(bl.x, bl.y); }); g.stroke();
+    for (const bl of CHALET_BULBS){ g.fillStyle = bl.c; g.globalAlpha = 0.45; g.fillRect(bl.x-1, bl.y, 2, 3); }
+    g.globalAlpha = 1;
+  });
+}
+function bigTreeSprite(){
+  return mkSprite(110, 140, (g) => {
+    const R = mulberry32(777);
+    g.fillStyle = PAL.trunk; g.fillRect(51, 128, 8, 12);
+    for (let tier=0; tier<7; tier++){
+      const ty = 130 - tier*16, wdt = 96 - tier*12;
+      g.fillStyle = tier%2 ? PAL.pineMid : PAL.pineDark;
+      g.beginPath(); g.moveTo(55-wdt/2, ty); g.lineTo(55+wdt/2, ty); g.lineTo(55, ty-22); g.closePath(); g.fill();
+      g.fillStyle = PAL.pineSnow; const n = 4+(R()*4|0);
+      for (let i=0;i<n;i++){ const px = 55 + (R()-0.5)*wdt*0.8, py = ty - R()*8; g.fillRect(px, py, 3+R()*4, 2); }
+    }
+    const cols = ['#ff5a4e','#ffd23e','#4eb8ff','#ff9ff3','#57d977'];
+    for (let i=0;i<22;i++){ const t = R(), y = 34 + t*92, wAt = (96 - ((130-y)/16)*12) * 0.36;
+      g.fillStyle = cols[i%5]; g.beginPath(); g.arc(55 + (R()-0.5)*2*wAt, y, 2.2, 0, 7); g.fill(); }
+    for (const bl of TREE_BULBS){ g.fillStyle = bl.c; g.globalAlpha = 0.5; g.fillRect(bl.x-1, bl.y-1, 2.6, 2.6); }
+    g.globalAlpha = 1;
+    g.fillStyle = '#ffd94e'; starPath(g, 55, 10, 7); g.fill();
+    g.fillStyle = '#fff3c4'; starPath(g, 55, 10, 3.4); g.fill();
+  });
+}
+const SPR = {
+  pineS: [pineSprite(1,true), pineSprite(1,true)], pineM: [pineSprite(2,true), pineSprite(2,true)],
+  pineL: [pineSprite(3,true), pineSprite(3,false)],
+  bare: [bareSprite(1), bareSprite(2), bareSprite(3)],
+  bush: mkSprite(14,9,(g)=>{ g.fillStyle=PAL.pineDark; for(let i=0;i<6;i++){ g.beginPath(); g.arc(3+i*1.8, 6-(i%2)*1.6, 2.6, 0, 7); g.fill(); } g.fillStyle=PAL.pineSnow; for(let i=0;i<7;i++) g.fillRect(1+i*1.9, 2.4+(i%3), 2, 1.2); }),
+  pile: mkSprite(14,8,(g)=>{ const gr=g.createRadialGradient(7,7,1,7,7,7); gr.addColorStop(0,'#f6f8ff'); gr.addColorStop(1,'#c6c9ea'); g.fillStyle=gr; g.beginPath(); g.ellipse(7,6,6.6,3.4,0,0,7); g.fill(); g.fillStyle='#fff'; g.fillRect(5,2,1.4,1.2); }),
+  rock: mkSprite(14,10,(g)=>{ g.fillStyle=PAL.rock; g.beginPath(); g.moveTo(1,9); g.lineTo(3,3); g.lineTo(8,1); g.lineTo(13,4); g.lineTo(13,9); g.closePath(); g.fill(); g.fillStyle=PAL.rockHi; g.beginPath(); g.moveTo(3,3); g.lineTo(8,1); g.lineTo(10,4); g.lineTo(5,5); g.closePath(); g.fill(); g.fillStyle=PAL.pineSnow; g.fillRect(4,1.6,6,1.6); }),
+  lamp: mkSprite(6,16,(g)=>{ g.fillStyle='#3a3550'; g.fillRect(2,5,2,11); g.fillStyle='#ffd98a'; g.fillRect(1,1,4,5); g.fillStyle='#fff3c4'; g.fillRect(2,2,2,3); g.fillStyle='#2c2844'; g.fillRect(0,0,6,1.4); }),
+  chalet: [chaletSprite(0), chaletSprite(1), chaletSprite(2)],
+  bigtree: [bigTreeSprite()],
+  bench: mkSprite(26,12,(g)=>{ g.fillStyle='#5a4232'; g.fillRect(2,4,22,2.4); g.fillRect(2,8,22,2.4); g.fillRect(3,2,2.4,10); g.fillRect(20,2,2.4,10); g.fillStyle='#eef1ff'; g.fillRect(1,3,24,1.8); g.fillRect(1,7.2,24,1.4); }),
+  sign: mkSprite(14,20,(g)=>{ g.fillStyle='#5a4232'; g.fillRect(6,7,2.4,13); g.fillStyle='#a03c2e'; g.fillRect(0,0,14,8); g.fillStyle='#fff'; g.fillRect(6,1.6,2,3.4); g.fillRect(6,6,2,1.4); g.fillStyle='#eef1ff'; g.fillRect(0,0,14,1.4); }),
+  fence: mkSprite(30,11,(g)=>{ g.fillStyle='#7a5a40'; for(let i=0;i<5;i++){ g.fillRect(1+i*6.4, 1.6, 3.4, 9.4); g.beginPath(); g.moveTo(1+i*6.4, 1.6); g.lineTo(2.7+i*6.4, 0); g.lineTo(4.4+i*6.4, 1.6); g.closePath(); g.fill(); } g.fillRect(0, 4.4, 30, 1.8); g.fillStyle='#eef1ff'; g.fillRect(0, 0.4, 30, 1.2); }),
+  doghouse: mkSprite(24,20,(g)=>{ g.fillStyle='#8a5a34'; g.fillRect(3,8,18,12); g.fillStyle='rgba(0,0,0,0.16)'; for(let y=11;y<20;y+=3) g.fillRect(3,y,18,1); g.fillStyle='#503a2c'; g.beginPath(); g.moveTo(0,10); g.lineTo(12,0); g.lineTo(24,10); g.lineTo(20,10); g.lineTo(12,3.4); g.lineTo(4,10); g.closePath(); g.fill(); g.fillStyle='#eef1ff'; g.beginPath(); g.moveTo(2.4,8); g.lineTo(12,0.8); g.lineTo(21.6,8); g.lineTo(18,8); g.lineTo(12,3.6); g.lineTo(6,8); g.closePath(); g.fill(); g.fillStyle='#2c1e14'; g.beginPath(); g.arc(12, 20, 4.6, Math.PI, 0); g.lineTo(16.6,20); g.closePath(); g.fill(); }),
+  car: mkSprite(40,17,(g)=>{ g.fillStyle='#31456e'; g.fillRect(3,9,34,5); g.fillStyle='#3f5c8f'; g.fillRect(9,4,21,6); g.fillStyle='#bfe2ff'; g.fillRect(11,5.4,7,3.6); g.fillRect(20,5.4,7,3.6); g.fillStyle='#eef1ff'; g.fillRect(7,2.8,25,2); g.fillRect(1,8,38,1.8); g.fillStyle='#191924'; g.beginPath(); g.arc(10,14.4,3,0,7); g.arc(30,14.4,3,0,7); g.fill(); g.fillStyle='#ffd98a'; g.fillRect(36.4,10.4,2.6,2.2); g.fillStyle='#ff5a4e'; g.fillRect(1,10.4,2.2,2.2); })
+};
+const SHADOWSPR = {};
+for (const k of ['pineS','pineM','pineL','bare','chalet','bigtree']) SHADOWSPR[k] = (Array.isArray(SPR[k])?SPR[k]:[SPR[k]]).map(s => silhouette(s, PAL.shadow));
+const OBJ_R = { pineS:0.55, pineM:0.8, pineL:1.05, bare:0.7, rock:0.65, bush:0.5, pile:0.55, lamp:0.25, chalet:1.7, bigtree:1.15 };
+const OBJ_W = { pineS:2.2, pineM:3.6, pineL:5.2, bare:4.6, rock:1.3, bush:1.2, pile:1.3, lamp:0.8, chalet:4.6, bigtree:8.5 };
+const SHDX = -1.05, SHDY = 2.3;
+function longShadow(sx, sy, hgtM, radM, ppm, alpha){
+  const ox = SHDX*hgtM*ppm, oy = SHDY*hgtM*ppm, len = Math.hypot(ox, oy);
+  b.save(); b.globalAlpha = alpha; b.fillStyle = PAL.shadow;
+  b.beginPath(); b.ellipse(sx + ox/2, sy + oy/2, len/2 + radM*ppm*0.8, Math.max(1.1, radM*ppm*0.55), Math.atan2(oy, ox), 0, 7); b.fill(); b.restore();
+}
+function drawBulbs(sx, sy, w, h, sw, sh, bulbs, seed){
+  for (let i=0;i<bulbs.length;i++){
+    const bl = bulbs[i], tw = 0.5 + 0.5*Math.sin(game.t*2.3 + seed + i*1.71);
+    b.globalAlpha = 0.15 + 0.85*tw; b.fillStyle = bl.c;
+    b.fillRect(sx + bl.x/sw*w - 1, sy + bl.y/sh*h - 1, 2.2, 2.2);
+  }
+  b.globalAlpha = 1;
+}
+// ---------- ground tile (dithered snow) ----------
+const tile = mkSprite(128,128,(g)=>{
+  g.fillStyle = PAL.snowA; g.fillRect(0,0,128,128);
+  const R = mulberry32(42);
+  for (let i=0;i<2600;i++){ g.fillStyle = R()<0.5?PAL.snowB:PAL.snowC; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+  for (let i=0;i<46;i++){ g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+});
+
+// ---------- tracks (flattened snow refills over ~20 s) ----------
+const TRACK_CELL = 0.6, TRACK_LIFE = 20;
+const tracks = new Map();
+const trackPairs = new Map();
+const tkey = (gx,gy) => gx*100000 + gy;
+function sampleFresh(x, y, now){
+  const gx = Math.round(x/TRACK_CELL), gy = Math.round(y/TRACK_CELL);
+  const tv = tracks.get(tkey(gx,gy));
+  if (!tv) return 1.0;
+  if (now - tv[1] < 1.2) return 1.0;
+  return tv[0] > now ? 0.18 : 1.0;
+}
+function flatten(x, y, r, now){
+  const span = Math.min(5, Math.max(1, Math.round(r/TRACK_CELL)));
+  const gx = Math.round(x/TRACK_CELL), gy = Math.round(y/TRACK_CELL);
+  for (let i=-span;i<=span;i++) for (let j=-span;j<=span;j++){
+    if (i*i+j*j <= span*span){ const k = tkey(gx+i, gy+j); tracks.set(k, [now + TRACK_LIFE, now]); trackPairs.set(k, [gx+i, gy+j]); }
+  }
+}
+function drawTracks(W2, H2, ppm, viewH){
+  const now = game.t, cellPx = TRACK_CELL*ppm;
+  b.fillStyle = PAL.track;
+  for (const [k, tv] of tracks){
+    if (tv[0] <= now) continue;
+    const pair = trackPairs.get(k); if (!pair) continue;
+    const wx = pair[0]*TRACK_CELL, wy = pair[1]*TRACK_CELL;
+    if (Math.abs(wx - game.cam.x) > game.cam.viewW*0.6 || Math.abs(wy - game.cam.y) > viewH*0.6) continue;
+    b.globalAlpha = clamp((tv[0] - now)/TRACK_LIFE, 0, 1) * 0.85;
+    b.fillRect(W2(wx) - cellPx/2, H2(wy) - cellPx/2, cellPx+0.6, cellPx+0.6);
+  }
+  b.globalAlpha = 1;
+}
+
+// ---------- game state ----------
+const WORLD_RX = 190, WORLD_RY = 95;                 // phase-1 meadow (ellipse, metres)
+const VILLAGE = { x: -52, y: -34 };                  // Christmas village, upper-left corner
+const GATE = { x: 0, y: -78 };                       // the hilltop launch gate, north edge
+const LAUNCH_MIN_D = 2.0, READY_D = 3.2, BUILD_TIME = 120;
+const SLOPE_LEN = 430, SLOPE_HW = 23;                // phase-2 slope: 430 m long, 46 m wide
+const game = {
+  t: 0, phase: 'build',                              // build | roll | end
+  timeLeft: BUILD_TIME, launched: false, endShown: false,
+  cam: { x: 0, y: 20, viewW: 26 },
+  collected: 0, kidsRolled: 0, biggestCatch: '—', biggestTier: -1
+};
+const player = { x: 0, y: 26, vx: 0, vy: 0, face: -Math.PI/2, walk: 0, strain: 0 };
+const ball = { x: 0, y: 23.5, vx: 0, vy: 0, r: 0.20, roll: 0, spawnAnim: 0, wedge: 0 };
+const roll = { x: 0, y: 0, heading: 0, speed: 0 };    // phase-2 ball state (world = slope coords)
+const stuck = [];                                    // things stuck to the ball in phase 2
+
+// ---------- phase 1 world: meadow + village ----------
+const objects = [];
+const ABSORB = { pile:{ minD:0.0, gain:0.070 }, bush:{ minD:0.8, gain:0.045 }, pineS:{ minD:1.8, gain:0.090 }, pineM:{ minD:3.2, gain:0.150 } };
+function scatter(){
+  const put = (type, n, rMin, rMax, clearR) => {
+    for (let i=0;i<n;i++){
+      for (let t=0;t<24;t++){
+        const a = rng()*Math.PI*2, d = rMin + Math.sqrt(rng())*(rMax-rMin);
+        const x = Math.cos(a)*d, y = Math.sin(a)*d*(WORLD_RY/WORLD_RX);
+        if (Math.hypot(x,y) < clearR) continue;
+        if (dist2(x,y,VILLAGE.x,VILLAGE.y) < 15*15) continue;
+        if (dist2(x,y,GATE.x,GATE.y) < 8*8) continue;              // gate clearing stays open
+        if (dist2(x,y,0,24) < 7*7) continue;                       // spawn clearing
+        let ok = true;
+        for (const o of objects){ if (dist2(x,y,o.x,o.y) < 2.9*2.9) { ok=false; break; } }
+        if (!ok) continue;
+        objects.push({ x, y, type, var:(rng()*3)|0, r:rMax, alive:true, seed:rng()*1000 });
+        break;
+      }
+    }
+  };
+  put('pineL', 200, 12, WORLD_RX, 7);
+  put('pineM', 170, 10, WORLD_RX, 7);
+  put('pineS', 190,  9, WORLD_RX, 6);
+  put('bare',  120, 10, WORLD_RX, 7);
+  put('rock',   70,  7, WORLD_RX, 6);
+  put('bush',  150,  7, WORLD_RX, 6);
+  put('pile',  130,  5, WORLD_RX, 5);
+  objects.push({x:6,y:4,type:'lamp',var:0,r:0.3,alive:true,seed:1});
+  objects.push({x:-14,y:-9,type:'lamp',var:0,r:0.3,alive:true,seed:2});
+  objects.push({x:20,y:-16,type:'lamp',var:0,r:0.3,alive:true,seed:3});
+  const chaletSpots = [ [-3.9,-3.4,0], [3.6,-3.8,1], [-4.2,2.4,2], [3.9,2.0,0], [-0.3,-6.6,1] ];
+  for (const [ox, oy, v] of chaletSpots)
+    objects.push({ x: VILLAGE.x+ox, y: VILLAGE.y+oy, type:'chalet', var:v, r:1.8, alive:true, seed:rng()*1000,
+                   chim:{ dx: v === 1 ? -0.9 : 1.0, dy: -3.7 } });
+  objects.push({ x: VILLAGE.x, y: VILLAGE.y+1.5, type:'bigtree', var:0, r:1.15, alive:true, seed:7 });
+}
+scatter();
+const drifts = [];
+for (let i=0;i<200;i++){ const a=rng()*Math.PI*2, d=Math.sqrt(rng())*WORLD_RX; drifts.push({x:Math.cos(a)*d, y:Math.sin(a)*d*(WORLD_RY/WORLD_RX), rx:2+rng()*6, ry:1+rng()*2.5, a:0.05+rng()*0.10}); }
+const slopeDrifts = [];
+{ const R = mulberry32(99); for (let i=0;i<300;i++) slopeDrifts.push({ x:(R()*2-1)*(SLOPE_HW+16), y:R()*SLOPE_LEN, rx:2+R()*6, ry:1+R()*2.5, a:0.05+R()*0.10 }); }
+
+// ---------- village people (ambient; they flee the ball, never block it) ----------
+const people = [];
+function pickTarget(p){
+  if (p.role === 'gate'){ p.tx = GATE.x + (rng()-0.5)*14; p.ty = GATE.y + 6 + rng()*8; }
+  else { p.tx = VILLAGE.x + (rng()-0.5)*20; p.ty = VILLAGE.y + (rng()-0.5)*16; }
+}
+for (let i=0;i<8;i++){
+  const p = { x: VILLAGE.x + (rng()-0.5)*14, y: VILLAGE.y + (rng()-0.5)*12, tx: 0, ty: 0,
+    role: i < 3 ? 'gate' : 'stroll',
+    coat: COATS[i % COATS.length], hat: COATS[(i+3) % COATS.length],
+    speed: 0.75 + rng()*0.35, phase: rng()*7, state: 'idle', idleT: rng()*2, hop: 0, face: 0 };
+  pickTarget(p); people.push(p);
+}
+function updatePeople(dt){
+  for (const p of people){
+    const bd = Math.hypot(p.x-ball.x, p.y-ball.y);
+    if (bd < ball.r + 1.7){
+      const [fx, fy] = norm2(p.x-ball.x, p.y-ball.y);
+      p.x += fx*2.7*dt; p.y += fy*2.7*dt; p.hop = 1; p.face = Math.atan2(fy, fx); p.phase += dt*11;
+      continue;
+    }
+    p.hop = Math.max(0, p.hop - dt*3);
+    if (p.state === 'idle'){ p.idleT -= dt; if (p.idleT <= 0){ pickTarget(p); p.state = 'walk'; } continue; }
+    const d = Math.hypot(p.tx-p.x, p.ty-p.y);
+    if (d < 0.35){ p.state = 'idle'; p.idleT = 1 + rng()*3.5; continue; }
+    const [mx, my] = norm2(p.tx-p.x, p.ty-p.y);
+    let nx = p.x + mx*p.speed*dt, ny = p.y + my*p.speed*dt;
+    for (const o of objects){
+      if (!o.alive || o.type === 'pile' || o.type === 'bush') continue;
+      const rr = (OBJ_R[o.type] || 0.5) + 0.22;
+      if (dist2(nx, ny, o.x, o.y) < rr*rr){ const [px2, py2] = [-my, mx]; nx = p.x + px2*p.speed*dt; ny = p.y + py2*p.speed*dt; break; }
+    }
+    p.face = Math.atan2(ny-p.y, nx-p.x); p.x = nx; p.y = ny; p.phase += dt*7;
+  }
+}
+// chimney smoke
+const smokes = [];
+let smokeAcc = 0, smokeCh = 0;
+function updateSmoke(dt){
+  smokeAcc += dt;
+  const chalets = objects.filter(o => o.type === 'chalet');
+  if (smokeAcc > 0.24 && chalets.length){
+    smokeAcc = 0;
+    const o = chalets[smokeCh++ % chalets.length];
+    smokes.push({ x: o.x + o.chim.dx + (rng()-0.5)*0.12, y: o.y + o.chim.dy, t: 0, life: 3.6 + rng()*1.4, r: 0.22 });
+    if (smokes.length > 110) smokes.splice(0, smokes.length - 110);
+  }
+  for (let i=smokes.length-1;i>=0;i--){ const s = smokes[i]; s.t += dt;
+    if (s.t > s.life){ smokes.splice(i,1); continue; }
+    s.y -= 0.55*dt; s.x += 0.34*dt; s.r += 0.17*dt; }
+}
+// light strands between the chalets
+const STRANDS = [];
+{
+  const ch = objects.filter(o => o.type === 'chalet');
+  const bt = objects.find(o => o.type === 'bigtree');
+  const order = [4, 1, 3, 2, 0];
+  for (let i=0;i<order.length;i++){
+    const a = ch[order[i]], c = ch[order[(i+1)%order.length]];
+    if (a && c) STRANDS.push({ x1: a.x, y1: a.y-2.9, x2: c.x, y2: c.y-2.9 });
+  }
+  if (bt && ch[4]) STRANDS.push({ x1: bt.x, y1: bt.y-5.2, x2: ch[4].x, y2: ch[4].y-2.9 });
+  if (bt && ch[1]) STRANDS.push({ x1: bt.x, y1: bt.y-5.2, x2: ch[1].x, y2: ch[1].y-2.9 });
+}
+
+// ---------- particles & popups ----------
+const parts = [], popups = [];
+function burst(x, y, n, col, spd){
+  for (let i=0;i<n;i++){ const a = rng()*Math.PI*2, s = (0.4+rng()*0.6)*(spd||2.4);
+    parts.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s - 0.8, life: 0.7+rng()*0.5, col: col||'#ffffff', r: 0.05+rng()*0.09 }); }
+}
+function popup(x, y, text, col, big){ popups.push({ x, y, text, col: col||'#fff', t: 0, big: !!big }); }
+
+// ---------- audio (procedural WebAudio, ASMR snow — Big Snowman's set + thuds) ----------
+const AU = { ctx: null, master: null, windGain: null, ready: false };
+function audioInit(){
+  if (AU.ready) return;
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    const c = AU.ctx = new C();
+    AU.master = c.createGain(); AU.master.gain.value = 0.9; AU.master.connect(c.destination);
+    const sb = c.createBuffer(1, 1, 22050), ss = c.createBufferSource(); ss.buffer = sb; ss.connect(c.destination); ss.start(0);
+    const len = 2 * c.sampleRate, nbuf = c.createBuffer(1, len, c.sampleRate), nd = nbuf.getChannelData(0);
+    let last = 0; for (let i=0;i<len;i++){ const w = Math.random()*2-1; last = (last + 0.02*w)/1.02; nd[i] = last*3.2; }
+    const wind = c.createBufferSource(); wind.buffer = nbuf; wind.loop = true;
+    const wf = c.createBiquadFilter(); wf.type='lowpass'; wf.frequency.value = 420;
+    AU.windGain = c.createGain(); AU.windGain.gain.value = 0.05;
+    wind.connect(wf); wf.connect(AU.windGain); AU.windGain.connect(AU.master); wind.start();
+    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.07; lg.gain.value = 0.02;
+    lfo.connect(lg); lg.connect(AU.windGain.gain); lfo.start();
+    AU.noiseBuf = nbuf; AU.ready = true;
+  } catch(e) { /* audio is garnish */ }
+}
+addEventListener('pointerdown', () => { audioInit(); if (AU.ctx && AU.ctx.state === 'suspended') AU.ctx.resume(); }, { passive:true });
+let crunchAcc = 0;
+function crunch(bigR, speed){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime;
+  const src = c.createBufferSource(); src.buffer = AU.noiseBuf; src.playbackRate.value = 0.9 + Math.random()*0.25;
+  const f = c.createBiquadFilter(); f.type='bandpass'; f.Q.value = 0.9;
+  f.frequency.value = clamp(1150 - bigR*330, 260, 1150);
+  const g = c.createGain(); g.gain.setValueAtTime(clamp(0.05 + speed*0.03, 0, 0.20), t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.09 + bigR*0.03);
+  src.connect(f); f.connect(g); g.connect(AU.master); src.start(t, Math.random()*1.5, 0.25);
+}
+function tone(freq, t0, dur, type, vol, slideTo){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime + t0;
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type||'sine'; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t+dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol||0.16, t+0.015);
+  g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t+dur+0.05);
+}
+const sparkleWin = () => { [659.25, 783.99, 987.77, 1318.5].forEach((f,i)=> tone(f, i*0.09, 0.7, 'sine', 0.15)); tone(1046.5, 0.4, 1.1, 'triangle', 0.10); };
+const poofSnd = () => { tone(190, 0, 0.16, 'sine', 0.12, 70); };
+const thudSnd = () => { tone(120, 0, 0.22, 'sine', 0.22, 48); crunch(1.2, 3); };
+const collectSnd = (tier) => { tone(300 + tier*60, 0, 0.14, 'triangle', 0.14, 620 + tier*80); crunch(0.8, 2); };
+
+// ---------- input: gptouch stick + keyboard ----------
+const tc = new TouchController({ buttons: [], zIndex: 1100 });
+const keys = {};
+addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (e.key.startsWith('Arrow')) e.preventDefault(); });
+addEventListener('keyup',   e => { keys[e.key.toLowerCase()] = false; });
+function readInput(){
+  let x = 0, y = 0;
+  const ti = tc.getInput();
+  if (ti) { x += ti.x; y += ti.y; }
+  if (keys['a'] || keys['arrowleft']) x -= 1;
+  if (keys['d'] || keys['arrowright']) x += 1;
+  if (keys['w'] || keys['arrowup']) y -= 1;
+  if (keys['s'] || keys['arrowdown']) y += 1;
+  const m = Math.hypot(x, y);
+  if (m > 1) { x/=m; y/=m; }
+  return { x, y, mag: Math.min(1, m) };
+}
+
+// ---------- toast ----------
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(text, ms){
+  toastEl.textContent = text; toastEl.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=> toastEl.style.opacity = 0, ms||1600);
+}
+
+// ---------- phase 2: the slope ----------
+const ITEM_DEFS = {
+  kid:      { minD: 0.0, gain: 0.055, r: 0.45, name: 'KID',      label: '+KID!',      tier: 0 },
+  sign:     { minD: 0.0, gain: 0.050, r: 0.40, name: 'SIGN',     label: '+SIGN!',     tier: 0 },
+  bench:    { minD: 0.0, gain: 0.090, r: 0.80, name: 'BENCH',    label: '+BENCH!',    tier: 1 },
+  fence:    { minD: 0.0, gain: 0.070, r: 1.00, name: 'FENCE',    label: '+FENCE!',    tier: 1 },
+  snowman:  { minD: 0.0, gain: 0.150, r: 0.80, name: 'SNOWMAN',  label: '+SNOWMAN!',  tier: 2 },
+  doghouse: { minD: 1.6, gain: 0.170, r: 0.90, name: 'DOGHOUSE', label: '+DOGHOUSE!', tier: 3 },
+  pine:     { minD: 2.2, gain: 0.120, r: 0.80, name: 'PINE',     label: '+PINE!',     tier: 3 },
+  car:      { minD: 4.2, gain: 0.340, r: 1.60, name: 'CAR',      label: '+CAR!!',     tier: 4 },
+  house:    { minD: 6.5, gain: 0.550, r: 2.20, name: 'HOUSE',    label: '+HOUSE!!!',  tier: 5 }
+};
+const slopeItems = [];
+function genSlope(){
+  const R = mulberry32(4242);
+  const weights = [ ['kid',0.26], ['sign',0.08], ['bench',0.10], ['fence',0.10], ['snowman',0.12], ['doghouse',0.07], ['pine',0.10], ['car',0.09], ['house',0.08] ];
+  const pickType = () => { let x = R(); for (const [t,w] of weights){ if (x < w) return t; x -= w; } return 'kid'; };
+  for (let y = 16; y < SLOPE_LEN - 18; y += 3.6 + R()*2.4){
+    const n = R() < 0.4 ? 2 : 1;
+    for (let i=0;i<n;i++){
+      const type = pickType();
+      let x;
+      if (type === 'house') x = (R() < 0.5 ? -1 : 1) * (SLOPE_HW - 5.5 - R()*3);
+      else if (type === 'car') x = (R()*2-1) * (SLOPE_HW - 5);
+      else x = (R()*2-1) * (SLOPE_HW - 2.5);
+      slopeItems.push({ x, y: y + R()*1.6, type, alive: true, bumpT: 0, seed: R()*1000,
+        coat: COATS[(R()*COATS.length)|0], hat: COATS[(R()*COATS.length)|0], phase: R()*7, hop: 0 });
+    }
+  }
+}
+genSlope();
+// edge forests: dense pines walling both sides of the run
+const edgePines = [];
+{ const R = mulberry32(777);
+  for (let y = -6; y < SLOPE_LEN + 14; y += 2.6){
+    for (const s of [-1, 1]){
+      if (R() < 0.18) continue;
+      edgePines.push({ x: s*(SLOPE_HW + 2.6 + R()*5.5), y: y + R()*1.8, var: (R()*3)|0, big: R() < 0.4, seed: R()*1000 });
+    }
+  }
+}
+function turnRate(){ return clamp(1.55 / (ball.r * 1.9), 0.20, 0.80); }   // rad/s at full stick — heavy ball, wide arcs
+function launch(){
+  if (game.launched) return;
+  game.launched = true; game.phase = 'roll';
+  roll.x = 0; roll.y = 2; roll.heading = 0; roll.speed = 6;
+  ball.x = roll.x; ball.y = roll.y;
+  burst(roll.x, roll.y, 40, '#ffffff', 4);
+  toast('🏔️ AVALANCHE!!!', 2300);
+  sparkleWin(); crunch(1.4, 4);
+  document.getElementById('hint').textContent = 'steer with the stick — a giant ball turns SLOW. roll over EVERYTHING!';
+  hintShown = true; game.hintT0 = game.t; hintEl.style.opacity = .9;
+  document.getElementById('hudLeftLbl').textContent = 'COLLECTED';
+  document.getElementById('hudRightLbl').textContent = 'BALL';
+}
+let tooSmallToastAt = 0, tooBigToastAt = 0;
+function checkGate(dt){
+  const d = Math.hypot(ball.x - GATE.x, ball.y - GATE.y);
+  if (d < Math.max(2.2, ball.r + 1.2)){
+    if (ball.r*2 >= LAUNCH_MIN_D) launch();
+    else if (game.t - tooSmallToastAt > 2.5){ tooSmallToastAt = game.t; toast('TOO SMALL — needs Ø ' + LAUNCH_MIN_D.toFixed(2) + ' m!', 1300); }
+  }
+}
+
+// ---------- update: phase 1 (Big Snowman's push-and-grow, verbatim feel) ----------
+function updateBuild(dt){
+  game.timeLeft -= dt;
+  if (game.timeLeft <= 0){ game.timeLeft = 0; toast('⏰ TIME! the hill calls…', 1500); launch(); return; }
+  const inp = readInput();
+  const dBall = Math.hypot(ball.x-player.x, ball.y-player.y);
+  const touching = dBall < ball.r + 0.42;
+  let speed = 3.4;
+  if (touching && inp.mag > 0.1){
+    const toward = ((ball.x-player.x)*inp.x + (ball.y-player.y)*inp.y) / (dBall||1);
+    if (toward > 0.25) speed *= clamp(1.12 - ball.r*0.20, 0.30, 1);
+  }
+  player.vx = inp.x * speed * inp.mag; player.vy = inp.y * speed * inp.mag;
+  player.x += player.vx*dt; player.y += player.vy*dt;
+  const pd = Math.hypot(player.x/WORLD_RX, player.y/WORLD_RY);
+  if (pd > 1) { player.x /= pd; player.y /= pd; }
+  if (inp.mag > 0.1){ player.face = Math.atan2(inp.y, inp.x); player.walk += dt * (4 + inp.mag*6); }
+  player.strain = touching && inp.mag > 0.1 ? clamp(ball.r*0.5, 0, 1) : Math.max(0, player.strain - dt*3);
+
+  if (touching){
+    const nx = (ball.x-player.x)/(dBall||1), ny = (ball.y-player.y)/(dBall||1);
+    const push = (inp.x*nx + inp.y*ny);
+    if (push > 0){ ball.vx += nx * push * speed * 3.4 * dt; ball.vy += ny * push * speed * 3.4 * dt; }
+    const overlap = (ball.r + 0.30) - dBall;
+    if (overlap > 0){ ball.x += nx*overlap; ball.y += ny*overlap; }
+  }
+  const bs = Math.hypot(ball.vx, ball.vy), maxBs = 7.5;
+  if (bs > maxBs){ ball.vx *= maxBs/bs; ball.vy *= maxBs/bs; }
+  const prevX = ball.x, prevY = ball.y;
+  ball.x += ball.vx*dt; ball.y += ball.vy*dt;
+  const damp = Math.exp(-2.0*dt); ball.vx *= damp; ball.vy *= damp;
+  const bd = Math.hypot(ball.x/WORLD_RX, ball.y/WORLD_RY);
+  if (bd > 1){ ball.x /= bd; ball.y /= bd; ball.vx *= -0.3; ball.vy *= -0.3; }
+  const travel = Math.hypot(ball.x - prevX, ball.y - prevY);
+  if (travel > 0.001){
+    ball.roll += travel / Math.max(0.15, ball.r);
+    const fresh = sampleFresh(ball.x, ball.y, game.t);
+    ball.r += travel * 0.034 * (0.3 + ball.r*0.6) * fresh;
+    flatten(ball.x, ball.y, ball.r*0.92, game.t);
+    crunchAcc += travel;
+    const crunchEvery = 0.28 + ball.r*0.22;
+    if (crunchAcc > crunchEvery){ crunchAcc = 0; crunch(ball.r, travel/Math.max(dt,0.001)); }
+    if (Math.random() < 0.35) parts.push({ x: ball.x + (rng()-0.5)*ball.r, y: ball.y + ball.r*0.6, vx:(rng()-0.5)*0.4, vy: 0.4+rng()*0.5, life: 0.5, col:'#eef1ff', r: 0.04+rng()*0.05 });
+  }
+  if (ball.spawnAnim > 0) ball.spawnAnim = Math.max(0, ball.spawnAnim - dt*2.4);
+  for (const o of objects){
+    if (!o.alive) continue;
+    const orad = OBJ_R[o.type] || 0.5;
+    const dd = dist2(ball.x, ball.y, o.x, o.y);
+    const reach = ball.r + orad;
+    if (dd > reach*reach) continue;
+    const ab = ABSORB[o.type];
+    if (ab && ball.r*2 >= ab.minD){
+      o.alive = false; ball.r += ab.gain;
+      burst(o.x, o.y, o.type==='pile'?8:14, '#ffffff', 2);
+      crunch(ball.r+0.4, 3);
+      if (o.type !== 'pile') popup(o.x, o.y - 1, '+snow!', '#cfe8ff');
+      if (o.type === 'pile') setTimeout(()=>{ o.alive = true; }, 9000);
+    } else if (!ab || o.type === 'lamp'){
+      const d = Math.sqrt(dd)||0.01, nx = (ball.x-o.x)/d, ny = (ball.y-o.y)/d;
+      ball.x = o.x + nx*reach; ball.y = o.y + ny*reach;
+      const vn = ball.vx*nx + ball.vy*ny; if (vn < 0){ ball.vx -= vn*nx; ball.vy -= vn*ny; }
+    }
+  }
+  // wedge-breaker: sustained shove squeezes a growing ball through gaps
+  {
+    let blocked = false;
+    if (touching && inp.mag > 0.25){
+      for (const o of objects){
+        if (!o.alive) continue;
+        const ab = ABSORB[o.type];
+        if (ab && o.type !== 'lamp') continue;
+        const reach = ball.r + (OBJ_R[o.type] || 0.5);
+        if (dist2(ball.x, ball.y, o.x, o.y) < (reach + 0.06) * (reach + 0.06)) { blocked = true; break; }
+      }
+    }
+    const slow = Math.hypot(ball.vx, ball.vy) < 0.3;
+    ball.wedge = (blocked && slow && touching && inp.mag > 0.25) ? ball.wedge + dt : 0;
+    if (ball.wedge > 0.6){
+      let deepest = 0;
+      for (const o of objects){
+        if (!o.alive) continue;
+        const ab = ABSORB[o.type];
+        if (ab && o.type !== 'lamp') continue;
+        const reach = ball.r + (OBJ_R[o.type] || 0.5);
+        const dd = dist2(ball.x, ball.y, o.x, o.y);
+        if (dd < reach*reach) deepest = Math.max(deepest, reach - Math.sqrt(dd));
+      }
+      const nx = (ball.x-player.x)/(dBall||1), ny = (ball.y-player.y)/(dBall||1);
+      ball.x += nx * (deepest + 0.14); ball.y += ny * (deepest + 0.14);
+    }
+  }
+  for (const o of objects){
+    if (!o.alive || o.type==='pile' || o.type==='bush') continue;
+    const orad = (OBJ_R[o.type]||0.5) * 0.8, dd = dist2(player.x, player.y, o.x, o.y), rr = orad + 0.26;
+    if (dd < rr*rr && dd > 0.0001){ const d = Math.sqrt(dd); player.x = o.x + (player.x-o.x)/d*rr; player.y = o.y + (player.y-o.y)/d*rr; }
+  }
+  checkGate(dt);
+  updatePeople(dt); updateSmoke(dt);
+  // camera: follow player+ball, zoom out as the ball grows
+  const focusX = (player.x + ball.x)/2, focusY = (player.y + ball.y)/2;
+  const wantW = clamp(Math.max(26, ball.r*2*7), 26, 120);
+  game.cam.viewW = lerp(game.cam.viewW, wantW, 1 - Math.exp(-1.6*dt));
+  game.cam.x = lerp(game.cam.x, focusX, 1 - Math.exp(-5*dt));
+  game.cam.y = lerp(game.cam.y, focusY, 1 - Math.exp(-5*dt));
+}
+
+// ---------- update: phase 2 (the avalanche run) ----------
+function updateRoll(dt){
+  const inp = readInput();
+  // heavy steering: full stick turns at turnRate() rad/s — a giant ball carves wide arcs
+  roll.heading += inp.x * turnRate() * dt;
+  roll.heading = clamp(roll.heading, -0.85, 0.85);
+  const accel = 5.2 + ball.r*0.85, maxSp = 12.5 + ball.r*1.15;
+  roll.speed = Math.min(maxSp, roll.speed + accel*dt);
+  const prevY = roll.y;
+  roll.x += Math.sin(roll.heading) * roll.speed * dt;
+  roll.y += Math.cos(roll.heading) * roll.speed * dt;
+  const edge = SLOPE_HW - ball.r*0.35;
+  if (Math.abs(roll.x) > edge){ roll.x = Math.sign(roll.x)*edge; roll.heading *= 0.82; roll.speed *= (1 - 0.25*dt); }
+  ball.x = roll.x; ball.y = roll.y;
+  const travel = Math.hypot(roll.x - (roll.px ?? roll.x), roll.y - prevY);
+  ball.roll += (roll.speed*dt) / Math.max(0.15, ball.r);
+  ball.r += roll.speed * dt * 0.0035;                       // packs on a little snow as it goes
+  roll.stampAcc = (roll.stampAcc || 0) + dt;                // trail stamps throttled — a giant ball would flood the track map
+  if (roll.stampAcc > 0.12){ roll.stampAcc = 0; flatten(roll.x, roll.y, ball.r*0.92, game.t); }
+  crunchAcc += roll.speed*dt;
+  const crunchEvery = 0.3 + ball.r*0.2;
+  if (crunchAcc > crunchEvery){ crunchAcc = 0; crunch(ball.r, roll.speed); }
+  if (Math.random() < 0.6) parts.push({ x: roll.x + (rng()-0.5)*ball.r*1.6, y: roll.y - ball.r*0.4, vx:(rng()-0.5)*1.2, vy: -0.5-rng()*0.8, life: 0.55, col:'#eef1ff', r: 0.05+rng()*0.07 });
+  roll.px = roll.x;
+  // kids near the ball hop aside (too slow, mostly — that's the comedy)
+  for (const it of slopeItems){
+    if (!it.alive) continue;
+    if (it.bumpT > 0) it.bumpT -= dt;
+    if (it.type === 'kid'){
+      const d = Math.hypot(it.x - roll.x, it.y - roll.y);
+      if (d < ball.r + 3.2 && it.y > roll.y - 1){ const [fx] = norm2(it.x - roll.x, 0.001); it.x += fx*2.1*dt; it.hop = 1; it.phase += dt*10; }
+      else it.hop = Math.max(0, it.hop - dt*3);
+    }
+    const def = ITEM_DEFS[it.type];
+    const dd = dist2(roll.x, roll.y, it.x, it.y), reach = ball.r + def.r;
+    if (dd > reach*reach) continue;
+    if (ball.r*2 >= def.minD){
+      it.alive = false;
+      game.collected++;
+      if (it.type === 'kid') game.kidsRolled++;
+      ball.r += def.gain;
+      if (def.tier > game.biggestTier){ game.biggestTier = def.tier; game.biggestCatch = def.name; }
+      stuck.push({ type: it.type, ang: rng()*Math.PI*2, seed: rng()*1000, coat: it.coat, hat: it.hat });
+      burst(it.x, it.y, it.type==='house' ? 30 : 12, '#ffffff', 3);
+      popup(it.x, it.y - 1.2, def.label, def.tier >= 4 ? '#ffe9a8' : '#cfe8ff', def.tier >= 3);
+      collectSnd(def.tier);
+      if (def.tier >= 4) toast(def.tier === 5 ? '🏠 A WHOLE HOUSE!!!' : '🚗 CAR!!', 1100);
+    } else if (it.bumpT <= 0){
+      it.bumpT = 0.45;
+      roll.speed *= 0.84;
+      roll.heading += (it.x < roll.x ? -1 : 1) * 0.06;
+      thudSnd();
+      if (game.t - tooBigToastAt > 3){ tooBigToastAt = game.t; popup(it.x, it.y - 1.4, 'TOO BIG — grow first!', '#ffd9a8'); }
+    }
+  }
+  // camera: ride with the ball, pull back as it grows
+  const wantW = clamp(Math.max(30, ball.r*2*6.2), 30, 115);
+  game.cam.viewW = lerp(game.cam.viewW, wantW, 1 - Math.exp(-1.6*dt));
+  game.cam.x = lerp(game.cam.x, roll.x*0.88, 1 - Math.exp(-5*dt));
+  game.cam.y = lerp(game.cam.y, roll.y + game.cam.viewW*0.16, 1 - Math.exp(-5*dt));
+  // the lodge snowbank ends the run
+  if (roll.y >= SLOPE_LEN){
+    game.phase = 'end';
+    roll.y = SLOPE_LEN;
+    ball.x = roll.x; ball.y = roll.y;
+    burst(roll.x, roll.y + 1, 70, '#ffffff', 5);
+    burst(roll.x, roll.y + 1, 26, '#ffd98a', 3.5);
+    thudSnd(); sparkleWin();
+    game.cam.x = roll.x; game.cam.y = roll.y + 8;
+    setTimeout(showEndCard, 900);
+  }
+}
+function showEndCard(){
+  if (game.endShown) return;
+  game.endShown = true;
+  document.getElementById('endCount').textContent = game.collected;
+  document.getElementById('endSize').textContent = 'Ø ' + (ball.r*2).toFixed(2) + ' m';
+  document.getElementById('endBig').textContent = game.biggestCatch;
+  document.getElementById('endKids').textContent = game.kidsRolled;
+  document.getElementById('endNote').textContent = game.kidsRolled > 0
+    ? '😵‍💫 all ' + game.kidsRolled + (game.kidsRolled === 1 ? ' kid' : ' kids') + ' popped back up dizzy & grinning — it\u2019s only snow, nobody\u2019s hurt!'
+    : 'a clean run — not a single kid rolled. the village is almost disappointed.';
+  document.getElementById('endCard').style.display = 'flex';
+  document.getElementById('hudMeter').style.display = 'none';
+  document.getElementById('hint').style.display = 'none';
+}
+function update(dt){
+  game.t += dt;
+  if (game.phase === 'build') updateBuild(dt);
+  else if (game.phase === 'roll') updateRoll(dt);
+  else { // end: settle the camera on the resting ball
+    game.cam.viewW = lerp(game.cam.viewW, clamp(ball.r*2*6.2, 30, 90), 1 - Math.exp(-1.6*dt));
+    updateSmoke(dt);
+  }
+  if (game.t - (game._prune||0) > 4){
+    game._prune = game.t;
+    for (const [k, tv] of tracks) if (tv[0] <= game.t){ tracks.delete(k); trackPairs.delete(k); }
+  }
+  for (let i=parts.length-1;i>=0;i--){ const p = parts[i]; p.life -= dt; if (p.life<=0){ parts.splice(i,1); continue; } p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 1.1*dt; }
+  for (let i=popups.length-1;i>=0;i--){ const p = popups[i]; p.t += dt; p.y -= dt*0.7; if (p.t > 1.6) popups.splice(i,1); }
+}
+
+// ---------- figure drawing ----------
+function drawPersonFig(x, y, ppm, p){
+  const s = ppm*0.95;
+  longShadow(x, y+1, 0.8, 0.28, ppm, 0.30);
+  const moving = p.state === 'walk' || p.hop > 0;
+  const bob = moving ? Math.abs(Math.sin(p.phase))*s*0.05 : Math.sin(p.phase*0.7)*s*0.015;
+  const hopY = p.hop > 0 ? Math.abs(Math.sin(p.phase*1.6))*s*0.22 : 0;
+  b.save(); b.translate(x, y - bob - hopY);
+  const step = moving ? Math.sin(p.phase*2)*s*0.06 : 0;
+  b.fillStyle = '#3c3f66'; b.fillRect(-s*0.15, -s*0.25 + Math.max(0,step), s*0.12, s*0.25); b.fillRect(s*0.04, -s*0.25 + Math.max(0,-step), s*0.12, s*0.25);
+  b.fillStyle = p.coat; b.fillRect(-s*0.23, -s*0.70, s*0.46, s*0.48);
+  b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -s*0.84, s*0.15, 0, 7); b.fill();
+  b.fillStyle = p.hat; b.fillRect(-s*0.16, -s*1.03, s*0.32, s*0.12);
+  b.fillStyle = '#fff'; b.beginPath(); b.arc(0, -s*1.06, s*0.055, 0, 7); b.fill();
+  b.restore();
+}
+function drawSnowmanFigure(x, y, pieces, decorated, ppm){
+  b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y+1, pieces[0]*ppm*1.05, pieces[0]*ppm*0.34, 0, 0, 7); b.fill();
+  longShadow(x, y, pieces.reduce((s,r)=> s + 2*r*0.82, 0), pieces[0], ppm, 0.40);
+  let baseY = y;
+  for (let i=0;i<pieces.length;i++){
+    const r = pieces[i], cy = baseY - r*0.82*ppm;
+    baseY = cy - r*0.82*ppm;
+    b.fillStyle = '#f4f6ff'; b.beginPath(); b.arc(x, cy, r*ppm, 0, 7); b.fill();
+    b.save(); b.beginPath(); b.arc(x, cy, r*ppm, 0, 7); b.clip();
+    b.fillStyle = 'rgba(158,166,216,0.55)'; b.beginPath(); b.ellipse(x, cy + r*ppm*0.78, r*ppm*1.02, r*ppm*0.5, 0, 0, 7); b.fill();
+    b.fillStyle = 'rgba(255,255,255,0.95)'; b.fillRect(x - r*ppm*0.4, cy - r*ppm*0.62, Math.max(1.4, r*ppm*0.16), Math.max(1.2, r*ppm*0.12));
+    b.restore();
+    b.strokeStyle = 'rgba(120,128,190,0.5)'; b.lineWidth = 1; b.beginPath(); b.arc(x, cy, r*ppm-0.5, 0, 7); b.stroke();
+    if (decorated && i === 1){
+      b.strokeStyle = '#6b4a35'; b.lineWidth = Math.max(1, ppm*0.09);
+      b.beginPath(); b.moveTo(x - r*ppm*0.7, cy); b.lineTo(x - r*ppm*1.75, cy - r*ppm*0.55); b.stroke();
+      b.beginPath(); b.moveTo(x + r*ppm*0.7, cy); b.lineTo(x + r*ppm*1.75, cy - r*ppm*0.75); b.stroke();
+    }
+    if (decorated && i === 2){
+      const hr = r*ppm;
+      b.fillStyle = '#d84f4f'; b.fillRect(x - hr*0.82, cy + hr*0.52, hr*1.64, hr*0.30);
+      b.fillRect(x + hr*0.42, cy + hr*0.62, hr*0.30, hr*0.72);
+      b.fillStyle = '#26263e';
+      b.beginPath(); b.arc(x - hr*0.30, cy - hr*0.18, Math.max(0.8, hr*0.09), 0, 7); b.fill();
+      b.beginPath(); b.arc(x + hr*0.30, cy - hr*0.18, Math.max(0.8, hr*0.09), 0, 7); b.fill();
+      b.fillStyle = '#ef7d1a'; b.beginPath(); b.moveTo(x + hr*0.06, cy + hr*0.02); b.lineTo(x + hr*1.25, cy + hr*0.22); b.lineTo(x + hr*0.02, cy + hr*0.30); b.closePath(); b.fill();
+    }
+    if (decorated && i === 0){
+      b.fillStyle = '#26263e';
+      b.beginPath(); b.arc(x, cy - r*ppm*0.15, Math.max(0.8, r*ppm*0.07), 0, 7); b.fill();
+      b.beginPath(); b.arc(x, cy + r*ppm*0.3, Math.max(0.8, r*ppm*0.07), 0, 7); b.fill();
+    }
+  }
+}
+// a collected thing, stuck to the ball's surface — kids wave their arms off
+function drawStuckItem(sx, sy, st, ppm){
+  const wob = Math.sin(game.t*9 + st.seed)*0.14;
+  b.save(); b.translate(sx, sy); b.rotate(st.ang*0.3 + wob);
+  const u = ppm;   // 1 m in px at this zoom
+  if (st.type === 'kid'){
+    const s = u*0.95, wave = Math.sin(game.t*11 + st.seed)*s*0.16;
+    b.strokeStyle = st.coat; b.lineWidth = Math.max(1, s*0.10);
+    b.beginPath(); b.moveTo(-s*0.18, -s*0.55); b.lineTo(-s*0.52, -s*0.95 + wave); b.stroke();   // arms UP, waving
+    b.beginPath(); b.moveTo(s*0.18, -s*0.55); b.lineTo(s*0.52, -s*0.95 - wave); b.stroke();
+    b.fillStyle = '#3c3f66'; b.fillRect(-s*0.15, -s*0.22, s*0.12, s*0.24); b.fillRect(s*0.04, -s*0.22, s*0.12, s*0.24);
+    b.fillStyle = st.coat; b.fillRect(-s*0.23, -s*0.68, s*0.46, s*0.48);
+    b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -s*0.82, s*0.15, 0, 7); b.fill();
+    b.fillStyle = st.hat; b.fillRect(-s*0.16, -s*1.0, s*0.32, s*0.12);
+  } else if (st.type === 'bench'){ const w = u*1.5; b.drawImage(SPR.bench, -w/2, -w*0.23, w, w*(SPR.bench.height/SPR.bench.width));
+  } else if (st.type === 'sign'){ const w = u*0.8; b.drawImage(SPR.sign, -w/2, -w*1.1, w, w*(SPR.sign.height/SPR.sign.width));
+  } else if (st.type === 'fence'){ const w = u*1.7; b.drawImage(SPR.fence, -w/2, -w*0.18, w, w*(SPR.fence.height/SPR.fence.width));
+  } else if (st.type === 'doghouse'){ const w = u*1.3; b.drawImage(SPR.doghouse, -w/2, -w*0.4, w, w*(SPR.doghouse.height/SPR.doghouse.width));
+  } else if (st.type === 'car'){ const w = u*2.6; b.drawImage(SPR.car, -w/2, -w*0.2, w, w*(SPR.car.height/SPR.car.width));
+  } else if (st.type === 'house'){ const w = u*3.8; b.drawImage(SPR.chalet[0], -w/2, -w*0.42, w, w*(SPR.chalet[0].height/SPR.chalet[0].width));
+  } else if (st.type === 'pine'){ const w = u*1.6; b.drawImage(SPR.pineM[0], -w/2, -w*0.6, w, w*(SPR.pineM[0].height/SPR.pineM[0].width));
+  } else if (st.type === 'snowman'){
+    b.fillStyle = '#f4f6ff';
+    b.beginPath(); b.arc(0, -u*0.18, u*0.30, 0, 7); b.fill();
+    b.beginPath(); b.arc(0, -u*0.62, u*0.23, 0, 7); b.fill();
+    b.beginPath(); b.arc(0, -u*0.95, u*0.17, 0, 7); b.fill();
+    b.fillStyle = '#ef7d1a'; b.beginPath(); b.moveTo(u*0.02, -u*0.95); b.lineTo(u*0.3, -u*0.9); b.lineTo(u*0.02, -u*0.88); b.closePath(); b.fill();
+  }
+  b.restore();
+}
+
+// ---------- rendering ----------
+const flakes = [];
+for (let i=0;i<90;i++) flakes.push({ x: Math.random(), y: Math.random(), s: 0.3+Math.random()*0.8, o: Math.random()*7 });
+function drawBallFigure(x, y, ppm){
+  const r = ball.r*ppm;
+  b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x + r*0.24, y + r*0.55, r*1.02, r*0.4, 0, 0, 7); b.fill();
+  longShadow(x, y + r*0.55, ball.r*0.9, ball.r*0.85, ppm, 0.30);
+  const squash = ball.spawnAnim > 0 ? 1 - Math.sin(ball.spawnAnim*Math.PI)*0.25 : 1;
+  b.save(); b.translate(x, y); b.scale(1/Math.sqrt(squash), squash);
+  b.fillStyle = '#f4f6ff'; b.beginPath(); b.arc(0, 0, r, 0, 7); b.fill();
+  b.save(); b.beginPath(); b.arc(0, 0, r, 0, 7); b.clip();
+  b.fillStyle = 'rgba(158,166,216,0.55)'; b.beginPath(); b.ellipse(0, r*0.8, r*1.05, r*0.52, 0, 0, 7); b.fill();
+  b.fillStyle = 'rgba(178,186,226,0.8)';
+  for (let i=0;i<3;i++){ const a = ball.roll + i*2.1; b.beginPath(); b.ellipse(Math.cos(a)*r*0.55, Math.sin(a)*r*0.55, r*0.20, r*0.13, a, 0, 7); b.fill(); }
+  b.fillStyle = 'rgba(255,255,255,0.95)'; b.fillRect(-r*0.42, -r*0.66, Math.max(1.4, r*0.18), Math.max(1.2, r*0.13));
+  b.restore();
+  b.strokeStyle = 'rgba(120,128,190,0.55)'; b.lineWidth = 1; b.beginPath(); b.arc(0, 0, Math.max(0.6, r-0.5), 0, 7); b.stroke();
+  b.restore();
+  // everything it has collected, stuck fast to the surface and tumbling with it
+  if (game.phase !== 'build' && stuck.length){
+    const show = stuck.slice(-44);
+    for (const st of show){
+      const a = st.ang + ball.roll*0.9;
+      drawStuckItem(x + Math.cos(a)*r*0.94, y + Math.sin(a)*r*0.94, st, ppm);
+    }
+  }
+  if (game.phase === 'build' && ball.r < 0.4){
+    b.strokeStyle = 'rgba(255,255,255,' + (0.35 + Math.sin(game.t*5)*0.2) + ')'; b.lineWidth = 1;
+    b.beginPath(); b.arc(x, y, r + 2.5, 0, 7); b.stroke();
+  }
+}
+function drawSlopeItem(it, W2, H2, ppm){
+  const x = W2(it.x), y = H2(it.y);
+  const shake = it.bumpT > 0 ? Math.sin(game.t*60 + it.seed)*1.2 : 0;
+  b.save(); b.translate(shake, 0);
+  if (it.type === 'kid'){
+    drawPersonFig(x, y, ppm, { coat: it.coat, hat: it.hat, phase: it.phase, state: it.hop > 0 ? 'walk' : 'idle', hop: it.hop });
+  } else if (it.type === 'snowman'){
+    drawSnowmanFigure(x, y, [0.55, 0.42, 0.30], true, ppm);
+  } else if (it.type === 'house'){
+    const w = OBJ_W.chalet*ppm*1.35, spr = SPR.chalet[(it.seed|0) % 3], h = w*spr.height/spr.width;
+    b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y, w*0.42, w*0.16, 0, 0, 7); b.fill();
+    b.drawImage(spr, x-w/2, y-h, w, h);
+    drawBulbs(x-w/2, y-h, w, h, spr.width, spr.height, CHALET_BULBS, it.seed);
+  } else if (it.type === 'pine'){
+    const spr = SPR.pineM[0], w = OBJ_W.pineM*ppm, h = w*spr.height/spr.width;
+    b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y, w*0.42, w*0.16, 0, 0, 7); b.fill();
+    b.drawImage(spr, x-w/2, y-h*0.72, w, h);
+  } else if (it.type === 'car'){
+    const spr = SPR.car, w = 3.6*ppm, h = w*spr.height/spr.width;
+    b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y, w*0.44, w*0.13, 0, 0, 7); b.fill();
+    b.drawImage(spr, x-w/2, y-h, w, h);
+  } else {
+    const spr = SPR[it.type], w = ({ bench: 2.0, sign: 0.9, fence: 2.6, doghouse: 1.6 })[it.type]*ppm, h = w*spr.height/spr.width;
+    b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y, w*0.42, w*0.14, 0, 0, 7); b.fill();
+    b.drawImage(spr, x-w/2, y-h, w, h);
+  }
+  b.restore();
+}
+function render(){
+  const ppm = BW / game.cam.viewW;
+  const camX = game.cam.x, camY = game.cam.y;
+  const W2 = (wx) => (wx - camX)*ppm + BW/2, H2 = (wy) => (wy - camY)*ppm + BH/2;
+  const viewH = game.cam.viewW * BH / BW;
+  const pat = b.createPattern(tile, 'repeat');
+  b.save(); b.translate(-((camX*ppm) % 128 + 128) % 128, -((camY*ppm) % 128 + 128) % 128);
+  b.fillStyle = pat; b.fillRect(-128, -128, BW+256, BH+256); b.restore();
+
+  if (game.phase === 'build'){
+    for (const d of drifts){
+      if (Math.abs(d.x-camX) > game.cam.viewW*0.7 || Math.abs(d.y-camY) > viewH*0.7) continue;
+      b.fillStyle = PAL.drift; b.globalAlpha = d.a;
+      b.beginPath(); b.ellipse(W2(d.x), H2(d.y), d.rx*ppm, d.ry*ppm, 0, 0, 7); b.fill();
+    }
+    b.globalAlpha = 1;
+    drawTracks(W2, H2, ppm, viewH);
+    // the hilltop gate: glowing ring, ramp rails, ROLL IT! sign, bouncing arrow
+    const gx = W2(GATE.x), gy = H2(GATE.y);
+    const ready = ball.r*2 >= LAUNCH_MIN_D;
+    const pulse = 1 + Math.sin(game.t*3)*0.05;
+    const gr2 = Math.max(7, 2.6*ppm)*pulse;
+    b.strokeStyle = ready ? 'rgba(255,214,110,0.95)' : 'rgba(190,198,235,0.8)'; b.lineWidth = 2;
+    b.beginPath(); b.arc(gx, gy, gr2, 0, 7); b.stroke();
+    b.strokeStyle = ready ? 'rgba(255,214,110,0.35)' : 'rgba(190,198,235,0.25)'; b.lineWidth = 4;
+    b.beginPath(); b.arc(gx, gy, gr2, 0, 7); b.stroke();
+    b.fillStyle = ready ? 'rgba(255,224,140,0.12)' : 'rgba(200,208,240,0.08)'; b.beginPath(); b.arc(gx, gy, gr2, 0, 7); b.fill();
+    b.strokeStyle = '#5a4232'; b.lineWidth = Math.max(1.4, ppm*0.16); b.lineCap = 'round';
+    b.beginPath(); b.moveTo(gx - 2.2*ppm, gy + 1.4*ppm); b.lineTo(gx - 0.5*ppm, gy - 0.4*ppm); b.stroke();
+    b.beginPath(); b.moveTo(gx + 2.2*ppm, gy + 1.4*ppm); b.lineTo(gx + 0.5*ppm, gy - 0.4*ppm); b.stroke();
+    b.fillStyle = '#5a4232'; b.fillRect(gx-1, gy-16, 2, 9);
+    b.fillStyle = '#7a5a40'; b.fillRect(gx-13, gy-23, 26, 8);
+    b.fillStyle = '#ffe9a8'; b.font = 'bold 5px monospace'; b.textAlign = 'center'; b.fillText('ROLL IT!', gx, gy-17.4);
+    const ay = gy - gr2 - 9 + Math.sin(game.t*3.4)*2;
+    b.fillStyle = '#ffd873'; b.beginPath(); b.moveTo(gx-3.4, ay); b.lineTo(gx+3.4, ay); b.lineTo(gx, ay+5); b.closePath(); b.fill();
+    // drawables sorted by y
+    const drawables = [];
+    for (const o of objects){
+      if (Math.abs(o.x-camX) > game.cam.viewW*0.62 || Math.abs(o.y-camY) > viewH*0.62) continue;
+      drawables.push({ y: o.y, o });
+    }
+    drawables.push({ y: ball.y, ball: true });
+    for (const p of people) drawables.push({ y: p.y, person: p });
+    drawables.push({ y: player.y, player: true });
+    drawables.sort((p,q)=> p.y - q.y);
+    for (const d of drawables){
+      if (!d.o) continue; const o = d.o;
+      const sprArr = SHADOWSPR[o.type]; if (!sprArr) continue;
+      const spr = sprArr[o.var % sprArr.length];
+      const w = OBJ_W[o.type]*ppm, h = w * spr.height/spr.width;
+      b.save(); b.translate(W2(o.x), H2(o.y)); b.transform(1, 0.30, 1.05, -2.3, 0, 0);
+      b.globalAlpha = o.alive ? ((o.type === 'chalet' || o.type === 'bigtree') ? 0.5 : 0.75) : 0.0;
+      if (o.alive) b.drawImage(spr, -w/2, -h, w, h);
+      b.restore(); b.globalAlpha = 1;
+    }
+    for (const d of drawables){
+      if (d.o){
+        const o = d.o; if (!o.alive) continue;
+        const x = W2(o.x), y = H2(o.y), w = OBJ_W[o.type]*ppm;
+        if (o.type === 'lamp'){
+          b.drawImage(SPR.lamp, x-w/2, y - w*(SPR.lamp.height/SPR.lamp.width), w, w*(SPR.lamp.height/SPR.lamp.width));
+        } else if (Array.isArray(SPR[o.type])){
+          const spr = SPR[o.type][o.var % SPR[o.type].length], h = w*spr.height/spr.width;
+          b.drawImage(spr, x-w/2, y-h, w, h);
+          if (o.type === 'chalet') drawBulbs(x-w/2, y-h, w, h, spr.width, spr.height, CHALET_BULBS, o.seed);
+          else if (o.type === 'bigtree'){
+            drawBulbs(x-w/2, y-h, w, h, spr.width, spr.height, TREE_BULBS, o.seed);
+            const syStar = y - h + (10/spr.height)*h, tw = 0.6 + 0.4*Math.sin(game.t*2.8);
+            b.save(); b.globalCompositeOperation = 'lighter'; b.globalAlpha = 0.38*tw;
+            const sg = b.createRadialGradient(x, syStar, 1, x, syStar, 2.6*ppm);
+            sg.addColorStop(0, 'rgba(255,217,78,0.55)'); sg.addColorStop(1, 'rgba(255,217,78,0)');
+            b.fillStyle = sg; b.beginPath(); b.arc(x, syStar, 2.6*ppm, 0, 7); b.fill(); b.restore();
+          }
+        } else {
+          const spr = SPR[o.type], h = w*spr.height/spr.width;
+          b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y, w*0.42, w*0.16, 0, 0, 7); b.fill();
+          b.drawImage(spr, x-w/2, y-h*0.72, w, h);
+        }
+      } else if (d.person){
+        drawPersonFig(W2(d.person.x), H2(d.person.y), ppm, d.person);
+      } else if (d.ball){
+        drawBallFigure(W2(ball.x), H2(ball.y), ppm);
+      } else if (d.player){
+        const x = W2(player.x), y = H2(player.y), s = ppm;
+        b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y+1, s*0.34, s*0.13, 0, 0, 7); b.fill();
+        longShadow(x, y+1, 0.85, 0.30, ppm, 0.35);
+        const lean = player.strain * 0.5 * Math.cos(player.face) + Math.sin(player.walk*2)*0.03;
+        b.save(); b.translate(x, y); b.rotate(lean * 0.6);
+        const step = Math.sin(player.walk*6) * s*0.07;
+        b.fillStyle = '#3c3f66'; b.fillRect(-s*0.16, -s*0.26 + Math.max(0,step), s*0.13, s*0.26); b.fillRect(s*0.04, -s*0.26 + Math.max(0,-step), s*0.13, s*0.26);
+        b.fillStyle = PAL.charCoat; b.fillRect(-s*0.24, -s*0.72, s*0.48, s*0.5);
+        b.fillStyle = '#2e9e7b'; b.fillRect(-s*0.24, -s*0.60, s*0.48, s*0.10);
+        b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -s*0.86, s*0.155, 0, 7); b.fill();
+        b.fillStyle = PAL.charHat; b.fillRect(-s*0.17, -s*1.06, s*0.34, s*0.13);
+        b.fillStyle = '#fff'; b.beginPath(); b.arc(0, -s*1.09, s*0.06, 0, 7); b.fill();
+        if (player.strain > 0.05){ b.strokeStyle = PAL.charCoat; b.lineWidth = Math.max(1, s*0.09);
+          const bx2 = Math.cos(player.face)*s*0.5, by2 = Math.sin(player.face)*s*0.3;
+          b.beginPath(); b.moveTo(0, -s*0.6); b.lineTo(bx2, -s*0.55 + by2*0.4); b.stroke(); }
+        b.restore();
+      }
+    }
+    // chimney smoke
+    for (const s of smokes){
+      if (Math.abs(s.x-camX) > game.cam.viewW*0.62 || Math.abs(s.y-camY) > viewH*0.62) continue;
+      b.globalAlpha = 0.30 * (1 - s.t/s.life) * Math.min(1, s.t*3);
+      b.fillStyle = '#eef0ff'; b.beginPath(); b.arc(W2(s.x), H2(s.y), Math.max(0.8, s.r*ppm), 0, 7); b.fill();
+    }
+    b.globalAlpha = 1;
+    // light strands
+    for (let si=0; si<STRANDS.length; si++){
+      const st = STRANDS[si], mx = (st.x1+st.x2)/2, my = (st.y1+st.y2)/2 + 0.7;
+      if (Math.abs(mx-camX) > game.cam.viewW*0.65 || Math.abs(my-camY) > viewH*0.65) continue;
+      const len = Math.hypot(st.x2-st.x1, st.y2-st.y1), n = Math.max(4, Math.floor(len/0.65));
+      const q = (t) => [lerp(lerp(st.x1,mx,t), lerp(mx,st.x2,t), t), lerp(lerp(st.y1,my,t), lerp(my,st.y2,t), t)];
+      b.strokeStyle = 'rgba(35,35,60,0.65)'; b.lineWidth = 1; b.beginPath();
+      for (let i=0;i<=n;i++){ const [qx, qy] = q(i/n); i ? b.lineTo(W2(qx), H2(qy)) : b.moveTo(W2(qx), H2(qy)); }
+      b.stroke();
+      for (let i=0;i<=n;i++){ const [qx, qy] = q(i/n);
+        const tw = 0.5 + 0.5*Math.sin(game.t*2.3 + si*2.1 + i*1.71);
+        b.globalAlpha = 0.2 + 0.8*tw; b.fillStyle = BULB_COLS[i % BULB_COLS.length];
+        b.fillRect(W2(qx)-1, H2(qy)-0.5, 2.2, 2.6); }
+      b.globalAlpha = 1;
+    }
+    // lamp + village glow
+    b.save(); b.globalCompositeOperation = 'lighter';
+    for (const o of objects){
+      if (o.type === 'lamp'){
+        const x = W2(o.x), y = H2(o.y), gr = 3.4*ppm*(1 + Math.sin(game.t*2 + o.seed)*0.04);
+        const g = b.createRadialGradient(x, y - ppm*0.8, 1, x, y - ppm*0.8, gr);
+        g.addColorStop(0, PAL.lampGlow + '0.20)'); g.addColorStop(1, PAL.lampGlow + '0)');
+        b.fillStyle = g; b.beginPath(); b.arc(x, y - ppm*0.8, gr, 0, 7); b.fill();
+      } else if (o.type === 'chalet' || o.type === 'bigtree'){
+        if (Math.abs(o.x-camX) > game.cam.viewW*0.62 || Math.abs(o.y-camY) > viewH*0.62) continue;
+        const x = W2(o.x), big = o.type === 'bigtree';
+        const gr = (big ? 5.6 : 4.6)*ppm, gy = H2(o.y) - (big ? 2.6 : 1.3)*ppm;
+        const g = b.createRadialGradient(x, gy, 1, x, gy, gr);
+        g.addColorStop(0, PAL.lampGlow + (big ? '0.16)' : '0.13)')); g.addColorStop(1, PAL.lampGlow + '0)');
+        b.fillStyle = g; b.beginPath(); b.arc(x, gy, gr, 0, 7); b.fill();
+      }
+    }
+    b.restore();
+  } else {
+    // ---------- the slope ----------
+    for (const d of slopeDrifts){
+      if (Math.abs(d.y-camY) > viewH*0.7 || Math.abs(d.x-camX) > game.cam.viewW*0.75) continue;
+      b.fillStyle = PAL.drift; b.globalAlpha = d.a;
+      b.beginPath(); b.ellipse(W2(d.x), H2(d.y), d.rx*ppm, d.ry*ppm, 0, 0, 7); b.fill();
+    }
+    b.globalAlpha = 1;
+    drawTracks(W2, H2, ppm, viewH);
+    // distance banners across the run
+    b.textAlign = 'center';
+    for (let m = 50; m < SLOPE_LEN; m += 50){
+      if (Math.abs(m - camY) > viewH*0.65) continue;
+      const y = H2(m);
+      b.fillStyle = '#5a4232';
+      b.fillRect(W2(-SLOPE_HW-1.4), y - 3.4*ppm, Math.max(1.4, ppm*0.22), 3.4*ppm);
+      b.fillRect(W2(SLOPE_HW+1.4), y - 3.4*ppm, Math.max(1.4, ppm*0.22), 3.4*ppm);
+      b.fillStyle = '#a03c2e'; b.fillRect(W2(-SLOPE_HW-1.4), y - 3.4*ppm, (SLOPE_HW*2+2.8)*ppm, ppm*0.85);
+      b.fillStyle = '#ffe9a8'; b.font = 'bold ' + Math.max(5, ppm*0.62) + 'px monospace';
+      b.fillText(m + ' m', W2(0), y - 2.72*ppm);
+    }
+    // lodge snowbank at the bottom
+    {
+      const ly = H2(SLOPE_LEN + 1.5);
+      if (Math.abs(SLOPE_LEN + 1.5 - camY) < viewH*0.8){
+        b.fillStyle = PAL.drift;
+        b.beginPath(); b.ellipse(W2(0), ly, (SLOPE_HW+4)*ppm, 2.2*ppm, 0, 0, 7); b.fill();
+        b.fillStyle = '#eef1ff';
+        b.beginPath(); b.ellipse(W2(0), ly - 0.4*ppm, (SLOPE_HW+1)*ppm, 1.5*ppm, 0, 0, 7); b.fill();
+      }
+    }
+    const drawables = [];
+    for (const p of edgePines){
+      if (Math.abs(p.y - camY) > viewH*0.65) continue;
+      drawables.push({ y: p.y, pine: p });
+    }
+    for (const it of slopeItems){
+      if (!it.alive || Math.abs(it.y - camY) > viewH*0.65) continue;
+      drawables.push({ y: it.y, item: it });
+    }
+    if (Math.abs(SLOPE_LEN + 7 - camY) < viewH*0.8) drawables.push({ y: SLOPE_LEN + 7, lodge: true });
+    drawables.push({ y: ball.y, ball: true });
+    drawables.sort((p,q)=> p.y - q.y);
+    for (const d of drawables){
+      if (d.pine){
+        const p = d.pine, spr = (p.big ? SPR.pineL : SPR.pineM)[p.var % 2], w = (p.big ? OBJ_W.pineL : OBJ_W.pineM)*ppm, h = w*spr.height/spr.width;
+        const x = W2(p.x), y = H2(p.y);
+        b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y, w*0.42, w*0.16, 0, 0, 7); b.fill();
+        b.drawImage(spr, x-w/2, y-h*0.72, w, h);
+      } else if (d.item){
+        drawSlopeItem(d.item, W2, H2, ppm);
+      } else if (d.lodge){
+        const spr = SPR.chalet[1], w = 17*ppm, h = w*spr.height/spr.width, x = W2(0), y = H2(SLOPE_LEN + 7);
+        b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y, w*0.42, w*0.14, 0, 0, 7); b.fill();
+        b.drawImage(spr, x-w/2, y-h, w, h);
+        drawBulbs(x-w/2, y-h, w, h, spr.width, spr.height, CHALET_BULBS, 5);
+        b.fillStyle = '#5a4232'; b.fillRect(x-1, y-h-9, 2, 9);
+        b.fillStyle = '#7a5a40'; b.fillRect(x-16, y-h-16, 32, 8);
+        b.fillStyle = '#ffe9a8'; b.font = 'bold 5.4px monospace'; b.textAlign = 'center'; b.fillText('THE LODGE', x, y-h-10.2);
+      } else if (d.ball){
+        drawBallFigure(W2(ball.x), H2(ball.y), ppm);
+      }
+    }
+  }
+  // particles
+  for (const p of parts){ b.globalAlpha = clamp(p.life*1.6, 0, 1); b.fillStyle = p.col; b.fillRect(W2(p.x)-p.r*ppm/2, H2(p.y)-p.r*ppm/2, Math.max(1, p.r*ppm), Math.max(1, p.r*ppm)); }
+  b.globalAlpha = 1;
+  // falling snow sparkles
+  b.fillStyle = 'rgba(255,255,255,0.9)';
+  for (const f of flakes){
+    f.y += f.s*0.0016; f.x += Math.sin(game.t*0.7 + f.o)*0.0006 + 0.0007;
+    if (f.y > 1) { f.y = 0; f.x = Math.random(); }
+    b.globalAlpha = 0.35 + f.s*0.5;
+    b.fillRect(f.x*BW, f.y*BH, f.s > 0.75 ? 2 : 1, f.s > 0.75 ? 2 : 1);
+  }
+  b.globalAlpha = 1;
+  // popups
+  b.textAlign = 'center';
+  for (const p of popups){
+    b.globalAlpha = clamp(1.6 - p.t, 0, 1);
+    b.font = 'bold ' + (p.big ? 9 : 6) + 'px monospace';
+    b.fillStyle = '#3a3f78'; b.fillText(p.text, W2(p.x)+1, H2(p.y)+1);
+    b.fillStyle = p.col; b.fillText(p.text, W2(p.x), H2(p.y));
+  }
+  b.globalAlpha = 1;
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, VW, VH);
+  ctx.drawImage(buf, 0, 0, VW, VH);
+}
+
+// ---------- HUD ----------
+const hudLeft = document.getElementById('hudLeft'), hudRight = document.getElementById('hudRight');
+const meterLabel = document.getElementById('meterLabel'), meterBar = document.getElementById('meterBar');
+const hintEl = document.getElementById('hint');
+let hintShown = true;
+function fmtTime(s){ s = Math.max(0, Math.ceil(s)); return (s/60|0) + ':' + String(s%60).padStart(2, '0'); }
+function updateHUD(){
+  const ballD = ball.r*2;
+  if (game.phase === 'build'){
+    hudLeft.textContent = 'Ø ' + ballD.toFixed(2) + ' m';
+    hudRight.textContent = fmtTime(game.timeLeft);
+    const ready = ballD >= LAUNCH_MIN_D;
+    meterLabel.textContent = ready
+      ? 'READY! push it to the glowing ROLL IT! gate — yours: Ø ' + ballD.toFixed(2) + ' m'
+      : 'BALL needs Ø ' + LAUNCH_MIN_D.toFixed(2) + ' m to launch — yours: Ø ' + ballD.toFixed(2) + ' m (Ø ' + READY_D.toFixed(2) + ' m = MAXIMUM carnage)';
+    meterBar.style.width = clamp(ballD/READY_D*100, 0, 100) + '%';
+    meterBar.style.background = ready ? 'linear-gradient(90deg,#ffe27a,#fff3c4)' : 'linear-gradient(90deg,#aee3ff,#fff)';
+  } else {
+    hudLeft.textContent = String(game.collected);
+    hudRight.textContent = 'Ø ' + ballD.toFixed(2) + ' m';
+    const left = Math.max(0, Math.round(SLOPE_LEN - roll.y));
+    meterLabel.textContent = game.phase === 'end'
+      ? 'the lodge snowbank catches all 🏔️'
+      : 'LODGE in ' + left + ' m' + (ballD < 4.2 ? ' · cars at Ø 4.20 m' : ballD < 6.5 ? ' · HOUSES at Ø 6.50 m!' : ' · biggest catch: ' + game.biggestCatch);
+    meterBar.style.width = clamp(roll.y/SLOPE_LEN*100, 0, 100) + '%';
+    meterBar.style.background = 'linear-gradient(90deg,#ffe27a,#fff3c4)';
+  }
+  if (hintShown && game.t - (game.hintT0 || 0) > 16){ hintShown = false; hintEl.style.opacity = 0; }
+}
+
+// ---------- main loop ----------
+let lastTs = 0;
+function frame(ts){
+  const dt = clamp((ts - lastTs)/1000 || 0.016, 0.001, 0.033);
+  lastTs = ts;
+  update(dt); render(); updateHUD();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- debug / QA hook ----------
+window.__dbg = {
+  game, player, ball, roll, stuck, slopeItems, GATE,
+  counts(){ return { objects: objects.length, people: people.length, slopeItems: slopeItems.length, stuck: stuck.length }; },
+  state(){ return { phase: game.phase, ballD: +(ball.r*2).toFixed(3), collected: game.collected, kidsRolled: game.kidsRolled,
+    biggestCatch: game.biggestCatch, timeLeft: +game.timeLeft.toFixed(1),
+    rollX: +roll.x.toFixed(2), rollY: +roll.y.toFixed(1), heading: +roll.heading.toFixed(3), speed: +roll.speed.toFixed(2),
+    turnRate: +turnRate().toFixed(3), camViewW: +game.cam.viewW.toFixed(1), endShown: game.endShown }; },
+  setBallD(d){ ball.r = d/2; },
+  toGate(){ ball.x = GATE.x; ball.y = GATE.y + ball.r + 1.0; ball.vx = 0; ball.vy = 0; player.x = GATE.x; player.y = ball.y + ball.r + 0.5; },
+  launchNow(){ if (game.phase === 'build') launch(); }
+};
+</script>
+</body>
+</html>
