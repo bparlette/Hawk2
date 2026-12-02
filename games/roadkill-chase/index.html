@@ -1,0 +1,684 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>ROADKILL CHASE — FLAT</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  html,body{width:100%;height:100%;overflow:hidden;background:#191410;touch-action:none;overscroll-behavior:none}
+  canvas{position:fixed;inset:0;width:100%;height:100%;display:block;z-index:1}
+  .ov{position:fixed;inset:0;z-index:1200;display:flex;flex-direction:column;align-items:center;justify-content:center;
+      text-align:center;color:#f5e9d0;font-family:Verdana,system-ui,sans-serif;padding:24px;
+      background:radial-gradient(ellipse at 50% 38%,rgba(20,12,6,.25),rgba(10,6,3,.78));}
+  .ov h1{font-size:44px;letter-spacing:2px;color:#ffb347;text-shadow:0 3px 0 #7a2d0c,0 6px 18px rgba(0,0,0,.8);line-height:1.05}
+  .ov h2{font-size:21px;letter-spacing:6px;color:#e8dcc0;margin-top:6px;font-weight:600}
+  .ov p{margin-top:18px;font-size:15px;line-height:1.55;color:#d8cbae;max-width:320px}
+  .ov .tap{margin-top:30px;font-size:19px;font-weight:700;color:#fff;background:#b3391f;border:2px solid #ffb347;
+           padding:12px 26px;border-radius:10px;box-shadow:0 4px 0 #5f1c0c;animation:pl 1.1s infinite alternate}
+  @keyframes pl{from{transform:scale(1)}to{transform:scale(1.06)}}
+  .ov .score{font-size:26px;color:#ffb347;font-weight:700;margin-top:14px;line-height:1.5}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div class="ov" id="ovTitle">
+  <h1>ROADKILL<br>CHASE</h1>
+  <h2>— FLAT —</h2>
+  <p id="loadMsg">LOADING SPRITES…</p>
+  <p>LEFT thumb drives &nbsp;·&nbsp; RIGHT thumb aims &amp; fires<br>
+     They swarm from behind, the sides and the front.<br>Blow them up. Grab hearts &amp; wrenches. Don't die.</p>
+  <div class="tap">TAP TO START</div>
+</div>
+
+<div class="ov hidden" id="ovOver">
+  <h1>WRECKED!</h1>
+  <div class="score" id="finalScore"></div>
+  <div class="tap">TAP TO RETRY</div>
+</div>
+
+<script>
+'use strict';
+/* ============================================================
+   ROADKILL CHASE — FLAT  (bake-off entry: sprite sheets as-is)
+   Sprites are extracted at runtime from Cherie's sheets:
+   corner-sample the slate bg, key it to alpha (feathered),
+   label connected components on a half-res mask, classify by
+   size / aspect / mean colour, cut sprite canvases.
+   ============================================================ */
+const W0 = 1320; // sheet size
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+
+const __dbg = { ready:false, state:'loading', enemies:0, kills:0, hp:100,
+                dmgTaken:0, shotsFired:0, errors:[], spriteInfo:{} };
+window.__dbg = __dbg;
+window.addEventListener('error', e => { __dbg.errors.push(String(e.message||e.error||'err')); });
+
+function resize(){
+  DPR = Math.min(window.devicePixelRatio||1, 3);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W*DPR); cv.height = Math.round(H*DPR);
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+}
+window.addEventListener('resize', resize); resize();
+
+/* ---------------- sprite extraction ---------------- */
+function loadImg(src){ return new Promise((res,rej)=>{ const i=new Image(); i.onload=()=>res(i); i.onerror=rej; i.src=src; }); }
+
+function keyAndLabel(img){
+  const S = W0, HS = S>>1;
+  const raw = document.createElement('canvas'); raw.width = raw.height = S;
+  const rx = raw.getContext('2d', {willReadFrequently:true});
+  rx.drawImage(img,0,0);
+  const idata = rx.getImageData(0,0,S,S), px = idata.data;
+  const bg = [px[8], px[9], px[10]]; // pixel (2,2) = slate bg
+  const dist = new Float32Array(S*S);
+  for (let i=0;i<S*S;i++){
+    const r=px[i*4]-bg[0], g=px[i*4+1]-bg[1], b=px[i*4+2]-bg[2];
+    dist[i] = Math.sqrt(r*r+g*g+b*b);
+  }
+  // feather-keyed copy
+  const keyed = document.createElement('canvas'); keyed.width = keyed.height = S;
+  const kx = keyed.getContext('2d');
+  const kd = kx.createImageData(S,S), kp = kd.data;
+  for (let i=0;i<S*S;i++){
+    kp[i*4]=px[i*4]; kp[i*4+1]=px[i*4+1]; kp[i*4+2]=px[i*4+2];
+    const d = dist[i];
+    kp[i*4+3] = d<26 ? 0 : (d>58 ? 255 : Math.round((d-26)/32*255));
+  }
+  kx.putImageData(kd,0,0);
+  // half-res mask + 1px dilate (joins sprite parts split by dark seams)
+  let mask = new Uint8Array(HS*HS);
+  for (let y=0;y<HS;y++) for (let x=0;x<HS;x++) mask[y*HS+x] = dist[(2*y)*S + 2*x] > 46 ? 1 : 0;
+  const dil = new Uint8Array(HS*HS);
+  for (let y=0;y<HS;y++) for (let x=0;x<HS;x++){
+    if (!mask[y*HS+x]) continue;
+    dil[y*HS+x]=1;
+    if (x>0) dil[y*HS+x-1]=1; if (x<HS-1) dil[y*HS+x+1]=1;
+    if (y>0) dil[(y-1)*HS+x]=1; if (y<HS-1) dil[(y+1)*HS+x]=1;
+  }
+  mask = dil;
+  // connected components (flood fill)
+  const lab = new Int32Array(HS*HS).fill(-1);
+  const comps = [], stack = [];
+  for (let s=0;s<HS*HS;s++){
+    if (!mask[s] || lab[s]>=0) continue;
+    const id = comps.length;
+    let minx=HS, maxx=0, miny=HS, maxy=0, cnt=0;
+    stack.length=0; stack.push(s); lab[s]=id;
+    while (stack.length){
+      const c = stack.pop(), cxp = c%HS, cyp = (c/HS)|0; cnt++;
+      if (cxp<minx)minx=cxp; if (cxp>maxx)maxx=cxp;
+      if (cyp<miny)miny=cyp; if (cyp>maxy)maxy=cyp;
+      if (cxp>0)    { const n=c-1;  if (mask[n]&&lab[n]<0){lab[n]=id;stack.push(n);} }
+      if (cxp<HS-1) { const n=c+1;  if (mask[n]&&lab[n]<0){lab[n]=id;stack.push(n);} }
+      if (cyp>0)    { const n=c-HS; if (mask[n]&&lab[n]<0){lab[n]=id;stack.push(n);} }
+      if (cyp<HS-1) { const n=c+HS; if (mask[n]&&lab[n]<0){lab[n]=id;stack.push(n);} }
+    }
+    comps.push({ x:minx*2, y:miny*2, w:(maxx-minx+1)*2, h:(maxy-miny+1)*2, cells:cnt });
+  }
+  // mean colour per component (sampled from un-keyed pixels)
+  for (const c of comps){
+    let r=0,g=0,b=0,n=0;
+    for (let y=c.y;y<c.y+c.h;y+=3) for (let x=c.x;x<c.x+c.w;x+=3){
+      const i = y*S+x;
+      if (dist[i]>46){ r+=px[i*4]; g+=px[i*4+1]; b+=px[i*4+2]; n++; }
+    }
+    c.mean = n ? [r/n, g/n, b/n] : [0,0,0];
+    c.lum = (c.mean[0]+c.mean[1]+c.mean[2])/3;
+    c.asp = c.w/Math.max(1,c.h);
+  }
+  return { keyed, raw, comps };
+}
+
+function cut(srcCanvas, c, pad){
+  pad = pad||3;
+  const x = Math.max(0, c.x-pad), y = Math.max(0, c.y-pad);
+  const w = Math.min(W0-x, c.w+pad*2), h = Math.min(W0-y, c.h+pad*2);
+  const out = document.createElement('canvas'); out.width=w; out.height=h;
+  out.getContext('2d').drawImage(srcCanvas, x, y, w, h, 0, 0, w, h);
+  return { img:out, w, h };
+}
+
+const SPR = {};
+async function extractSprites(){
+  const [i1,i2,i3] = await Promise.all([loadImg('sheet1.jpg'), loadImg('sheet2.jpg'), loadImg('sheet3.jpg')]);
+  const s1 = keyAndLabel(i1), s2 = keyAndLabel(i2), s3raw = i3;
+
+  const isVehicle = c => c.w>=95 && c.w<=175 && c.h>=48 && c.h<=95 &&
+                         c.asp>=1.25 && c.asp<=2.7 && c.y<1050 && c.lum<148 && c.cells>150;
+  const v1 = s1.comps.filter(isVehicle), v2 = s2.comps.filter(isVehicle);
+
+  // Facing: the sheets mix left- and right-facing vehicles. Detect each
+  // sprite's nose from its roof-mass centroid (cab plateau sits toward the
+  // nose half) and bake a horizontal flip so every sprite faces +x.
+  const a1 = s1.keyed.getContext('2d').getImageData(0,0,W0,W0).data;
+  const a2 = s2.keyed.getContext('2d').getImageData(0,0,W0,W0).data;
+  const r1 = s1.raw.getContext('2d').getImageData(0,0,W0,W0).data;
+  const r2 = s2.raw.getContext('2d').getImageData(0,0,W0,W0).data;
+  function noseLeft(alpha, raw, comp){
+    // primary: cab-glass centroid (blue-grey glass lives in the cab, nose side)
+    let n=0, sx=0; const yMax = comp.y + comp.h*0.62;
+    for (let y=comp.y;y<yMax;y+=2) for (let x=comp.x;x<comp.x+comp.w;x+=2){
+      const i=(y*W0+x)*4, r=raw[i], g=raw[i+1], b=raw[i+2];
+      const lum=(r+g+b)/3, mx=Math.max(r,g,b), mn=Math.min(r,g,b);
+      if (alpha[i+3]>128 && b>=r-2 && lum>55 && lum<180 && (mx-mn)<75){ n++; sx += (x-comp.x); }
+    }
+    if (n>=10) return (sx/n) < comp.w*0.5;
+    // fallback: roof-mass centroid (wide window so the cab beats a thin gun mast)
+    let minTop = 1e9; const tops = new Float32Array(comp.w).fill(-1);
+    for (let x=0;x<comp.w;x++) for (let y=0;y<comp.h;y++){
+      if (alpha[((comp.y+y)*W0 + (comp.x+x))*4+3] > 128){ tops[x]=y; if (y<minTop) minTop=y; break; }
+    }
+    let sw=0, mx2=0;
+    for (let x=0;x<comp.w;x++){ if (tops[x]<0) continue;
+      const m = Math.max(0, (minTop + comp.h*0.38) - tops[x]); sw += m; mx2 += m*x; }
+    return sw>0 && (mx2/sw) < comp.w*0.5;
+  }
+  function cutV(keyed, alpha, raw, comp){
+    const spr = cut(keyed, comp);
+    if (noseLeft(alpha, raw, comp)){
+      const f = document.createElement('canvas'); f.width=spr.w; f.height=spr.h;
+      const fx = f.getContext('2d'); fx.translate(spr.w,0); fx.scale(-1,1); fx.drawImage(spr.img,0,0);
+      spr.img = f; spr.flipped = true;
+    }
+    return spr;
+  }
+  const srcOf = c => v1.includes(c) ? [s1.keyed, a1, r1] : [s2.keyed, a2, r2];
+
+  // player: leftmost top-row vehicle on sheet1 (clean green gun-truck)
+  const topRow = v1.filter(c=>c.y<45).sort((a,b)=>a.x-b.x);
+  const playerComp = topRow[0];
+  SPR.player = cutV(s1.keyed, a1, r1, playerComp);
+
+  // enemies: every other vehicle from both sheets
+  const enemyComps = v1.filter(c=>c!==playerComp).concat(v2);
+  enemyComps.sort((a,b)=>b.cells-a.cells);
+  SPR.enemies = enemyComps.slice(0,18).map(c=>{
+    const [k, a, rw] = srcOf(c);
+    const spr = cutV(k, a, rw, c);
+    const [r,g,b] = c.mean;
+    spr.hp = (r-b>28 && c.lum>78) ? 55 : (g>=r-2 ? 110 : 90); // sedan / technical / truck
+    return spr;
+  });
+  // wrecks: darkest vehicle-shaped comps (incl. flipped trucks on sheet2)
+  const wreckComps = v1.concat(v2).filter(c=>c.lum<62);
+  SPR.wrecks = wreckComps.slice(0,5).map(c=>{ const [k,a,rw]=srcOf(c); return cutV(k, a, rw, c); });
+  if (!SPR.wrecks.length) SPR.wrecks = [SPR.enemies[SPR.enemies.length-1]];
+
+  // explosions from sheet1: fire frames (hot) then smoke frames (grey)
+  const boomAll = s1.comps.filter(c=>c.asp>=0.75 && c.asp<=1.35 && c.w>=85 && c.w<=170 &&
+                                     c.h>=85 && c.h<=170 && c.y>450 && c.y<820 && c.cells>800);
+  const fire  = boomAll.filter(c=>c.mean[0]>100 && c.mean[0]-c.mean[2]>50).sort((a,b)=>b.lum-a.lum);
+  const smoke = boomAll.filter(c=>!(c.mean[0]>100 && c.mean[0]-c.mean[2]>50)).sort((a,b)=>b.lum-a.lum);
+  SPR.boom = fire.concat(smoke).map(c=>cut(s1.keyed, c));
+  SPR.smoke = smoke.length ? cut(s1.keyed, smoke[0]) : (SPR.boom.length?SPR.boom[SPR.boom.length-1]:SPR.player);
+
+  // pickups & props from sheet1's icon rows (measured from the sheet)
+  const find = (fn) => { const c = s1.comps.find(fn); return c ? cut(s1.keyed, c) : null; };
+  SPR.heart  = find(c=>c.y>1050 && c.y<1140 && c.w>=50 && c.w<=70 && c.h>=48 && c.h<=70 &&
+                       c.mean[0]>110 && c.mean[1]<45 && c.mean[2]<45);
+  SPR.wrench = find(c=>c.y>1140 && c.y<1240 && c.x>940 && c.w>=40 && c.w<=70 && c.h>=45 && c.h<=70 &&
+                       c.mean[2]>=c.mean[0]-5 && c.lum>60 && c.lum<115);
+  SPR.barrel = find(c=>c.y>1220 && c.w>=30 && c.w<=50 && c.h>=55 && c.h<=75 &&
+                       c.mean[0]>100 && c.mean[1]<60);
+  const tracerCands = s1.comps.filter(c=>c.w>=16 && c.w<=110 && c.h>=6 && c.h<=22 &&
+                       c.mean[0]>200 && c.mean[1]>160 && c.mean[2]<140).sort((a,b)=>a.cells-b.cells);
+  SPR.tracer = tracerCands.length ? cut(s1.keyed, tracerCands[0]) : null;
+  SPR.cacti  = s1.comps.filter(c=>c.y>1050 && c.w>=40 && c.w<=60 && c.h>=65 && c.h<=85 &&
+                       c.mean[1]>c.mean[0]+8).slice(0,3).map(c=>cut(s1.keyed, c));
+
+  // ground tiles: sheet3's tiles are panels inset in slate gutters — crop the
+  // measured panel interiors (full-bleed) so the road tiles seamlessly.
+  const tile = (x,y,w,h)=>{ const out=document.createElement('canvas'); out.width=w; out.height=h;
+    out.getContext('2d').drawImage(s3raw, x, y, w, h, 0, 0, w, h);
+    return { img:out, w, h }; };
+  SPR.roadTile = tile(28, 251, 78, 118);  // pure asphalt core of the vertical highway tile (dash centred)
+  SPR.sandTile = tile(927, 375, 126, 118); // sand dunes panel
+  SPR.dirtTile = tile(795, 375, 126, 118); // dirt + rocks panel
+
+  __dbg.spriteInfo = {
+    player:[playerComp.x,playerComp.y,playerComp.w,playerComp.h],
+    enemies:SPR.enemies.length, wrecks:SPR.wrecks.length, boomFrames:SPR.boom.length,
+    heart:!!SPR.heart, wrench:!!SPR.wrench, barrel:!!SPR.barrel,
+    tracer:!!SPR.tracer, cacti:SPR.cacti.length,
+    comps:[s1.comps.length, s2.comps.length],
+    playerFlipped: !!SPR.player.flipped,
+    enemiesFlipped: SPR.enemies.filter(s=>s.flipped).length
+  };
+}
+
+/* ---------------- audio (tiny synth, optional flavour) ---------------- */
+let AC=null, engOsc=null, engGain=null;
+function initAudio(){
+  try{
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    if (AC) { if (AC.state==='suspended') AC.resume(); return; }
+    AC = new (window.AudioContext||window.webkitAudioContext)();
+    engOsc = AC.createOscillator(); engGain = AC.createGain();
+    engOsc.type='sawtooth'; engOsc.frequency.value=52; engGain.gain.value=0.0;
+    const f = AC.createBiquadFilter(); f.type='lowpass'; f.frequency.value=320;
+    engOsc.connect(f); f.connect(engGain); engGain.connect(AC.destination); engOsc.start();
+  }catch(e){ AC=null; }
+}
+function sfxShot(){ if(!AC) return; try{
+  const o=AC.createOscillator(), g=AC.createGain(); o.type='square';
+  o.frequency.setValueAtTime(760, AC.currentTime); o.frequency.exponentialRampToValueAtTime(190, AC.currentTime+0.05);
+  g.gain.setValueAtTime(0.045, AC.currentTime); g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime+0.055);
+  o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime+0.06);
+}catch(e){} }
+function sfxBoom(big){ if(!AC) return; try{
+  const len = AC.sampleRate*(big?0.5:0.3), buf = AC.createBuffer(1,len,AC.sampleRate), d = buf.getChannelData(0);
+  for (let i=0;i<len;i++) d[i] = (Math.random()*2-1) * (1-i/len);
+  const src = AC.createBufferSource(); src.buffer=buf;
+  const f = AC.createBiquadFilter(); f.type='lowpass';
+  f.frequency.setValueAtTime(big?900:700, AC.currentTime);
+  f.frequency.exponentialRampToValueAtTime(90, AC.currentTime+(big?0.5:0.3));
+  const g = AC.createGain(); g.gain.value = big?0.32:0.2;
+  src.connect(f); f.connect(g); g.connect(AC.destination); src.start();
+}catch(e){} }
+
+/* ---------------- input: twin floating sticks ---------------- */
+const drive = { id:null, ox:0, oy:0, dx:0, dy:0 };
+const aim   = { id:null, ox:0, oy:0, dx:0, dy:0 };
+const keys = {};
+let mouse = { x:0, y:0, down:false, seen:false };
+
+function stickDown(st, x, y, id){ st.id=id; st.ox=x; st.oy=y; st.dx=0; st.dy=0; }
+function stickMove(st, x, y){
+  let dx = x-st.ox, dy = y-st.oy; const m = Math.hypot(dx,dy), max = 62;
+  if (m>max){ dx*=max/m; dy*=max/m; }
+  st.dx = dx/max; st.dy = dy/max;
+}
+function stickUp(st){ st.id=null; st.dx=0; st.dy=0; }
+
+window.addEventListener('pointerdown', e=>{
+  initAudio();
+  if (game.state==='title' && __dbg.ready){ startGame(); return; }
+  if (game.state==='over' && game.overAt && performance.now()-game.overAt>600){ startGame(); return; }
+  if (e.pointerType==='mouse'){ mouse.down=true; mouse.x=e.clientX; mouse.y=e.clientY; return; }
+  if (e.clientX < W/2 && drive.id===null) stickDown(drive, e.clientX, e.clientY, e.pointerId);
+  else if (e.clientX >= W/2 && aim.id===null) stickDown(aim, e.clientX, e.clientY, e.pointerId);
+  e.preventDefault();
+}, {passive:false});
+window.addEventListener('pointermove', e=>{
+  if (e.pointerType==='mouse'){ mouse.x=e.clientX; mouse.y=e.clientY; mouse.seen=true; return; }
+  if (e.pointerId===drive.id) stickMove(drive, e.clientX, e.clientY);
+  if (e.pointerId===aim.id)   stickMove(aim,   e.clientX, e.clientY);
+}, {passive:true});
+function endPointer(e){
+  if (e.pointerType==='mouse'){ mouse.down=false; return; }
+  if (e.pointerId===drive.id) stickUp(drive);
+  if (e.pointerId===aim.id)   stickUp(aim);
+}
+window.addEventListener('pointerup', endPointer);
+window.addEventListener('pointercancel', endPointer);
+window.addEventListener('keydown', e=>{ keys[e.key.toLowerCase()]=true; initAudio();
+  if ((game.state==='title'&&__dbg.ready) || (game.state==='over'&&game.overAt&&performance.now()-game.overAt>600)) startGame(); });
+window.addEventListener('keyup',   e=>{ keys[e.key.toLowerCase()]=false; });
+window.addEventListener('contextmenu', e=>e.preventDefault());
+document.addEventListener('gesturestart', e=>e.preventDefault());
+document.addEventListener('dblclick', e=>e.preventDefault());
+document.addEventListener('touchmove', e=>e.preventDefault(), {passive:false});
+
+/* ---------------- game state ---------------- */
+const game = { state:'loading', t:0, scroll:0, dist:0, kills:0, overAt:0, shake:0 };
+const player = { x:0, y:0, hp:100, maxhp:100, heading:-Math.PI/2, fireCd:0, invuln:0, dmg:0, dead:false,
+                 sdx:0, sdy:0, turret:-Math.PI/2 }; // sdx/sdy = smoothed drive input; turret = rate-limited aim angle
+let enemies=[], bullets=[], ebullets=[], booms=[], parts=[], wrecks=[], pickups=[], barrels=[], props=[];
+let barrelTimer = 3, spawnAcc = 0;
+
+const ROAD_W = 324; // 3 tile columns of 108
+const TILE_W = 108, TILE_H = 101;
+
+function roadX(){ return (W-ROAD_W)/2; }
+
+function reset(){
+  enemies=[]; bullets=[]; ebullets=[]; booms=[]; parts=[]; wrecks=[]; pickups=[]; barrels=[]; props=[];
+  game.t=0; game.scroll=0; game.dist=0; game.kills=0; game.shake=0; game.overAt=0;
+  player.x=W/2; player.y=H*0.62; player.hp=player.maxhp; player.invuln=0; player.dmg=0; player.dead=false;
+  player.sdx=0; player.sdy=0; player.turret=-Math.PI/2; player.heading=-Math.PI/2;
+  barrelTimer=2.5; spawnAcc=0;
+  for (let i=0;i<26;i++) addProp(true);
+}
+function startGame(){
+  reset(); game.state='play'; __dbg.state='play';
+  document.getElementById('ovTitle').classList.add('hidden');
+  document.getElementById('ovOver').classList.add('hidden');
+}
+
+/* ---------------- entities ---------------- */
+const SLOTS = ['behind','behind','side','side','front','front','chase'];
+function spawnEnemy(){
+  const spr = SPR.enemies[(Math.random()*SPR.enemies.length)|0];
+  const front = Math.random()<0.3;
+  const e = { spr, hp:spr.hp, maxhp:spr.hp, x: roadX()+30+Math.random()*(ROAD_W-60),
+              y: front ? -70 : H+70, vx:0, vy:0, heading:-Math.PI/2,
+              slot: SLOTS[(Math.random()*SLOTS.length)|0], slotT: 2+Math.random()*4,
+              fireCd: 1+Math.random()*1.6, flash:0, ramCd:0 };
+  e.sx = (Math.random()<0.5?-1:1) * (55+Math.random()*75);   // slot x offset
+  e.sy = e.slot==='front' ? -(170+Math.random()*120) : e.slot==='side' ? (Math.random()*70-35) : (150+Math.random()*170);
+  enemies.push(e);
+}
+function addProp(anywhere){
+  if (!SPR.cacti.length) return;
+  const left = Math.random()<0.5;
+  props.push({ spr: SPR.cacti[(Math.random()*SPR.cacti.length)|0],
+               x: left ? Math.random()*Math.max(4,roadX()-46) : roadX()+ROAD_W+6+Math.random()*Math.max(4,W-roadX()-ROAD_W-46),
+               y: anywhere ? Math.random()*H : -70 });
+}
+function explode(x, y, big){
+  booms.push({ x, y, t:0, big:!!big, scale: big?2.3:1.15 });
+  game.shake = Math.min(14, game.shake + (big?9:4));
+  sfxBoom(big);
+  for (let i=0;i<(big?22:12);i++){
+    const a = Math.random()*Math.PI*2, sp = 40+Math.random()*(big?260:170);
+    parts.push({ x, y, vx:Math.cos(a)*sp, vy:Math.sin(a)*sp, t:0, life:0.4+Math.random()*0.5,
+                 s:2+Math.random()*4, col: Math.random()<0.5?'#2b2320':'#574a3a', rot:Math.random()*6, vr:(Math.random()-0.5)*9 });
+  }
+  if (big){ // chain barrels + hurt everything near
+    for (const b of barrels) if (!b.dead && Math.hypot(b.x-x,b.y-y)<120){ b.dead=true; b.chain=0.09; }
+    for (const e of enemies) if (Math.hypot(e.x-x,e.y-y)<125) hurtEnemy(e, 130);
+    if (Math.hypot(player.x-x,player.y-y)<105) hurtPlayer(16);
+  }
+}
+function hurtEnemy(e, dmg){
+  e.hp -= dmg; e.flash = 0.08;
+  if (e.hp<=0 && !e.dead){
+    e.dead = true; game.kills++;
+    explode(e.x, e.y, false);
+    wrecks.push({ spr: SPR.wrecks[(Math.random()*SPR.wrecks.length)|0], x:e.x, y:e.y, t:0, ang:e.heading });
+    const r = Math.random();
+    if (SPR.heart && r<0.20) pickups.push({ type:'heart', x:e.x, y:e.y, t:0 });
+    else if (SPR.wrench && r<0.30) pickups.push({ type:'wrench', x:e.x, y:e.y, t:0 });
+  }
+}
+function hurtPlayer(dmg){
+  if (player.invuln>0 || player.dead) return;
+  player.hp -= dmg; player.dmg += dmg; player.invuln = 0.32;
+  if (player.hp<=0){ player.hp=0; player.dead=true; explode(player.x, player.y, true);
+    setTimeout(()=>{ if (game.state==='play'){ game.state='over'; game.overAt=performance.now(); __dbg.state='over';
+      document.getElementById('finalScore').innerHTML =
+        'SCORE ' + score() + '<br>' + game.kills + ' KILLS · ' + Math.round(game.dist) + ' m';
+      document.getElementById('ovOver').classList.remove('hidden'); } }, 900);
+  }
+}
+function score(){ return game.kills*150 + Math.round(game.dist); }
+
+/* ---------------- update ---------------- */
+function update(dt){
+  game.t += dt;
+  // drive input
+  let dx = drive.dx, dy = drive.dy;
+  if (keys['a']||keys['arrowleft']) dx -= 1;
+  if (keys['d']||keys['arrowright']) dx += 1;
+  if (keys['w']||keys['arrowup']) dy -= 1;
+  if (keys['s']||keys['arrowdown']) dy += 1;
+  const dm = Math.hypot(dx,dy); if (dm>1){ dx/=dm; dy/=dm; }
+
+  // HALF-SENSITIVITY CONTROLS (Cherie spec): smooth the drive input with an
+  // exponential lerp (~6/s) so the truck holds a line and swoops; steering
+  // gain and the stick's speed influence are halved (baseline auto-drive
+  // speed unchanged); heading chases its target at a capped turn rate.
+  const lerpK = 1 - Math.exp(-6*dt);
+  player.sdx += (dx - player.sdx)*lerpK;
+  player.sdy += (dy - player.sdy)*lerpK;
+  const sdx = player.sdx, sdy = player.sdy;
+
+  const speed = Math.max(120, Math.min(500, 265 - sdy*92));
+  game.scroll += speed*dt; game.dist += speed*dt/45;
+  const scrollStep = speed*dt;
+
+  player.x += sdx*165*dt;
+  player.y += sdy*160*dt;
+  player.x = Math.max(26, Math.min(W-26, player.x));
+  player.y = Math.max(H*0.30, Math.min(H*0.82, player.y));
+  if (drive.id===null && !keys['w'] && !keys['s']) player.y += (H*0.62-player.y)*Math.min(1,dt*1.4);
+  const targetHeading = -Math.PI/2 + sdx*0.19;
+  const dh = targetHeading - player.heading, maxTurn = 2.4*dt;
+  player.heading += Math.max(-maxTurn, Math.min(maxTurn, dh));
+  if (player.invuln>0) player.invuln -= dt;
+  if (engGain) { engGain.gain.value = game.state==='play' ? 0.035 : 0.0; engOsc.frequency.value = 42 + speed*0.075; }
+
+  // aim + fire — TURRET model (Cherie spec): the turret angle CHASES the
+  // stick/mouse angle at a capped rate (~3.5 rad/s) instead of snapping;
+  // deadzone 0.2; when the stick centres the turret HOLDS its last angle.
+  let want = null;
+  const aimMag = Math.hypot(aim.dx, aim.dy);
+  if (aimMag > 0.2) want = Math.atan2(aim.dy, aim.dx);
+  else if (aim.id===null && mouse.seen) want = Math.atan2(mouse.y-player.y, mouse.x-player.x);
+  if (want !== null){
+    let da = want - player.turret;
+    while (da > Math.PI) da -= Math.PI*2;
+    while (da < -Math.PI) da += Math.PI*2;
+    const step = 3.5*dt;
+    player.turret += Math.max(-step, Math.min(step, da));
+  }
+  const firing = aimMag > 0.2 || mouse.down || !!keys[' '];
+  player.fireCd -= dt;
+  if (firing && !player.dead && player.fireCd<=0){
+    player.fireCd = 0.125;
+    const ax = Math.cos(player.turret), ay = Math.sin(player.turret);
+    const gx = player.x + ax*26, gy = player.y + ay*26;
+    bullets.push({ x:gx, y:gy, vx:ax*660+(Math.random()-0.5)*22, vy:ay*660+(Math.random()-0.5)*22, t:0 });
+    __dbg.shotsFired++; if ((__dbg.shotsFired&1)===0) sfxShot();
+  }
+
+  // swarm population: 6 at start, ~46 by 2 minutes, hard cap 50
+  const target = Math.min(6 + game.t*0.36, 46);
+  spawnAcc += dt*7;
+  while (spawnAcc>=1 && enemies.length<50){ spawnAcc-=1;
+    if (enemies.length<target){ spawnEnemy(); if (enemies.length<target-4) spawnEnemy(); } }
+  if (enemies.length<Math.min(6,target)) spawnEnemy();
+
+  // barrels
+  barrelTimer -= dt;
+  if (barrelTimer<=0 && barrels.length<3 && SPR.barrel){
+    barrelTimer = 4+Math.random()*3.5;
+    barrels.push({ x: roadX()+36+Math.random()*(ROAD_W-72), y:-50, hp:20, dead:false, chain:0 });
+  }
+
+  // enemies AI
+  const fireScale = Math.max(0.55, 1 - game.t/260);
+  for (const e of enemies){
+    e.slotT -= dt;
+    if (e.slotT<=0){ e.slotT = 2.5+Math.random()*4; e.slot = SLOTS[(Math.random()*SLOTS.length)|0];
+      e.sx = (Math.random()<0.5?-1:1)*(55+Math.random()*75);
+      e.sy = e.slot==='front' ? -(170+Math.random()*120) : e.slot==='side' ? (Math.random()*70-35) : (150+Math.random()*170); }
+    const tx = player.x + e.sx, ty = player.y + e.sy;
+    let ddx = (tx-e.x)*2.0, ddy = (ty-e.y)*2.0 + scrollStep/Math.max(dt,0.001)*0; // slot is screen-relative
+    const vm = Math.hypot(ddx,ddy), vmax = 368 + game.t*0.35;
+    if (vm>vmax){ ddx*=vmax/vm; ddy*=vmax/vm; }
+    e.vx += (ddx-e.vx)*Math.min(1,dt*3.2);
+    e.vy += (ddy-e.vy)*Math.min(1,dt*3.2);
+    e.x += e.vx*dt; e.y += e.vy*dt;
+    // separation (don't stack)
+    for (const o of enemies){ if (o===e) continue;
+      const sx=e.x-o.x, sy=e.y-o.y, d2=sx*sx+sy*sy;
+      if (d2>0.01 && d2<64*64){ const d=Math.sqrt(d2), p=(64-d)*22*dt; e.x+=sx/d*p; e.y+=sy/d*p; } }
+    e.x = Math.max(20, Math.min(W-20, e.x));
+    const spd = Math.hypot(e.vx,e.vy);
+    if (spd>24){ const want = Math.atan2(e.vy,e.vx); let dh = want-e.heading;
+      while (dh>Math.PI) dh-=Math.PI*2; while (dh<-Math.PI) dh+=Math.PI*2;
+      e.heading += dh*Math.min(1,dt*6); }
+    if (e.flash>0) e.flash-=dt;
+    // shoot at player
+    e.fireCd -= dt;
+    const pd = Math.hypot(player.x-e.x, player.y-e.y);
+    if (e.fireCd<=0 && pd<440 && !player.dead){
+      e.fireCd = (1.1+Math.random()*1.1)*fireScale;
+      const a = Math.atan2(player.y-e.y, player.x-e.x) + (Math.random()-0.5)*0.13;
+      ebullets.push({ x:e.x+Math.cos(a)*26, y:e.y+Math.sin(a)*26, vx:Math.cos(a)*405, vy:Math.sin(a)*405, t:0 });
+    }
+    // ram (per-enemy cooldown so contact doesn't insta-melt them)
+    if (e.ramCd>0) e.ramCd -= dt;
+    if (pd<52 && !e.dead && !(e.ramCd>0)){ e.ramCd = 0.7; hurtEnemy(e, 30); hurtPlayer(7);
+      e.vx -= (player.x-e.x)*2.2; e.vy -= (player.y-e.y)*2.2; }
+  }
+  enemies = enemies.filter(e=>!e.dead && e.y>-320 && e.y<H+340);
+
+  // world-scrolling things
+  for (const b of barrels){ b.y += scrollStep; if (b.chain>0){ b.chain-=dt; if (b.chain<=0 && b.dead) explode(b.x,b.y,true); } }
+  barrels = barrels.filter(b=>b.y<H+70 && !(b.dead && b.chain<=0));
+  for (const w of wrecks){ w.y += scrollStep; w.t += dt; }
+  wrecks = wrecks.filter(w=>w.y<H+90 && w.t<6);
+  for (const p of pickups){ p.y += scrollStep; p.t += dt;
+    const d = Math.hypot(player.x-p.x, player.y-p.y);
+    if (d<110){ p.x += (player.x-p.x)*dt*4.5; p.y += (player.y-p.y)*dt*4.5; }
+    if (d<42 && !p.got && !player.dead){ p.got=true; player.hp = Math.min(player.maxhp, player.hp + (p.type==='heart'?30:55)); }
+  }
+  pickups = pickups.filter(p=>!p.got && p.y<H+60);
+  for (const p of props){ p.y += scrollStep; if (p.y>H+80){ p.y=-70; p.x = Math.random()<0.5 ? Math.random()*Math.max(4,roadX()-46) : roadX()+ROAD_W+6+Math.random()*Math.max(4,W-roadX()-ROAD_W-46); } }
+  // wreck collision
+  for (const w of wrecks){ if (Math.hypot(player.x-w.x, player.y-w.y)<46) hurtPlayer(6); }
+
+  // bullets
+  for (const b of bullets){ b.x+=b.vx*dt; b.y+=b.vy*dt; b.t+=dt;
+    for (const e of enemies){ if (!e.dead && Math.abs(b.x-e.x)<40 && Math.abs(b.y-e.y)<30 &&
+        Math.hypot(b.x-e.x,b.y-e.y)<44){ b.t=9; hurtEnemy(e,30); break; } }
+    if (b.t<9) for (const bl of barrels){ if (!bl.dead && Math.hypot(b.x-bl.x,b.y-bl.y)<30){
+      b.t=9; bl.hp-=30; if (bl.hp<=0){ bl.dead=true; explode(bl.x,bl.y,true); } break; } }
+  }
+  bullets = bullets.filter(b=>b.t<1.1 && b.x>-30 && b.x<W+30 && b.y>-30 && b.y<H+30);
+  for (const b of ebullets){ b.x+=b.vx*dt; b.y+=b.vy*dt; b.t+=dt;
+    if (Math.hypot(b.x-player.x,b.y-player.y)<30){ b.t=9; hurtPlayer(6); } }
+  ebullets = ebullets.filter(b=>b.t<2.4 && b.x>-30 && b.x<W+30 && b.y>-30 && b.y<H+30);
+
+  // fx
+  for (const b of booms) b.t += dt;
+  booms = booms.filter(b=>b.t<0.75);
+  for (const p of parts){ p.t+=dt; p.x+=p.vx*dt; p.y+=p.vy*dt + scrollStep*0.4; p.vx*=0.94; p.vy*=0.94; p.rot+=p.vr*dt; }
+  parts = parts.filter(p=>p.t<p.life);
+  if (game.shake>0) game.shake = Math.max(0, game.shake - dt*26);
+
+  __dbg.enemies = enemies.length; __dbg.kills = game.kills;
+  __dbg.hp = Math.round(player.hp); __dbg.dmgTaken = Math.round(player.dmg);
+  __dbg.t = Math.round(game.t*10)/10; __dbg.dist = Math.round(game.dist);
+  __dbg.turret = Math.round(player.turret*100)/100;
+  __dbg.target = Math.round(Math.min(6 + game.t*0.36, 46));
+}
+
+/* ---------------- draw ---------------- */
+function drawSprite(spr, x, y, ang, scale, alpha){
+  const w = spr.w*scale, h = spr.h*scale;
+  ctx.save(); ctx.translate(x,y); ctx.rotate(ang); ctx.globalAlpha = alpha==null?1:alpha;
+  ctx.drawImage(spr.img, -w/2, -h/2, w, h); ctx.restore();
+}
+function draw(){
+  ctx.clearRect(0,0,W,H);
+  const shx = game.shake ? (Math.random()-0.5)*game.shake : 0;
+  const shy = game.shake ? (Math.random()-0.5)*game.shake : 0;
+  ctx.save(); ctx.translate(shx, shy);
+  // desert base (sand + dirt tiles)
+  const off = game.scroll % TILE_H;
+  for (let y=-TILE_H; y<H+TILE_H; y+=TILE_H){
+    const row = Math.floor((y+game.scroll)/TILE_H);
+    for (let x=0; x<W; x+=TILE_W){
+      const t = ((x/TILE_W + row) % 5 === 0) ? SPR.dirtTile : SPR.sandTile;
+      ctx.drawImage(t.img, x, y+off-TILE_H, TILE_W, TILE_H);
+    }
+  }
+  // road: 3 columns of asphalt tile
+  const rx = roadX();
+  for (let y=-TILE_H; y<H+TILE_H; y+=TILE_H)
+    for (let c=0;c<3;c++)
+      ctx.drawImage(SPR.roadTile.img, rx+c*TILE_W, y+off-TILE_H, TILE_W, TILE_H);
+  // roadside props
+  for (const p of props) drawSprite(p.spr, p.x, p.y, 0, 0.62, 0.95);
+  // barrels
+  if (SPR.barrel) for (const b of barrels) if (!b.dead) drawSprite(SPR.barrel, b.x, b.y, 0, 0.8, 1);
+  // wrecks
+  for (const w of wrecks) drawSprite(w.spr, w.x, w.y, w.ang, 0.79, w.t>4.5 ? Math.max(0, 1-(w.t-4.5)/1.5) : 1);
+  // pickups (bobbing)
+  for (const p of pickups){
+    const spr = p.type==='heart' ? SPR.heart : SPR.wrench; if (!spr) continue;
+    const bob = Math.sin(p.t*6)*3;
+    ctx.save(); ctx.shadowColor = p.type==='heart' ? '#ff5040' : '#ffe28a'; ctx.shadowBlur = 14;
+    drawSprite(spr, p.x, p.y+bob, 0, 0.62, 1); ctx.restore();
+  }
+  // enemies
+  for (const e of enemies){
+    drawSprite(e.spr, e.x, e.y, e.heading, 0.79, 1);
+    if (e.flash>0){ ctx.save(); ctx.globalAlpha = e.flash*5; ctx.globalCompositeOperation='lighter';
+      drawSprite(e.spr, e.x, e.y, e.heading, 0.79, 1); ctx.restore(); }
+    if (e.hp<e.maxhp){ const f = Math.max(0, e.hp/e.maxhp);
+      ctx.fillStyle='rgba(0,0,0,.55)'; ctx.fillRect(e.x-24, e.y-38, 48, 5);
+      ctx.fillStyle = f>0.4 ? '#d84b35' : '#ff2d1e'; ctx.fillRect(e.x-24, e.y-38, 48*f, 5); }
+  }
+  // player
+  if (!player.dead){
+    const blink = player.invuln>0 && ((performance.now()/60)|0)%2===0;
+    drawSprite(SPR.player, player.x, player.y, player.heading, 0.79, blink?0.45:1);
+  }
+  // bullets (tracer sprite if we found one, else a hot capsule)
+  for (const b of bullets){
+    if (SPR.tracer) drawSprite(SPR.tracer, b.x, b.y, Math.atan2(b.vy,b.vx), 0.9, 1);
+    else { ctx.save(); ctx.translate(b.x,b.y); ctx.rotate(Math.atan2(b.vy,b.vx));
+      ctx.fillStyle='#ffd76a'; ctx.fillRect(-9,-2,18,4); ctx.restore(); }
+  }
+  ctx.fillStyle = '#ff9a3c';
+  for (const b of ebullets){ ctx.beginPath(); ctx.arc(b.x, b.y, 3.4, 0, 7); ctx.fill(); }
+  // explosions: sheet frames in sequence
+  for (const b of booms){
+    const n = SPR.boom.length; if (!n) continue;
+    const idx = Math.min(n-1, (b.t/0.75*n)|0);
+    const grow = 1 + Math.sin(Math.min(1,b.t/0.75)*Math.PI)*0.35;
+    drawSprite(SPR.boom[idx], b.x, b.y, 0, b.scale*grow*0.95, 1);
+  }
+  // debris
+  for (const p of parts){ ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.rot);
+    ctx.globalAlpha = 1-p.t/p.life; ctx.fillStyle = p.col; ctx.fillRect(-p.s,-p.s*0.6,p.s*2,p.s*1.2); ctx.restore(); }
+  ctx.restore();
+
+  drawHUD();
+  drawSticks();
+}
+function drawHUD(){
+  ctx.save();
+  ctx.fillStyle = 'rgba(12,8,5,0.42)'; ctx.fillRect(0,0,W,52);
+  ctx.font = '700 21px Verdana, sans-serif'; ctx.textBaseline = 'middle';
+  if (SPR.heart) ctx.drawImage(SPR.heart.img, 10, 12, 28, 28);
+  ctx.fillStyle = player.hp>30 ? '#fff3da' : '#ff5a45';
+  ctx.textAlign = 'left'; ctx.fillText(String(Math.max(0,Math.round(player.hp))), 44, 27);
+  ctx.fillStyle = '#fff3da'; ctx.textAlign = 'center';
+  ctx.fillText(Math.round(game.dist)+' m', W/2, 27);
+  if (SPR.boom.length) ctx.drawImage(SPR.boom[1].img, W-104, 10, 30, 30);
+  ctx.textAlign = 'left'; ctx.fillText(String(game.kills), W-66, 27);
+  ctx.restore();
+}
+function drawStick(st, col){
+  if (st.id===null) return;
+  ctx.save();
+  ctx.strokeStyle = col; ctx.globalAlpha = 0.55; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(st.ox, st.oy, 46, 0, 7); ctx.stroke();
+  ctx.fillStyle = col; ctx.globalAlpha = 0.75;
+  ctx.beginPath(); ctx.arc(st.ox+st.dx*40, st.oy+st.dy*40, 19, 0, 7); ctx.fill();
+  ctx.restore();
+}
+function drawSticks(){ drawStick(drive,'#ffd9a0'); drawStick(aim,'#ff8a70'); }
+
+/* ---------------- main loop ---------------- */
+let lastT = performance.now();
+function frame(now){
+  const dt = Math.min(0.05, (now-lastT)/1000); lastT = now;
+  if (game.state==='play') update(dt);
+  if (game.state!=='loading') draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+/* ---------------- boot ---------------- */
+extractSprites().then(()=>{
+  __dbg.ready = true; game.state='title'; __dbg.state='title';
+  player.x = W/2; player.y = H*0.62;
+  for (let i=0;i<26;i++) addProp(true);
+  document.getElementById('loadMsg').textContent = 'SPRITES READY';
+  draw();
+}).catch(err=>{ __dbg.errors.push('extract: '+err); document.getElementById('loadMsg').textContent = 'SPRITE LOAD FAILED'; });
+</script>
+</body>
+</html>
