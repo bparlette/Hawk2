@@ -1,0 +1,958 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Snowmobile Open Drive — no track, just send it</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#8f96c8;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;image-rendering:pixelated;image-rendering:crisp-edges;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;text-shadow:0 2px 0 rgba(60,60,120,.55),0 0 12px rgba(80,80,160,.6);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;}
+  .chip{background:rgba(38,40,92,.55);border:2px solid rgba(255,255,255,.35);border-radius:14px;padding:5px 11px;font-weight:800;font-size:17px;letter-spacing:.3px;backdrop-filter:blur(2px);}
+  .chip small{display:block;font-size:10px;font-weight:700;opacity:.85;letter-spacing:1.2px;}
+  #hudMeter{left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));width:min(88vw,430px);text-align:center;}
+  #meterLabel{font-size:15px;font-weight:800;margin-bottom:5px;}
+  #meterBarWrap{height:14px;border-radius:8px;background:rgba(30,32,80,.55);border:2px solid rgba(255,255,255,.4);overflow:hidden;}
+  #meterBar{height:100%;width:100%;border-radius:6px;background:linear-gradient(90deg,#ffd98a,#ff9d5c);transition:width .12s linear;}
+  #toast{top:22%;left:50%;transform:translateX(-50%);font-size:30px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
+  #hint{bottom:calc(64px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:13px;font-weight:700;opacity:.9;text-align:center;width:92vw;}
+  #musicBtn:not(.playing){animation:musicPulse 1.6s ease-in-out infinite;}
+  @keyframes musicPulse{0%,100%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 0 rgba(255,217,138,.55);}50%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 10px rgba(255,217,138,0);}}
+  .card{position:fixed;inset:0;z-index:1250;display:flex;align-items:center;justify-content:center;background:rgba(24,26,64,.45);}
+  .card .panel{background:rgba(38,40,92,.88);border:3px solid rgba(255,255,255,.5);border-radius:22px;padding:26px 30px;text-align:center;color:#fff;max-width:min(88vw,430px);box-shadow:0 12px 44px rgba(10,10,40,.5);}
+  .card h1{margin:0 0 6px;font-size:32px;letter-spacing:.5px;text-shadow:0 3px 0 rgba(60,60,120,.6);}
+  .card p{margin:6px 0;font-size:15px;font-weight:700;line-height:1.45;opacity:.95;}
+  .card .big{font-size:21px;}
+  .card button{margin-top:14px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;color:#fff;font-family:inherit;font-size:19px;font-weight:800;letter-spacing:.4px;padding:12px 30px;border-radius:999px;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);}
+  .card .stat{display:flex;justify-content:space-between;gap:18px;font-size:16px;font-weight:800;padding:3px 2px;}
+  .card .stat span:last-child{color:#ffd98a;}
+  .hidden{display:none !important;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="hudTop">
+  <div class="chip"><small>SCORE · COMBO</small><span id="hudScore">0</span></div>
+  <div class="chip" style="text-align:right"><small>TIME</small><span id="hudTime">3:00</span></div>
+</div>
+<div class="hud" id="hudMeter">
+  <div id="meterLabel">BOOST</div>
+  <div id="meterBarWrap"><div id="meterBar"></div></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="hint">stick steers + throttles · <b>A</b> boost · <b>B</b> brake — carve powder, catch air, skim the lake!</div>
+<button id="musicBtn" data-snowmusic-ui onclick="SnowMusic.toggle()" aria-label="toggle music" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 64px);left:50%;transform:translateX(-50%);z-index:1300;padding:10px 20px;border-radius:999px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;font-size:16px;font-weight:800;letter-spacing:.4px;color:#fff;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);">🎵 MUSIC: OFF</button>
+
+<div class="card" id="titleCard">
+  <div class="panel">
+    <h1>🏔️ SNOWMOBILE<br>OPEN DRIVE</h1>
+    <p class="big">No track. No laps. Just send it.</p>
+    <p>A whole open valley: deep powder fields, a frozen lake, slalom gates, jump drifts and the village streets. The stick steers <i>and</i> throttles — push far, go fast.</p>
+    <p>💨 powder carves · 🧊 lake speed runs · 🪂 airtime<br>🌲 near misses · ⛩️ gates — chain them for combo ×8!<br><b>A</b> = boost · <b>B</b> = brake · 3 minutes on the clock.</p>
+    <button id="startBtn">🔑 START THE SLED</button>
+  </div>
+</div>
+
+<div class="card hidden" id="endCard">
+  <div class="panel">
+    <h1 id="endTitle">🏁 SESSION OVER</h1>
+    <div class="stat"><span>Score</span><span id="endScore">0</span></div>
+    <div class="stat"><span>Best combo</span><span id="endCombo">×1</span></div>
+    <div class="stat"><span>Top speed</span><span id="endSpeed">0 km/h</span></div>
+    <div class="stat"><span>Airtime</span><span id="endAir">0.0 s</span></div>
+    <div class="stat"><span>Near misses</span><span id="endNear">0</span></div>
+    <div class="stat"><span>Gates</span><span id="endGates">0</span></div>
+    <div class="stat"><span>Best score</span><span id="endBest">0</span></div>
+    <p id="endLine">The valley is yours.</p>
+    <button id="againBtn">🔑 RIDE AGAIN</button>
+  </div>
+</div>
+
+<script src="music.js"></script>
+<script>SnowMusic.attach();</script>
+<script>
+  (function(){
+    var btn = document.getElementById('musicBtn');
+    function sync(){
+      var on = !!(window.SnowMusic && SnowMusic.isPlaying());
+      btn.textContent = on ? '🔊 MUSIC: ON' : '🎵 MUSIC: OFF';
+      btn.classList.toggle('playing', on);
+    }
+    btn.addEventListener('click', function(){ setTimeout(sync, 80); });
+    setInterval(sync, 600); sync();
+  })();
+</script>
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ---------- guards: no double-tap zoom / gestures ----------
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive:false });
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
+
+// ---------- canvas: low internal resolution, chunky pixels ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const buf = document.createElement('canvas');
+const b = buf.getContext('2d');
+let VW = 0, VH = 0;
+let BW = 0, BH = 0;
+function resize(){
+  VW = innerWidth; VH = innerHeight;
+  cv.width = VW; cv.height = VH;
+  const scale = Math.max(2, Math.round(VW / 150));   // ~150 internal px across a phone
+  BW = Math.ceil(VW / scale); BH = Math.ceil(VH / scale);
+  buf.width = BW; buf.height = BH;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- utils ----------
+const clamp = (v,a,c) => v<a?a:(v>c?c:v);
+const lerp = (a,c,t) => a+(c-a)*t;
+const dist2 = (x1,y1,x2,y2) => { const dx=x2-x1, dy=y2-y1; return dx*dx+dy*dy; };
+const wrapA = a => { while (a > Math.PI) a -= 2*Math.PI; while (a < -Math.PI) a += 2*Math.PI; return a; };
+function mulberry32(seed){ let t = seed>>>0; return function(){ t+=0x6D2B79F5; let r=Math.imul(t^t>>>15,1|t); r^=r+Math.imul(r^r>>>7,61|r); return ((r^r>>>14)>>>0)/4294967296; }; }
+const rng = mulberry32(20261202);
+
+// ---------- palette (lavender-blue dusk, from Big Snowman) ----------
+const PAL = {
+  snowA:'#c3c6e8', snowB:'#b7bbdf', snowC:'#cfd2ef', drift:'#d8dbf4',
+  shadow:'rgba(96,102,166,0.42)', track:'rgba(146,152,205,0.55)',
+  pineDark:'#3d4a63', pineMid:'#55688a', pineSnow:'#e8ecff', trunk:'#4a3b47',
+  bare:'#5d4a56', rock:'#8d90b8', rockHi:'#c9cdea',
+  lampGlow:'rgba(255,196,92,', ice:'#c7d4f4', iceHi:'#dde7ff', iceCrack:'rgba(120,140,205,0.5)'
+};
+
+// ---------- sprites (procedural, drawn once — Big Snowman factory) ----------
+function mkSprite(w,h,fn){ const c=document.createElement('canvas'); c.width=w; c.height=h; fn(c.getContext('2d'),w,h); return c; }
+function silhouette(src, color){
+  const c = document.createElement('canvas'); c.width=src.width; c.height=src.height;
+  const g = c.getContext('2d'); g.drawImage(src,0,0); g.globalCompositeOperation='source-in'; g.fillStyle=color; g.fillRect(0,0,c.width,c.height);
+  return c;
+}
+function pineSprite(s, snowy){
+  return mkSprite(24*s, 30*s, (g) => {
+    const R = mulberry32(s*77 + (snowy?5:9));
+    g.fillStyle = PAL.trunk; g.fillRect(11*s, 26*s, 2*s, 4*s);
+    for (let tier=0; tier<5; tier++){
+      const ty = 26*s - tier*5*s, wdt = (11 - tier*1.7)*s;
+      g.fillStyle = tier%2 ? PAL.pineMid : PAL.pineDark;
+      g.beginPath(); g.moveTo(12*s-wdt/2, ty); g.lineTo(12*s+wdt/2, ty); g.lineTo(12*s, ty-6.5*s); g.closePath(); g.fill();
+      if (snowy){ g.fillStyle = PAL.pineSnow; const n = 3+(R()*4|0);
+        for (let i=0;i<n;i++){ const px = 12*s + (R()-0.5)*wdt*0.8, py = ty - R()*3*s; g.fillRect(px, py, (1.6+R()*2)*s, 1.1*s); } }
+    }
+    g.fillStyle = PAL.pineSnow; g.fillRect(11*s, 0, 2*s, 2.4*s);
+  });
+}
+function bareSprite(v){
+  return mkSprite(30, 34, (g) => {
+    const R = mulberry32(v*131+7);
+    g.strokeStyle = PAL.bare; g.lineWidth = 1.6; g.lineCap='round';
+    const branch = (x,y,ang,len,w,depth) => {
+      if (depth<=0 || len<1.6) return;
+      const nx = x+Math.cos(ang)*len, ny = y+Math.sin(ang)*len;
+      g.lineWidth = w; g.beginPath(); g.moveTo(x,y); g.lineTo(nx,ny); g.stroke();
+      const n = depth>3 ? 2 : (R()<0.75?2:1);
+      for (let i=0;i<n;i++) branch(nx, ny, ang + (R()-0.5)*1.15 - 0.12, len*(0.68+R()*0.16), Math.max(0.6,w*0.66), depth-1);
+    };
+    branch(15, 33, -Math.PI/2, 9, 2.2, 5);
+    g.fillStyle = 'rgba(232,236,255,0.85)';
+    for (let i=0;i<7;i++) g.fillRect(4+R()*22, 6+R()*16, 1.6, 1);
+  });
+}
+const BULB_COLS = ['#ff5a4e','#ffd23e','#57d977','#4eb8ff','#ff9ff3','#ffb35c'];
+const CHALET_BULBS = [];
+for (let i=0;i<=10;i++){ const t=i/10; CHALET_BULBS.push({ x: 8+80*t, y: 54 + Math.sin(t*Math.PI)*7, c: BULB_COLS[i % BULB_COLS.length] }); }
+const TREE_BULBS = [];
+for (let k=0;k<27;k++){ const t=k/26, ang = t*Math.PI*5.5, rad = 40*(1-t)+4;
+  TREE_BULBS.push({ x: 55 + Math.cos(ang)*rad, y: 122 - t*100, c: BULB_COLS[k % BULB_COLS.length] }); }
+function starPath(g, x, y, r){ g.beginPath(); for (let i=0;i<8;i++){ const a = i*Math.PI/4 - Math.PI/2, rr = i%2 ? r*0.45 : r;
+  const px = x+Math.cos(a)*rr, py = y+Math.sin(a)*rr; i ? g.lineTo(px,py) : g.moveTo(px,py); } g.closePath(); }
+function chaletSprite(v){
+  return mkSprite(96, 84, (g) => {
+    g.fillStyle = '#6b4630'; g.fillRect(16, 46, 64, 38);
+    g.fillStyle = 'rgba(0,0,0,0.18)'; for (let y=53; y<84; y+=7) g.fillRect(16, y, 64, 1);
+    g.fillStyle = '#54382a'; g.fillRect(16,46,4,38); g.fillRect(76,46,4,38);
+    g.fillStyle = '#7a5138'; g.beginPath(); g.moveTo(26,48); g.lineTo(48,24); g.lineTo(70,48); g.closePath(); g.fill();
+    g.fillStyle = '#503a2c'; g.beginPath(); g.moveTo(2,52); g.lineTo(48,6); g.lineTo(94,52); g.lineTo(84,52); g.lineTo(48,16); g.lineTo(12,52); g.closePath(); g.fill();
+    g.fillStyle = '#eef1ff'; g.beginPath(); g.moveTo(10,44); g.lineTo(48,6); g.lineTo(86,44); g.lineTo(76,44); g.lineTo(48,15); g.lineTo(20,44); g.closePath(); g.fill();
+    g.fillStyle = '#c9cdea'; g.fillRect(20, 42, 56, 3);
+    const cx = v === 1 ? 24 : 64;
+    g.fillStyle = '#787d99'; g.fillRect(cx, 8, 10, 22); g.fillStyle = '#eef1ff'; g.fillRect(cx-1, 6, 12, 4);
+    const win = (x, y) => { g.fillStyle = '#8a5a20'; g.fillRect(x-1, y-1, 12, 14); g.fillStyle = '#ffd98a'; g.fillRect(x, y, 10, 12);
+      g.fillStyle = '#fff3c4'; g.fillRect(x+2, y+2, 3, 4); g.fillStyle = '#8a5a20'; g.fillRect(x+4, y, 2, 12); g.fillRect(x, y+5, 10, 2); };
+    win(24, 60); win(62, 60); win(43, 32);
+    g.fillStyle = '#4e3427'; g.fillRect(43, 64, 11, 20);
+    g.fillStyle = '#2e7d4f'; g.beginPath(); g.arc(48.5, 70, 3.2, 0, 7); g.fill();
+    g.fillStyle = '#d84f4f'; g.beginPath(); g.arc(48.5, 70, 1.2, 0, 7); g.fill();
+    g.strokeStyle = 'rgba(30,30,50,0.7)'; g.lineWidth = 1; g.beginPath();
+    CHALET_BULBS.forEach((bl, i) => { i ? g.lineTo(bl.x, bl.y) : g.moveTo(bl.x, bl.y); }); g.stroke();
+    for (const bl of CHALET_BULBS){ g.fillStyle = bl.c; g.globalAlpha = 0.45; g.fillRect(bl.x-1, bl.y, 2, 3); }
+    g.globalAlpha = 1;
+  });
+}
+function bigTreeSprite(){
+  return mkSprite(110, 140, (g) => {
+    const R = mulberry32(777);
+    g.fillStyle = PAL.trunk; g.fillRect(51, 128, 8, 12);
+    for (let tier=0; tier<7; tier++){
+      const ty = 130 - tier*16, wdt = 96 - tier*12;
+      g.fillStyle = tier%2 ? PAL.pineMid : PAL.pineDark;
+      g.beginPath(); g.moveTo(55-wdt/2, ty); g.lineTo(55+wdt/2, ty); g.lineTo(55, ty-22); g.closePath(); g.fill();
+      g.fillStyle = PAL.pineSnow; const n = 4+(R()*4|0);
+      for (let i=0;i<n;i++){ const px = 55 + (R()-0.5)*wdt*0.8, py = ty - R()*8; g.fillRect(px, py, 3+R()*4, 2); }
+    }
+    const cols = ['#ff5a4e','#ffd23e','#4eb8ff','#ff9ff3','#57d977'];
+    for (let i=0;i<22;i++){ const t = R(), y = 34 + t*92, wAt = (96 - ((130-y)/16)*12) * 0.36;
+      g.fillStyle = cols[i%5]; g.beginPath(); g.arc(55 + (R()-0.5)*2*wAt, y, 2.2, 0, 7); g.fill(); }
+    for (const bl of TREE_BULBS){ g.fillStyle = bl.c; g.globalAlpha = 0.5; g.fillRect(bl.x-1, bl.y-1, 2.6, 2.6); }
+    g.globalAlpha = 1;
+    g.fillStyle = '#ffd94e'; starPath(g, 55, 10, 7); g.fill();
+    g.fillStyle = '#fff3c4'; starPath(g, 55, 10, 3.4); g.fill();
+  });
+}
+// the sled, top-down, nose pointing +x (56 x 30 sprite px)
+const SLEDSPR = mkSprite(56, 30, (g) => {
+  g.fillStyle = '#2c2c44';                                   // skis
+  g.fillRect(38, 3, 16, 3); g.fillRect(38, 24, 16, 3);
+  g.fillStyle = '#565672'; g.fillRect(50, 3, 5, 3); g.fillRect(50, 24, 5, 3);   // ski tips
+  g.fillStyle = '#3a3a58'; g.fillRect(2, 8, 20, 14);          // rear track
+  g.fillStyle = '#24243c'; for (let x=4; x<20; x+=4) g.fillRect(x, 8, 2, 14);
+  g.fillStyle = '#c93b3b';                                    // body
+  g.beginPath(); g.moveTo(16, 6); g.lineTo(40, 8); g.lineTo(50, 12); g.lineTo(50, 18); g.lineTo(40, 22); g.lineTo(16, 24); g.closePath(); g.fill();
+  g.fillStyle = '#e05252'; g.beginPath(); g.moveTo(20, 8); g.lineTo(38, 10); g.lineTo(44, 13); g.lineTo(24, 13); g.closePath(); g.fill();
+  g.fillStyle = '#8a2432'; g.fillRect(14, 10, 12, 10);        // seat
+  g.fillStyle = 'rgba(190,225,255,0.9)';                      // windshield
+  g.beginPath(); g.moveTo(38, 10); g.lineTo(45, 12); g.lineTo(45, 18); g.lineTo(38, 20); g.closePath(); g.fill();
+  g.fillStyle = '#fff3c4'; g.fillRect(47, 13.6, 2.4, 2.8);    // headlight
+  // rider: orange coat, white helmet
+  g.fillStyle = '#e8762c'; g.beginPath(); g.arc(24, 15, 6.4, 0, 7); g.fill();
+  g.fillStyle = '#c75d1d'; g.fillRect(18, 13, 5, 4); g.fillRect(18, 17.5, 5, 3);
+  g.fillStyle = '#f4f6ff'; g.beginPath(); g.arc(27.5, 15, 3.6, 0, 7); g.fill();
+  g.fillStyle = '#3c5a78'; g.fillRect(28.5, 13.6, 3.2, 2.6);  // visor
+});
+const SPR = {
+  pineS: [pineSprite(1,true), pineSprite(1,true)], pineM: [pineSprite(2,true), pineSprite(2,true)],
+  pineL: [pineSprite(3,true), pineSprite(3,false)],
+  bare: [bareSprite(1), bareSprite(2), bareSprite(3)],
+  bush: mkSprite(14,9,(g)=>{ g.fillStyle=PAL.pineDark; for(let i=0;i<6;i++){ g.beginPath(); g.arc(3+i*1.8, 6-(i%2)*1.6, 2.6, 0, 7); g.fill(); } g.fillStyle=PAL.pineSnow; for(let i=0;i<7;i++) g.fillRect(1+i*1.9, 2.4+(i%3), 2, 1.2); }),
+  pile: mkSprite(14,8,(g)=>{ const gr=g.createRadialGradient(7,7,1,7,7,7); gr.addColorStop(0,'#f6f8ff'); gr.addColorStop(1,'#c6c9ea'); g.fillStyle=gr; g.beginPath(); g.ellipse(7,6,6.6,3.4,0,0,7); g.fill(); g.fillStyle='#fff'; g.fillRect(5,2,1.4,1.2); }),
+  rock: mkSprite(14,10,(g)=>{ g.fillStyle=PAL.rock; g.beginPath(); g.moveTo(1,9); g.lineTo(3,3); g.lineTo(8,1); g.lineTo(13,4); g.lineTo(13,9); g.closePath(); g.fill(); g.fillStyle=PAL.rockHi; g.beginPath(); g.moveTo(3,3); g.lineTo(8,1); g.lineTo(10,4); g.lineTo(5,5); g.closePath(); g.fill(); g.fillStyle=PAL.pineSnow; g.fillRect(4,1.6,6,1.6); }),
+  lamp: mkSprite(6,16,(g)=>{ g.fillStyle='#3a3550'; g.fillRect(2,5,2,11); g.fillStyle='#ffd98a'; g.fillRect(1,1,4,5); g.fillStyle='#fff3c4'; g.fillRect(2,2,2,3); g.fillStyle='#2c2844'; g.fillRect(0,0,6,1.4); }),
+  chalet: [chaletSprite(0), chaletSprite(1), chaletSprite(2)],
+  bigtree: [bigTreeSprite()]
+};
+const SHADOWSPR = {};
+for (const k of ['pineS','pineM','pineL','bare','chalet','bigtree']) SHADOWSPR[k] = (Array.isArray(SPR[k])?SPR[k]:[SPR[k]]).map(s => silhouette(s, PAL.shadow));
+const OBJ_R = { pineS:0.55, pineM:0.8, pineL:1.05, bare:0.7, rock:0.65, bush:0.5, pile:0.55, lamp:0.25, chalet:1.7, bigtree:1.15 };
+const OBJ_W = { pineS:2.2, pineM:3.6, pineL:5.2, bare:4.6, rock:1.3, bush:1.2, pile:1.3, lamp:0.8, chalet:4.6, bigtree:8.5 };
+const SHDX = -1.05, SHDY = 2.3;
+function longShadow(sx, sy, hgtM, radM, ppm, alpha){
+  const ox = SHDX*hgtM*ppm, oy = SHDY*hgtM*ppm, len = Math.hypot(ox, oy);
+  b.save(); b.globalAlpha = alpha; b.fillStyle = PAL.shadow;
+  b.beginPath(); b.ellipse(sx + ox/2, sy + oy/2, len/2 + radM*ppm*0.8, Math.max(1.1, radM*ppm*0.55), Math.atan2(oy, ox), 0, 7); b.fill(); b.restore();
+}
+function drawBulbs(sx, sy, w, h, sw, sh, bulbs, seed){
+  for (let i=0;i<bulbs.length;i++){
+    const bl = bulbs[i], tw = 0.5 + 0.5*Math.sin(game.t*2.3 + seed + i*1.71);
+    b.globalAlpha = 0.15 + 0.85*tw; b.fillStyle = bl.c;
+    b.fillRect(sx + bl.x/sw*w - 1, sy + bl.y/sh*h - 1, 2.2, 2.2);
+  }
+  b.globalAlpha = 1;
+}
+// ---------- ground tile (dithered snow) ----------
+const tile = mkSprite(128,128,(g)=>{
+  g.fillStyle = PAL.snowA; g.fillRect(0,0,128,128);
+  const R = mulberry32(42);
+  for (let i=0;i<2600;i++){ g.fillStyle = R()<0.5?PAL.snowB:PAL.snowC; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+  for (let i=0;i<46;i++){ g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+});
+
+// ---------- world ----------
+const WORLD_RX = 300, WORLD_RY = 190;              // metres — one big open ellipse valley
+const LAKE = { x: 150, y: -62, rx: 102, ry: 58 };  // the frozen lake, NE
+const VILLAGE = { x: -150, y: 62 };                // chalets + streets, SW
+const SPAWN = { x: 0, y: 24 };
+const objects = [];                                // {x,y,type,var,r,seed,nearCd}
+const POWDERS = [];                                // deep-snow fields {x,y,rx,ry}
+const JUMPS = [];                                  // drift ramps {x,y,rx,ry,cd}
+const GATES = [];                                  // slalom gates {x1,y1,x2,y2,cx,cy,nx,ny,tx,ty,half,cd,flash}
+const CRACKS = [];                                 // lake ice cracks (world polylines)
+function inEllipse(x, y, e){ const dx=(x-e.x)/e.rx, dy=(y-e.y)/e.ry; return dx*dx+dy*dy < 1; }
+function onStreet(x, y){
+  const dx = x - VILLAGE.x, dy = y - VILLAGE.y;
+  if (Math.abs(dx) > 62 || Math.abs(dy) > 58) return false;
+  return Math.abs(dx) < 3.8 || Math.abs(dy) < 3.8;
+}
+function surfaceAt(x, y){
+  if (inEllipse(x, y, LAKE)) return 'ice';
+  if (Math.hypot(x - SPAWN.x, y - SPAWN.y) < 7) return 'packed';
+  if (onStreet(x, y)) return 'packed';
+  for (const p of POWDERS) if (inEllipse(x, y, p)) return 'powder';
+  return 'snow';
+}
+const SURF = {
+  packed: { max: 26,   accel: 15, grip: 6.0, turn: 3.1, coast: 5 },
+  snow:   { max: 22,   accel: 13, grip: 4.5, turn: 2.8, coast: 6 },
+  powder: { max: 14.5, accel: 10, grip: 3.0, turn: 3.4, coast: 9 },
+  ice:    { max: 31,   accel: 9,  grip: 0.8, turn: 1.6, coast: 1.0 }
+};
+function scatter(){
+  // powder fields: big soft drifts of deep snow
+  for (let i=0;i<26;i++){
+    const a = rng()*Math.PI*2, d = 30 + Math.sqrt(rng())*230;
+    const x = Math.cos(a)*d, y = Math.sin(a)*d*(WORLD_RY/WORLD_RX);
+    if (inEllipse(x, y, { x: LAKE.x, y: LAKE.y, rx: LAKE.rx+16, ry: LAKE.ry+16 })) continue;
+    if (Math.hypot(x-VILLAGE.x, y-VILLAGE.y) < 55) continue;
+    POWDERS.push({ x, y, rx: 13+rng()*17, ry: 8+rng()*10 });
+  }
+  // jump drifts: launch ramps on open snow
+  for (let i=0;i<11;i++){
+    for (let t=0;t<30;t++){
+      const a = rng()*Math.PI*2, d = 34 + Math.sqrt(rng())*210;
+      const x = Math.cos(a)*d, y = Math.sin(a)*d*(WORLD_RY/WORLD_RX);
+      if (inEllipse(x, y, LAKE)) continue;
+      if (Math.hypot(x-VILLAGE.x, y-VILLAGE.y) < 48) continue;
+      if (Math.hypot(x-SPAWN.x, y-SPAWN.y) < 16) continue;
+      let ok = true;
+      for (const j of JUMPS) if (dist2(x, y, j.x, j.y) < 34*34) { ok = false; break; }
+      if (ok){ JUMPS.push({ x, y, rx: 4.2+rng()*1.6, ry: 2.8+rng()*1.0, cd: 0 }); break; }
+    }
+  }
+  // slalom lines: 3 lines x 5 gates — north meadow, west field, south shore
+  const lines = [
+    { x: 16, y: -34, dx: 7, dy: -17, ang: Math.PI/2 },        // gates face E-W, run southward
+    { x: -84, y: -64, dx: -15, dy: 9, ang: 0.5 },
+    { x: 66, y: 96, dx: 16, dy: 6, ang: Math.PI/2 + 0.35 }
+  ];
+  for (const L of lines){
+    for (let i=0;i<5;i++){
+      const cx = L.x + L.dx*i + (rng()-0.5)*3, cy = L.y + L.dy*i + (rng()-0.5)*3;
+      const tx = Math.cos(L.ang), ty = Math.sin(L.ang), half = 3.2;
+      GATES.push({ cx, cy, x1: cx - tx*half, y1: cy - ty*half, x2: cx + tx*half, y2: cy + ty*half,
+                   nx: -ty, ny: tx, tx, ty, half, cd: 0, flash: 0 });
+    }
+  }
+  // lake cracks
+  for (let i=0;i<14;i++){
+    let x = LAKE.x + (rng()-0.5)*LAKE.rx*1.5, y = LAKE.y + (rng()-0.5)*LAKE.ry*1.5;
+    const pts = [[x, y]];
+    let a = rng()*Math.PI*2;
+    for (let k=0;k<4;k++){ a += (rng()-0.5)*1.1; x += Math.cos(a)*(5+rng()*8); y += Math.sin(a)*(3+rng()*5); pts.push([x, y]); }
+    CRACKS.push(pts);
+  }
+  // obstacles
+  const put = (type, n, clearR) => {
+    for (let i=0;i<n;i++){
+      for (let t=0;t<26;t++){
+        const a = rng()*Math.PI*2, d = 14 + Math.sqrt(rng())*(WORLD_RX-16);
+        const x = Math.cos(a)*d, y = Math.sin(a)*d*(WORLD_RY/WORLD_RX);
+        if (Math.hypot(x-SPAWN.x, y-SPAWN.y) < clearR) continue;
+        if (inEllipse(x, y, { x: LAKE.x, y: LAKE.y, rx: LAKE.rx+4, ry: LAKE.ry+4 })) continue;   // nothing stands on the ice
+        if (Math.abs(x-VILLAGE.x) < 66 && Math.abs(y-VILLAGE.y) < 62) continue;                  // village placed by hand
+        if (onStreet(x, y)) continue;
+        let ok = true;
+        for (const j of JUMPS) if (dist2(x, y, j.x, j.y) < 7.5*7.5) { ok = false; break; }
+        if (ok) for (const gt of GATES) if (dist2(x, y, gt.cx, gt.cy) < 5.5*5.5) { ok = false; break; }
+        if (ok) for (const o of objects) if (dist2(x, y, o.x, o.y) < 3.1*3.1) { ok = false; break; }
+        if (!ok) continue;
+        objects.push({ x, y, type, var:(rng()*3)|0, seed:rng()*1000, nearCd: 0 });
+        break;
+      }
+    }
+  };
+  put('pineL', 300, 11); put('pineM', 260, 11); put('pineS', 240, 10);
+  put('bare', 130, 11); put('rock', 90, 10); put('bush', 170, 10); put('pile', 120, 10);
+  // the village: chalets around a green + big tree + lamps on the street corners
+  const chaletSpots = [ [-24,-20,0], [22,-22,1], [-26,16,2], [24,14,0], [-2,-30,1], [4,28,2] ];
+  for (const [ox, oy, v] of chaletSpots)
+    objects.push({ x: VILLAGE.x+ox, y: VILLAGE.y+oy, type:'chalet', var:v, seed:rng()*1000, nearCd: 0 });
+  objects.push({ x: VILLAGE.x, y: VILLAGE.y - 2, type:'bigtree', var:0, seed:7, nearCd: 0 });
+  for (const [ox, oy] of [[-8,-8],[8,-8],[-8,8],[8,8],[-30,0],[30,0],[0,-34],[0,34]])
+    objects.push({ x: VILLAGE.x+ox, y: VILLAGE.y+oy, type:'lamp', var:0, seed:1, nearCd: 0 });
+}
+scatter();
+const drifts = [];   // decorative small drifts
+for (let i=0;i<300;i++){ const a=rng()*Math.PI*2, d=Math.sqrt(rng())*WORLD_RX; drifts.push({x:Math.cos(a)*d, y:Math.sin(a)*d*(WORLD_RY/WORLD_RX), rx:2+rng()*6, ry:1+rng()*2.5, a:0.05+rng()*0.10}); }
+
+// ---------- game state ----------
+const qp = new URLSearchParams(location.search);
+const RUN_TIME = clamp(parseFloat(qp.get('time')) || 180, 10, 3600);
+const game = {
+  t: 0, state: 'title',           // title | play | over
+  score: 0, timeLeft: RUN_TIME,
+  chain: 0, comboT: 0, bestMult: 1,
+  boost: 1,                       // 0..1 boost meter
+  cam: { x: SPAWN.x, y: SPAWN.y, viewW: 34 },
+  stats: { air: 0, near: 0, gates: 0, topSpeed: 0, crashes: 0 },
+  shake: 0
+};
+function mult(){ return 1 + Math.min(7, Math.floor(game.chain / 3)); }
+const sled = { x: SPAWN.x, y: SPAWN.y, vx: 0, vy: 0, ang: -Math.PI/2, vf: 0, angVel: 0,
+               air: 0, airTotal: 0, surf: 'packed', boostOn: false, brakeOn: false };
+let best = 0;
+try { best = parseInt(localStorage.getItem('snowmobileBest') || '0', 10) || 0; } catch(e) {}
+
+// ---------- particles, popups, tracks ----------
+const parts = [], popups = [];
+function burst(x, y, n, col, spd){
+  for (let i=0;i<n;i++){ const a = rng()*Math.PI*2, s = (0.4+rng()*0.6)*(spd||2.4);
+    parts.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s - 0.8, life: 0.7+rng()*0.5, col: col||'#ffffff', r: 0.05+rng()*0.09 }); }
+}
+function spray(x, y, n, spread, back){
+  for (let i=0;i<n;i++){ const a = back + (rng()-0.5)*spread, s = 1.5+rng()*3.2;
+    parts.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s - 0.5, life: 0.4+rng()*0.45, col: rng()<0.3?'#eef1ff':'#ffffff', r: 0.05+rng()*0.08 }); }
+}
+function popup(x, y, text, col, big){ popups.push({ x, y, text, col: col||'#fff', t: 0, big: !!big }); }
+const marks = [];   // sled track marks {x,y,ang,t}
+let markAcc = 0;
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(text, ms){
+  toastEl.textContent = text; toastEl.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=> toastEl.style.opacity = 0, ms||1500);
+}
+
+// ---------- scoring ----------
+function award(base, label, x, y, col){
+  const m = mult(), pts = Math.round(base * m);
+  game.score += pts;
+  game.chain++; game.comboT = 3.5;
+  game.bestMult = Math.max(game.bestMult, mult());
+  if (label) popup(x, y - 1.6, label + ' +' + pts + (m > 1 ? ' ×' + m : ''), col || '#ffe9a8', base >= 90);
+  return pts;
+}
+// sustained-activity scoring (carves / lake speed / street runs) pools up, then pops
+const pools = { carve: 0, lake: 0, street: 0 };
+let poolQuiet = 0;
+function poolTick(dt){
+  poolQuiet += dt;
+  for (const k of ['carve','lake','street']){
+    if (pools[k] >= 45){
+      const labels = { carve: 'POWDER CARVE', lake: 'LAKE SPEED', street: 'STREET RUN' };
+      const cols = { carve: '#cfe8ff', lake: '#aee3ff', street: '#ffd98a' };
+      award(pools[k], labels[k], sled.x, sled.y, cols[k]);
+      pools[k] = 0; poolQuiet = 0;
+    }
+  }
+  if (poolQuiet > 1.6){ for (const k in pools) pools[k] = 0; poolQuiet = 0; }
+}
+
+// ---------- audio (procedural WebAudio, Big Snowman kitchen + engine) ----------
+const AU = { ctx: null, master: null, windGain: null, ready: false, eng: null, engGain: null, engFilter: null };
+function audioInit(){
+  if (AU.ready) return;
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    const c = AU.ctx = new C();
+    AU.master = c.createGain(); AU.master.gain.value = 0.9; AU.master.connect(c.destination);
+    const sb = c.createBuffer(1, 1, 22050), ss = c.createBufferSource(); ss.buffer = sb; ss.connect(c.destination); ss.start(0);
+    const len = 2 * c.sampleRate, nbuf = c.createBuffer(1, len, c.sampleRate), nd = nbuf.getChannelData(0);
+    let last = 0; for (let i=0;i<len;i++){ const w = Math.random()*2-1; last = (last + 0.02*w)/1.02; nd[i] = last*3.2; }
+    const wind = c.createBufferSource(); wind.buffer = nbuf; wind.loop = true;
+    const wf = c.createBiquadFilter(); wf.type='lowpass'; wf.frequency.value = 420;
+    AU.windGain = c.createGain(); AU.windGain.gain.value = 0.05;
+    wind.connect(wf); wf.connect(AU.windGain); AU.windGain.connect(AU.master); wind.start();
+    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.07; lg.gain.value = 0.02;
+    lfo.connect(lg); lg.connect(AU.windGain.gain); lfo.start();
+    // engine: sawtooth whine through a lowpass, pitch follows speed
+    const eng = c.createOscillator(); eng.type = 'sawtooth'; eng.frequency.value = 52;
+    const ef = c.createBiquadFilter(); ef.type = 'lowpass'; ef.frequency.value = 320; ef.Q.value = 2.5;
+    const eg = c.createGain(); eg.gain.value = 0.0;
+    eng.connect(ef); ef.connect(eg); eg.connect(AU.master); eng.start();
+    AU.eng = eng; AU.engGain = eg; AU.engFilter = ef;
+    AU.noiseBuf = nbuf; AU.ready = true;
+  } catch(e) { /* audio is garnish */ }
+}
+addEventListener('pointerdown', () => { audioInit(); if (AU.ctx && AU.ctx.state === 'suspended') AU.ctx.resume(); }, { passive:true });
+function noiseBurst(dur, freq, vol){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime;
+  const src = c.createBufferSource(); src.buffer = AU.noiseBuf; src.playbackRate.value = 0.9 + Math.random()*0.25;
+  const f = c.createBiquadFilter(); f.type='bandpass'; f.Q.value = 0.9; f.frequency.value = freq;
+  const g = c.createGain(); g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(f); f.connect(g); g.connect(AU.master); src.start(t, Math.random()*1.5, dur + 0.1);
+}
+function tone(freq, t0, dur, type, vol, slideTo){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime + t0;
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type||'sine'; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t+dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol||0.16, t+0.015);
+  g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t+dur+0.05);
+}
+const gateChime = () => { tone(783.99, 0, 0.35, 'triangle', 0.16); tone(1174.7, 0.06, 0.45, 'sine', 0.13); };
+const airChime = () => { tone(523.25, 0, 0.4, 'sine', 0.10); tone(1046.5, 0.08, 0.6, 'sine', 0.10); };
+const thudSnd = () => { tone(160, 0, 0.22, 'sine', 0.20, 55); noiseBurst(0.18, 300, 0.15); };
+const crashSnd = () => { tone(220, 0, 0.35, 'square', 0.10, 60); noiseBurst(0.35, 700, 0.22); };
+let sprayAcc = 0;
+function spraySnd(dt, amt){
+  sprayAcc += dt * amt;
+  if (sprayAcc > 0.14){ sprayAcc = 0; noiseBurst(0.08, 1500, 0.045); }
+}
+
+// ---------- input: gptouch stick (vehicle stick) + A boost / B brake ----------
+const tc = new TouchController({ buttons: [ { id:'b', label:'B' }, { id:'a', label:'A' } ], zIndex: 1100 });
+const keys = {};
+addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (e.key.startsWith('Arrow')) e.preventDefault(); });
+addEventListener('keyup',   e => { keys[e.key.toLowerCase()] = false; });
+function readInput(){
+  let x = 0, y = 0, boost = false, brake = false;
+  const ti = tc.getInput();
+  if (ti) { x += ti.x; y += ti.y; boost = !!ti.a; brake = !!ti.b; }
+  if (keys['a'] || keys['arrowleft']) x -= 1;
+  if (keys['d'] || keys['arrowright']) x += 1;
+  if (keys['w'] || keys['arrowup']) y -= 1;
+  if (keys['s'] || keys['arrowdown']) y += 1;
+  if (keys[' '] || keys['e']) boost = true;
+  if (keys['shift'] || keys['q']) brake = true;
+  const m = Math.hypot(x, y);
+  if (m > 1) { x/=m; y/=m; }
+  return { x, y, mag: Math.min(1, m), boost, brake };
+}
+
+// ---------- update ----------
+function startGame(){
+  game.state = 'play'; game.score = 0; game.chain = 0; game.comboT = 0; game.bestMult = 1;
+  game.boost = 1; game.timeLeft = RUN_TIME; game.shake = 0;
+  game.stats = { air: 0, near: 0, gates: 0, topSpeed: 0, crashes: 0 };
+  sled.x = SPAWN.x; sled.y = SPAWN.y; sled.vx = 0; sled.vy = 0; sled.vf = 0; sled.ang = -Math.PI/2; sled.air = 0;
+  marks.length = 0; parts.length = 0; popups.length = 0;
+  for (const k in pools) pools[k] = 0;
+  for (const gt of GATES) gt.cd = 0;
+  document.getElementById('titleCard').classList.add('hidden');
+  document.getElementById('endCard').classList.add('hidden');
+  document.getElementById('hint').style.opacity = .9;
+  toast('🏔️ OPEN DRIVE — send it!', 1600);
+}
+function endGame(){
+  game.state = 'over';
+  if (game.score > best){ best = Math.floor(game.score); try { localStorage.setItem('snowmobileBest', String(best)); } catch(e) {} }
+  document.getElementById('endScore').textContent = Math.floor(game.score).toLocaleString();
+  document.getElementById('endCombo').textContent = '×' + game.bestMult;
+  document.getElementById('endSpeed').textContent = Math.round(game.stats.topSpeed * 3.6) + ' km/h';
+  document.getElementById('endAir').textContent = game.stats.air.toFixed(1) + ' s';
+  document.getElementById('endNear').textContent = game.stats.near;
+  document.getElementById('endGates').textContent = game.stats.gates;
+  document.getElementById('endBest').textContent = best.toLocaleString();
+  document.getElementById('endLine').textContent =
+    game.score >= 6000 ? 'Legend of the valley. The lake is still singing.' :
+    game.score >= 3000 ? 'Serious style. The powder remembers you.' :
+    game.score >= 1200 ? 'A proper rip around the valley.' : 'The valley is yours — go find the fast lines.';
+  setTimeout(() => document.getElementById('endCard').classList.remove('hidden'), 650);
+}
+document.getElementById('startBtn').addEventListener('click', startGame);
+document.getElementById('againBtn').addEventListener('click', startGame);
+
+function update(dt){
+  game.t += dt;
+  const playing = game.state === 'play';
+  const inp = playing ? readInput() : { x: 0, y: 0, mag: 0, boost: false, brake: false };
+  const prevX = sled.x, prevY = sled.y;
+  sled.surf = surfaceAt(sled.x, sled.y);
+  const P = SURF[sled.surf];
+  const fx = Math.cos(sled.ang), fy = Math.sin(sled.ang);
+  let vf = sled.vx*fx + sled.vy*fy;                          // signed forward speed
+  let vlx = sled.vx - vf*fx, vly = sled.vy - vf*fy;          // lateral slide vector
+  const airborne = sled.air > 0;
+
+  // --- steering: heading chases the stick direction (vehicle stick) ---
+  sled.angVel = 0;
+  if (inp.mag > 0.15 && !airborne){
+    const desired = Math.atan2(inp.y, inp.x);
+    const diff = wrapA(desired - sled.ang);
+    const turnRate = P.turn * clamp(1.12 - Math.abs(vf)*0.011, 0.5, 1);
+    const step = clamp(diff, -turnRate*dt, turnRate*dt);
+    sled.ang += step; sled.angVel = step / Math.max(dt, 0.001);
+  } else if (airborne && inp.mag > 0.15){
+    const desired = Math.atan2(inp.y, inp.x);
+    const diff = wrapA(desired - sled.ang);
+    sled.ang += clamp(diff, -1.1*dt, 1.1*dt);                // you can twist a little in the air
+  }
+  const nfx = Math.cos(sled.ang), nfy = Math.sin(sled.ang);
+  // re-decompose velocity against the (possibly new) heading
+  vf = sled.vx*nfx + sled.vy*nfy;
+  vlx = sled.vx - vf*nfx; vly = sled.vy - vf*nfy;
+
+  // --- boost / brake ---
+  sled.boostOn = playing && inp.boost && game.boost > 0.02 && inp.mag > 0.1;
+  sled.brakeOn = playing && inp.brake;
+  if (sled.boostOn) game.boost = Math.max(0, game.boost - 0.34*dt);
+  else game.boost = Math.min(1, game.boost + 0.11*dt);
+
+  // --- longitudinal: engine toward stick target, grip kills the slide ---
+  if (airborne){
+    const drag = Math.exp(-0.12*dt); sled.vx *= drag; sled.vy *= drag;
+    vf = sled.vx*nfx + sled.vy*nfy; vlx = sled.vx - vf*nfx; vly = sled.vy - vf*nfy;
+  } else {
+    const gk = Math.exp(-P.grip*dt); vlx *= gk; vly *= gk;
+    if (sled.brakeOn){
+      const dec = 17*dt;
+      vf = Math.abs(vf) <= dec ? 0 : vf - Math.sign(vf)*dec;
+      if (vf > 5) spray(sled.x - nfx*1.2, sled.y - nfy*1.2, 2, 1.2, Math.atan2(-sled.vy, -sled.vx));
+    } else {
+      const target = inp.mag * P.max * (sled.boostOn ? 1.42 : 1);
+      if (vf < target) vf = Math.min(target, vf + P.accel * (sled.boostOn ? 1.8 : 1) * dt);
+      else vf = Math.max(target, vf - P.coast*dt);
+    }
+    if (vf < -2) vf = -2;
+    sled.vx = vf*nfx + vlx; sled.vy = vf*nfy + vly;
+  }
+  sled.vf = vf;
+  const speed = Math.hypot(sled.vx, sled.vy);
+  game.stats.topSpeed = Math.max(game.stats.topSpeed, speed);
+
+  // --- integrate + world edge ---
+  sled.x += sled.vx*dt; sled.y += sled.vy*dt;
+  const ed = Math.hypot(sled.x/(WORLD_RX-2), sled.y/(WORLD_RY-2));
+  if (ed > 1){ sled.x /= ed; sled.y /= ed; sled.vx *= 0.55; sled.vy *= 0.55; }
+
+  // --- airtime ---
+  if (airborne){
+    sled.air += dt; game.stats.air += dt;
+    if (sled.air >= sled.airTotal){
+      const airT = sled.airTotal;
+      sled.air = 0;
+      burst(sled.x, sled.y, 22, '#ffffff', 3.2); thudSnd();
+      game.shake = Math.max(game.shake, 0.18);
+      award(Math.round(30 + airT*105), 'AIR ' + airT.toFixed(1) + 's', sled.x, sled.y, '#aee3ff');
+    }
+  } else if (playing){
+    for (const j of JUMPS){
+      j.cd -= dt;
+      if (j.cd <= 0 && vf > 9.5 && inEllipse(sled.x, sled.y, { x: j.x, y: j.y, rx: j.rx*0.92, ry: j.ry*0.92 })){
+        sled.airTotal = clamp(0.35 + vf*0.036, 0.5, 1.35);
+        sled.air = 0.0001; j.cd = 1.6;
+        airChime();
+        spray(sled.x, sled.y, 10, 1.4, Math.atan2(-sled.vy, -sled.vx));
+        break;
+      }
+    }
+  }
+
+  if (playing && !airborne){
+    // --- style pools: powder carves, lake speed, street runs ---
+    const carving = Math.abs(sled.angVel) > 0.55 && vf > 6;
+    if (sled.surf === 'powder' && carving){
+      pools.carve += vf * Math.abs(sled.angVel) * 1.55 * dt;
+      spray(sled.x - nfx*1.1, sled.y - nfy*1.1, 3, 1.5, Math.atan2(-sled.vy, -sled.vx));
+      spraySnd(dt, 1);
+    }
+    if (sled.surf === 'ice' && speed > 20) pools.lake += 26*dt;
+    if (sled.surf === 'packed' && onStreet(sled.x, sled.y) && speed > 14) pools.street += 16*dt;
+    poolTick(dt);
+    // powder drag spray just for moving through the deep stuff
+    if (sled.surf === 'powder' && vf > 4){
+      spray(sled.x - nfx*1.1, sled.y - nfy*1.1, 1, 1.1, Math.atan2(-sled.vy, -sled.vx));
+      spraySnd(dt, 0.6);
+    }
+    if (sled.boostOn && Math.random() < 0.5)
+      parts.push({ x: sled.x - nfx*1.6, y: sled.y - nfy*1.6, vx: -sled.vx*0.3, vy: -sled.vy*0.3, life: 0.28, col: '#ffd98a', r: 0.07 });
+
+    // --- gates ---
+    for (const gt of GATES){
+      gt.cd -= dt; gt.flash = Math.max(0, gt.flash - dt);
+      if (gt.cd > 0) continue;
+      const s0 = (prevX-gt.cx)*gt.nx + (prevY-gt.cy)*gt.ny;
+      const s1 = (sled.x-gt.cx)*gt.nx + (sled.y-gt.cy)*gt.ny;
+      if (s0*s1 < 0 && s0 !== s1){
+        const t = s0/(s0-s1), cxp = prevX + (sled.x-prevX)*t, cyp = prevY + (sled.y-prevY)*t;
+        const along = (cxp-gt.cx)*gt.tx + (cyp-gt.cy)*gt.ty;
+        if (Math.abs(along) < gt.half){
+          gt.cd = 7; gt.flash = 0.6; game.stats.gates++;
+          gateChime();
+          award(50, 'GATE', gt.cx, gt.cy, '#7dff9a');
+        }
+      }
+    }
+
+    // --- trees & rocks: near misses and crashes ---
+    for (const o of objects){
+      if (o.type === 'bush' || o.type === 'pile') continue;   // soft stuff: brush through
+      const orad = OBJ_R[o.type] || 0.5;
+      const dd = dist2(sled.x, sled.y, o.x, o.y);
+      const hitR = orad + 0.45, nearR = orad + 0.95;
+      if (dd > nearR*nearR) continue;
+      const d = Math.sqrt(dd) || 0.01, nx = (sled.x-o.x)/d, ny = (sled.y-o.y)/d;
+      if (dd < hitR*hitR){
+        sled.x = o.x + nx*hitR; sled.y = o.y + ny*hitR;
+        const vn = sled.vx*nx + sled.vy*ny;
+        if (vn < 0){ sled.vx -= vn*nx; sled.vy -= vn*ny; }
+        if (vn < -7.5){
+          game.stats.crashes++;
+          game.chain = 0; game.comboT = 0;                     // crash kills the combo
+          game.shake = Math.max(game.shake, 0.4);
+          burst(sled.x, sled.y, 26, '#ffffff', 3.6);
+          popup(sled.x, sled.y - 2, 'CRASH!', '#ff9d8a', true);
+          crashSnd();
+          sled.vx *= 0.25; sled.vy *= 0.25;
+        } else if (vn < -2){ noiseBurst(0.1, 500, 0.08); sled.vx *= 0.6; sled.vy *= 0.6; }
+      } else if (speed > 8 && game.t > (o.nearCd || 0)){
+        o.nearCd = game.t + 5; game.stats.near++;
+        tone(660 + Math.random()*120, 0, 0.12, 'sine', 0.05);
+        award(30, 'NEAR MISS', sled.x, sled.y, '#ffd98a');
+      }
+    }
+
+    // --- track marks: twin lines trailing in the snow ---
+    markAcc += dt;
+    if (speed > 2 && markAcc > 0.08){
+      markAcc = 0;
+      const px = -nfy, py = nfx;
+      marks.push({ x: sled.x + px*0.3, y: sled.y + py*0.3, ang: sled.ang, t: game.t });
+      marks.push({ x: sled.x - px*0.3, y: sled.y - py*0.3, ang: sled.ang, t: game.t });
+      if (marks.length > 6000) marks.splice(0, marks.length - 6000);
+    }
+    while (marks.length && game.t - marks[0].t > 26) marks.shift();
+  }
+
+  // --- combo decay ---
+  if (game.comboT > 0){ game.comboT -= dt; if (game.comboT <= 0) game.chain = 0; }
+
+  // --- timer ---
+  if (playing){
+    game.timeLeft -= dt;
+    if (game.timeLeft <= 0){ game.timeLeft = 0; endGame(); toast('🏁 TIME!', 1800); }
+  }
+
+  // --- particles / popups ---
+  for (let i=parts.length-1;i>=0;i--){ const p = parts[i]; p.life -= dt; if (p.life<=0){ parts.splice(i,1); continue; } p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 1.1*dt; }
+  for (let i=popups.length-1;i>=0;i--){ const p = popups[i]; p.t += dt; p.y -= dt*0.7; if (p.t > 1.6) popups.splice(i,1); }
+  game.shake = Math.max(0, game.shake - dt*1.4);
+
+  // --- camera: follow + lookahead, zoom out with speed ---
+  const wantW = game.state === 'title' ? 38 : clamp(30 + speed*0.55, 30, 52);
+  game.cam.viewW = lerp(game.cam.viewW, wantW, 1 - Math.exp(-1.8*dt));
+  const txp = sled.x + sled.vx*0.38, typ = sled.y + sled.vy*0.38;
+  game.cam.x = lerp(game.cam.x, txp, 1 - Math.exp(-4.5*dt));
+  game.cam.y = lerp(game.cam.y, typ, 1 - Math.exp(-4.5*dt));
+
+  // --- engine voice ---
+  if (AU.ready && AU.eng){
+    const target = playing || game.state === 'over' ? 46 + Math.abs(vf)*4.4 + (sled.boostOn ? 20 : 0) : 46;
+    AU.eng.frequency.setTargetAtTime(target, AU.ctx.currentTime, 0.05);
+    AU.engFilter.frequency.setTargetAtTime(280 + Math.abs(vf)*34, AU.ctx.currentTime, 0.08);
+    AU.engGain.gain.setTargetAtTime(game.state === 'title' ? 0.0 : 0.030 + Math.min(0.03, Math.abs(vf)*0.0012), AU.ctx.currentTime, 0.09);
+  }
+  updateHUD();
+}
+
+// ---------- HUD ----------
+const hudScore = document.getElementById('hudScore'), hudTime = document.getElementById('hudTime'),
+      meterBar = document.getElementById('meterBar'), meterLabel = document.getElementById('meterLabel');
+function fmtTime(s){ s = Math.max(0, Math.ceil(s)); return Math.floor(s/60) + ':' + String(s%60).padStart(2, '0'); }
+function updateHUD(){
+  const m = mult();
+  hudScore.textContent = Math.floor(game.score).toLocaleString() + (m > 1 ? '  ×' + m : '');
+  hudTime.textContent = fmtTime(game.timeLeft);
+  meterBar.style.width = (game.boost*100).toFixed(0) + '%';
+  meterLabel.textContent = sled.boostOn ? '🚀 BOOSTING!' : (game.boost < 0.25 ? 'BOOST… recharging' : 'BOOST');
+}
+
+// ---------- rendering ----------
+const flakes = [];
+for (let i=0;i<90;i++) flakes.push({ x: Math.random(), y: Math.random(), s: 0.3+Math.random()*0.8, o: Math.random()*7 });
+function render(){
+  const ppm = BW / game.cam.viewW;
+  const shX = game.shake > 0 ? (Math.random()-0.5)*game.shake*2.2 : 0;
+  const shY = game.shake > 0 ? (Math.random()-0.5)*game.shake*2.2 : 0;
+  const camX = game.cam.x + shX, camY = game.cam.y + shY;
+  const W2 = (wx) => (wx - camX)*ppm + BW/2, H2 = (wy) => (wy - camY)*ppm + BH/2;
+  const viewH = game.cam.viewW * BH / BW;
+  const inView = (x, y, m) => Math.abs(x-camX) < game.cam.viewW*0.62 + m && Math.abs(y-camY) < viewH*0.62 + m;
+  // ground
+  const pat = b.createPattern(tile, 'repeat');
+  b.save(); b.translate(-((camX*ppm) % 128 + 128) % 128, -((camY*ppm) % 128 + 128) % 128);
+  b.fillStyle = pat; b.fillRect(-128, -128, BW+256, BH+256); b.restore();
+  // powder fields: soft deep-snow blankets
+  for (const p of POWDERS){
+    if (!inView(p.x, p.y, Math.max(p.rx, p.ry))) continue;
+    b.fillStyle = PAL.drift; b.globalAlpha = 0.55;
+    b.beginPath(); b.ellipse(W2(p.x), H2(p.y), p.rx*ppm, p.ry*ppm, 0, 0, 7); b.fill();
+    b.globalAlpha = 0.22; b.fillStyle = '#eef1ff';
+    b.beginPath(); b.ellipse(W2(p.x - p.rx*0.2), H2(p.y - p.ry*0.25), p.rx*0.4*ppm, p.ry*0.36*ppm, 0, 0, 7); b.fill();
+    b.globalAlpha = 1;
+  }
+  // decorative drifts
+  for (const d of drifts){
+    if (!inView(d.x, d.y, 8)) continue;
+    if (inEllipse(d.x, d.y, LAKE)) continue;
+    b.fillStyle = PAL.drift; b.globalAlpha = d.a;
+    b.beginPath(); b.ellipse(W2(d.x), H2(d.y), d.rx*ppm, d.ry*ppm, 0, 0, 7); b.fill();
+  }
+  b.globalAlpha = 1;
+  // village streets: packed strips + plaza
+  b.fillStyle = 'rgba(230,236,255,0.45)';
+  b.fillRect(W2(VILLAGE.x-62), H2(VILLAGE.y-3.8), 124*ppm, 7.6*ppm);
+  b.fillRect(W2(VILLAGE.x-3.8), H2(VILLAGE.y-58), 7.6*ppm, 116*ppm);
+  b.beginPath(); b.ellipse(W2(VILLAGE.x), H2(VILLAGE.y), 8*ppm, 8*ppm, 0, 0, 7); b.fill();
+  b.beginPath(); b.ellipse(W2(SPAWN.x), H2(SPAWN.y), 7*ppm, 7*ppm, 0, 0, 7); b.fill();
+  // the frozen lake: snow bank rim, ice, shine, cracks
+  b.fillStyle = PAL.drift;
+  b.beginPath(); b.ellipse(W2(LAKE.x), H2(LAKE.y), (LAKE.rx+3)*ppm, (LAKE.ry+3)*ppm, 0, 0, 7); b.fill();
+  b.fillStyle = PAL.ice;
+  b.beginPath(); b.ellipse(W2(LAKE.x), H2(LAKE.y), LAKE.rx*ppm, LAKE.ry*ppm, 0, 0, 7); b.fill();
+  b.fillStyle = PAL.iceHi; b.globalAlpha = 0.5;
+  b.beginPath(); b.ellipse(W2(LAKE.x - LAKE.rx*0.25), H2(LAKE.y - LAKE.ry*0.3), LAKE.rx*0.5*ppm, LAKE.ry*0.34*ppm, -0.4, 0, 7); b.fill();
+  b.globalAlpha = 1;
+  b.strokeStyle = PAL.iceCrack; b.lineWidth = 1;
+  for (const pts of CRACKS){
+    b.beginPath();
+    pts.forEach(([x, y], i) => { i ? b.lineTo(W2(x), H2(y)) : b.moveTo(W2(x), H2(y)); });
+    b.stroke();
+  }
+  // track marks trailing in the snow
+  for (const mk of marks){
+    const age = game.t - mk.t;
+    b.save(); b.translate(W2(mk.x), H2(mk.y)); b.rotate(mk.ang);
+    b.globalAlpha = clamp(0.55 * (1 - age/26), 0, 0.55);
+    b.fillStyle = PAL.track; b.fillRect(-0.8*ppm, -0.14*ppm, 1.6*ppm, 0.28*ppm);
+    b.restore();
+  }
+  b.globalAlpha = 1;
+  // jump drift mounds
+  for (const j of JUMPS){
+    if (!inView(j.x, j.y, 6)) continue;
+    b.fillStyle = PAL.drift;
+    b.beginPath(); b.ellipse(W2(j.x), H2(j.y), j.rx*ppm, j.ry*ppm, 0, 0, 7); b.fill();
+    b.fillStyle = '#f6f8ff';
+    b.beginPath(); b.ellipse(W2(j.x), H2(j.y - j.ry*0.3), j.rx*0.62*ppm, j.ry*0.4*ppm, 0, 0, 7); b.fill();
+    b.fillStyle = '#ffd873';
+    b.beginPath(); const ax = W2(j.x), ay = H2(j.y) - (j.ry + 2.2)*ppm + Math.sin(game.t*3.4)*1.5;
+    b.moveTo(ax-2.6, ay); b.lineTo(ax+2.6, ay); b.lineTo(ax, ay+3.8); b.closePath(); b.fill();
+  }
+  // slalom gates
+  for (const gt of GATES){
+    if (!inView(gt.cx, gt.cy, 6)) continue;
+    const armed = gt.cd <= 0;
+    b.strokeStyle = gt.flash > 0 ? 'rgba(125,255,154,0.9)' : 'rgba(255,255,255,0.35)';
+    b.lineWidth = 1; b.beginPath(); b.moveTo(W2(gt.x1), H2(gt.y1)); b.lineTo(W2(gt.x2), H2(gt.y2)); b.stroke();
+    for (const [gx, gy, col] of [[gt.x1, gt.y1, '#ff5a4e'], [gt.x2, gt.y2, '#4eb8ff']]){
+      const sx = W2(gx), sy = H2(gy);
+      b.fillStyle = '#3a3550'; b.fillRect(sx-0.5, sy-2.6*ppm*0.4, 1, 2.6*ppm*0.4);
+      b.fillStyle = armed ? col : 'rgba(120,124,160,0.7)';
+      b.beginPath(); b.moveTo(sx, sy - 2.6*ppm*0.4); b.lineTo(sx + 1.7*ppm*0.55, sy - 2.1*ppm*0.4); b.lineTo(sx, sy - 1.6*ppm*0.4); b.closePath(); b.fill();
+    }
+  }
+  // ---- drawables sorted by y ----
+  const drawables = [];
+  for (const o of objects){
+    if (!inView(o.x, o.y, 6)) continue;
+    drawables.push({ y: o.y, o });
+  }
+  drawables.push({ y: sled.y, sled: true });
+  drawables.sort((p,q)=> p.y - q.y);
+  for (const d of drawables){
+    if (!d.o) continue; const o = d.o;
+    const sprArr = SHADOWSPR[o.type]; if (!sprArr) continue;
+    const spr = sprArr[o.var % sprArr.length];
+    const w = OBJ_W[o.type]*ppm, h = w * spr.height/spr.width;
+    b.save(); b.translate(W2(o.x), H2(o.y)); b.transform(1, 0.30, 1.05, -2.3, 0, 0);
+    b.globalAlpha = (o.type === 'chalet' || o.type === 'bigtree') ? 0.5 : 0.75;
+    b.drawImage(spr, -w/2, -h, w, h);
+    b.restore(); b.globalAlpha = 1;
+  }
+  for (const d of drawables){
+    if (d.o){
+      const o = d.o;
+      const x = W2(o.x), y = H2(o.y), w = OBJ_W[o.type]*ppm;
+      if (o.type === 'lamp'){
+        b.save(); b.globalCompositeOperation = 'lighter';
+        const lg = b.createRadialGradient(x, y - 1.6*ppm, 1, x, y - 1.6*ppm, 2.6*ppm);
+        lg.addColorStop(0, PAL.lampGlow + '0.22)'); lg.addColorStop(1, PAL.lampGlow + '0)');
+        b.fillStyle = lg; b.beginPath(); b.arc(x, y - 1.6*ppm, 2.6*ppm, 0, 7); b.fill(); b.restore();
+        b.drawImage(SPR.lamp, x-w/2, y - w*(SPR.lamp.height/SPR.lamp.width), w, w*(SPR.lamp.height/SPR.lamp.width));
+      } else if (Array.isArray(SPR[o.type])){
+        const spr = SPR[o.type][o.var % SPR[o.type].length], h = w*spr.height/spr.width;
+        b.drawImage(spr, x-w/2, y-h, w, h);
+        if (o.type === 'chalet') drawBulbs(x-w/2, y-h, w, h, spr.width, spr.height, CHALET_BULBS, o.seed);
+        else if (o.type === 'bigtree') drawBulbs(x-w/2, y-h, w, h, spr.width, spr.height, TREE_BULBS, o.seed);
+      } else {
+        const spr = SPR[o.type], h = w*spr.height/spr.width;
+        b.drawImage(spr, x-w/2, y-h, w, h);
+      }
+    } else if (d.sled){
+      const x = W2(sled.x), y = H2(sled.y);
+      const z = sled.air > 0 ? Math.sin(Math.PI * clamp(sled.air / sled.airTotal, 0, 1)) : 0;
+      // ground shadow (stays behind when airborne)
+      b.fillStyle = PAL.shadow; b.globalAlpha = 0.5 - z*0.22;
+      b.beginPath(); b.ellipse(x + SHDX*z*2*ppm*0.3, y + 1 + SHDY*z*ppm*0.3, 1.5*ppm, 0.55*ppm, 0, 0, 7); b.fill();
+      b.globalAlpha = 1;
+      // boost streaks
+      if (sled.boostOn){
+        b.strokeStyle = 'rgba(255,255,255,0.65)'; b.lineWidth = 1;
+        const bx = Math.cos(sled.ang), by = Math.sin(sled.ang);
+        for (let i=-1;i<=1;i++){
+          const px = -by*i*0.7, py = bx*i*0.7;
+          b.beginPath(); b.moveTo(W2(sled.x + px - bx*1.8), H2(sled.y + py - by*1.8));
+          b.lineTo(W2(sled.x + px - bx*3.1), H2(sled.y + py - by*3.1)); b.stroke();
+        }
+      }
+      const w = 3.1*ppm*(1 + z*0.38), h = w * (30/56);   // sprite is 56px wide = 3.1 m
+      b.save(); b.translate(x, y - z*1.5*ppm); b.rotate(sled.ang);
+      b.drawImage(SLEDSPR, -w/2, -h/2, w, h);
+      b.restore();
+    }
+  }
+  // particles
+  for (const p of parts){
+    b.globalAlpha = clamp(p.life*1.8, 0, 1); b.fillStyle = p.col;
+    b.fillRect(W2(p.x) - p.r*ppm, H2(p.y) - p.r*ppm, p.r*ppm*2, p.r*ppm*2);
+  }
+  b.globalAlpha = 1;
+  // falling snow (screen space)
+  b.fillStyle = 'rgba(255,255,255,0.85)';
+  for (const f of flakes){
+    const fx = ((f.x + game.t*0.008*f.s) % 1) * BW, fy = ((f.y + game.t*0.03*f.s) % 1) * BH;
+    b.fillRect(fx, fy, f.s > 0.75 ? 2 : 1, f.s > 0.75 ? 2 : 1);
+  }
+  // blit
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, VW, VH);
+  ctx.drawImage(buf, 0, 0, VW, VH);
+  // popups + AIR! in SCREEN space (buffer fonts turn to mush at speed zoom)
+  const sppm = VW / game.cam.viewW;
+  const S2X = (wx) => (wx - camX)*sppm + VW/2, S2Y = (wy) => (wy - camY)*sppm + VH/2;
+  ctx.textAlign = 'center';
+  if (sled.air > 0){
+    ctx.font = '900 ' + Math.round(21 * (VW/390)) + 'px ui-rounded, "Trebuchet MS", sans-serif';
+    ctx.fillStyle = '#aee3ff'; ctx.strokeStyle = 'rgba(40,42,90,0.85)'; ctx.lineWidth = 4;
+    const ax = S2X(sled.x), ay = S2Y(sled.y) - 34 * (VW/390);
+    ctx.strokeText('AIR!', ax, ay); ctx.fillText('AIR!', ax, ay);
+  }
+  for (const p of popups){
+    const a = p.t < 0.15 ? p.t/0.15 : clamp(1 - (p.t-0.9)/0.7, 0, 1);
+    ctx.globalAlpha = a;
+    ctx.font = '900 ' + Math.round((p.big ? 25 : 18) * (VW/390)) + 'px ui-rounded, "Trebuchet MS", sans-serif';
+    ctx.fillStyle = p.col;
+    ctx.strokeStyle = 'rgba(40,42,90,0.85)'; ctx.lineWidth = 4;
+    const tx = S2X(p.x), ty = S2Y(p.y);
+    ctx.strokeText(p.text, tx, ty); ctx.fillText(p.text, tx, ty);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ---------- main loop ----------
+let lastT = performance.now();
+function frame(now){
+  const dt = Math.min(0.033, (now - lastT)/1000 || 0.016);
+  lastT = now;
+  update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+updateHUD();
+
+// QA / debug hook (same pattern as the rest of the suite)
+window.__SLED__ = { game, sled, surfaceAt, GATES, JUMPS, POWDERS, LAKE, VILLAGE, objects, marks };
+</script>
+</body>
+</html>
