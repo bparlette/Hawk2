@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Present Drop — down the chimney</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#8f96c8;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;image-rendering:pixelated;image-rendering:crisp-edges;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;text-shadow:0 2px 0 rgba(60,60,120,.55),0 0 12px rgba(80,80,160,.6);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;}
+  .chip{background:rgba(38,40,92,.55);border:2px solid rgba(255,255,255,.35);border-radius:14px;padding:5px 11px;font-weight:800;font-size:17px;letter-spacing:.3px;backdrop-filter:blur(2px);}
+  .chip small{display:block;font-size:10px;font-weight:700;opacity:.85;letter-spacing:1.2px;}
+  #hudMeter{left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));width:min(88vw,430px);text-align:center;}
+  #meterLabel{font-size:15px;font-weight:800;margin-bottom:5px;}
+  #meterBarWrap{height:14px;border-radius:8px;background:rgba(30,32,80,.55);border:2px solid rgba(255,255,255,.4);overflow:hidden;}
+  #meterBar{height:100%;width:100%;border-radius:6px;background:linear-gradient(90deg,#ffd98a,#ff9d5c);transition:width .2s linear;}
+  #toast{top:22%;left:50%;transform:translateX(-50%);font-size:30px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
+  #hint{bottom:calc(64px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:13px;font-weight:700;opacity:.9;text-align:center;width:92vw;}
+  #musicBtn:not(.playing){animation:musicPulse 1.6s ease-in-out infinite;}
+  @keyframes musicPulse{0%,100%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 0 rgba(255,217,138,.55);}50%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 10px rgba(255,217,138,0);}}
+  .card{position:fixed;inset:0;z-index:1250;display:flex;align-items:center;justify-content:center;background:rgba(24,26,64,.45);}
+  .card .panel{background:rgba(38,40,92,.88);border:3px solid rgba(255,255,255,.5);border-radius:22px;padding:26px 30px;text-align:center;color:#fff;max-width:min(88vw,430px);box-shadow:0 12px 44px rgba(10,10,40,.5);}
+  .card h1{margin:0 0 6px;font-size:34px;letter-spacing:.5px;text-shadow:0 3px 0 rgba(60,60,120,.6);}
+  .card p{margin:6px 0;font-size:15px;font-weight:700;line-height:1.45;opacity:.95;}
+  .card .big{font-size:21px;}
+  .card button{margin-top:14px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;color:#fff;font-family:inherit;font-size:19px;font-weight:800;letter-spacing:.4px;padding:12px 30px;border-radius:999px;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);}
+  .card .stat{display:flex;justify-content:space-between;gap:18px;font-size:16px;font-weight:800;padding:3px 2px;}
+  .card .stat span:last-child{color:#ffd98a;}
+  .hidden{display:none !important;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="hudTop">
+  <div class="chip"><small>PRESENTS LEFT</small><span id="hudPresents">🎁 20</span></div>
+  <div class="chip" style="text-align:right"><small>HOUSES SERVED</small><span id="hudHouses">🏠 0</span></div>
+</div>
+<div class="hud" id="hudMeter">
+  <div id="meterLabel">🌙 night 1:30 · wind → calm</div>
+  <div id="meterBarWrap"><div id="meterBar"></div></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="hint">stick flies the sleigh · <b>A</b> drops a present · <b>B</b> burst — lead the chimney, mind the wind!</div>
+<button id="musicBtn" data-snowmusic-ui onclick="SnowMusic.toggle()" aria-label="toggle music" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 64px);left:50%;transform:translateX(-50%);z-index:1300;padding:10px 20px;border-radius:999px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;font-size:16px;font-weight:800;letter-spacing:.4px;color:#fff;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);">🎵 MUSIC: OFF</button>
+
+<div class="card" id="titleCard">
+  <div class="panel">
+    <h1>🎁 PRESENT DROP</h1>
+    <p class="big">Christmas Eve, and the village below is waiting.</p>
+    <p>Fly the sleigh over the rooftops and drop presents <b>down the chimneys</b>. Presents keep your speed — lead the chimney, and watch the wind drift your drops.</p>
+    <p>🏠 chimney +300 · roof +60 · streaks stack up!<br>20 presents · one short night. Don't waste a single one.</p>
+    <button id="startBtn">🛷 START THE ROUNDS</button>
+  </div>
+</div>
+
+<div class="card hidden" id="endCard">
+  <div class="panel">
+    <h1 id="endTitle">🌙 NIGHT'S DONE</h1>
+    <div class="stat"><span>Score</span><span id="endScore">0</span></div>
+    <div class="stat"><span>Chimneys hit</span><span id="endChimneys">0</span></div>
+    <div class="stat"><span>Houses served</span><span id="endHouses">0</span></div>
+    <div class="stat"><span>Best streak</span><span id="endStreak">×0</span></div>
+    <div class="stat"><span>Best score</span><span id="endBest">0</span></div>
+    <p id="endLine">The village sleeps happy.</p>
+    <button id="againBtn">🛷 FLY AGAIN</button>
+  </div>
+</div>
+
+<script src="music.js"></script>
+<script>SnowMusic.attach();</script>
+<script>
+  (function(){
+    var btn = document.getElementById('musicBtn');
+    function sync(){
+      var on = !!(window.SnowMusic && SnowMusic.isPlaying());
+      btn.textContent = on ? '🔊 MUSIC: ON' : '🎵 MUSIC: OFF';
+      btn.classList.toggle('playing', on);
+    }
+    btn.addEventListener('click', function(){ setTimeout(sync, 80); });
+    setInterval(sync, 600); sync();
+  })();
+</script>
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ---------- guards: no double-tap zoom / gestures ----------
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive:false });
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
+
+// ---------- canvas: low internal resolution, chunky pixels ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const buf = document.createElement('canvas');
+const b = buf.getContext('2d');
+let VW = 0, VH = 0;
+let BW = 0, BH = 0;
+function resize(){
+  VW = innerWidth; VH = innerHeight;
+  cv.width = VW; cv.height = VH;
+  const scale = Math.max(2, Math.round(VW / 150));
+  BW = Math.ceil(VW / scale); BH = Math.ceil(VH / scale);
+  buf.width = BW; buf.height = BH;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- utils ----------
+const clamp = (v,a,c) => v<a?a:(v>c?c:v);
+const lerp = (a,c,t) => a+(c-a)*t;
+function mulberry32(seed){ let t = seed>>>0; return function(){ t+=0x6D2B79F5; let r=Math.imul(t^t>>>15,1|t); r^=r+Math.imul(r^r>>>7,61|r); return ((r^r>>>14)>>>0)/4294967296; }; }
+const rng = mulberry32(20261224);
+
+// ---------- palette (lavender-blue dusk, from Big Snowman) ----------
+const PAL = {
+  snowA:'#c3c6e8', snowB:'#b7bbdf', snowC:'#cfd2ef', drift:'#d8dbf4',
+  shadow:'rgba(96,102,166,0.42)',
+  pineDark:'#3d4a63', pineMid:'#55688a', pineSnow:'#e8ecff', trunk:'#4a3b47',
+  lampGlow:'rgba(255,196,92,', charCoat:'#d84f4f', charHat:'#e8762c',
+  skyTop:'#565e9e', skyMid:'#8f96c8', skyLow:'#c3a9d4'
+};
+
+// ---------- sprites (procedural, drawn once — Big Snowman factory) ----------
+function mkSprite(w,h,fn){ const c=document.createElement('canvas'); c.width=w; c.height=h; fn(c.getContext('2d'),w,h); return c; }
+function pineSprite(s, snowy){
+  return mkSprite(24*s, 30*s, (g) => {
+    const R = mulberry32(s*77 + (snowy?5:9));
+    g.fillStyle = PAL.trunk; g.fillRect(11*s, 26*s, 2*s, 4*s);
+    for (let tier=0; tier<5; tier++){
+      const ty = 26*s - tier*5*s, wdt = (11 - tier*1.7)*s;
+      g.fillStyle = tier%2 ? PAL.pineMid : PAL.pineDark;
+      g.beginPath(); g.moveTo(12*s-wdt/2, ty); g.lineTo(12*s+wdt/2, ty); g.lineTo(12*s, ty-6.5*s); g.closePath(); g.fill();
+      if (snowy){ g.fillStyle = PAL.pineSnow; const n = 3+(R()*4|0);
+        for (let i=0;i<n;i++){ const px = 12*s + (R()-0.5)*wdt*0.8, py = ty - R()*3*s; g.fillRect(px, py, (1.6+R()*2)*s, 1.1*s); } }
+    }
+    g.fillStyle = PAL.pineSnow; g.fillRect(11*s, 0, 2*s, 2.4*s);
+  });
+}
+const BULB_COLS = ['#ff5a4e','#ffd23e','#57d977','#4eb8ff','#ff9ff3','#ffb35c'];
+const CHALET_BULBS = [];
+for (let i=0;i<=10;i++){ const t=i/10; CHALET_BULBS.push({ x: 8+80*t, y: 54 + Math.sin(t*Math.PI)*7, c: BULB_COLS[i % BULB_COLS.length] }); }
+function chaletSprite(v){
+  return mkSprite(96, 84, (g) => {
+    g.fillStyle = '#6b4630'; g.fillRect(16, 46, 64, 38);
+    g.fillStyle = 'rgba(0,0,0,0.18)'; for (let y=53; y<84; y+=7) g.fillRect(16, y, 64, 1);
+    g.fillStyle = '#54382a'; g.fillRect(16,46,4,38); g.fillRect(76,46,4,38);
+    g.fillStyle = '#7a5138'; g.beginPath(); g.moveTo(26,48); g.lineTo(48,24); g.lineTo(70,48); g.closePath(); g.fill();
+    g.fillStyle = '#503a2c'; g.beginPath(); g.moveTo(2,52); g.lineTo(48,6); g.lineTo(94,52); g.lineTo(84,52); g.lineTo(48,16); g.lineTo(12,52); g.closePath(); g.fill();
+    g.fillStyle = '#eef1ff'; g.beginPath(); g.moveTo(10,44); g.lineTo(48,6); g.lineTo(86,44); g.lineTo(76,44); g.lineTo(48,15); g.lineTo(20,44); g.closePath(); g.fill();
+    g.fillStyle = '#c9cdea'; g.fillRect(20, 42, 56, 3);
+    const cx = v === 1 ? 24 : 64;
+    g.fillStyle = '#787d99'; g.fillRect(cx, 8, 10, 22); g.fillStyle = '#eef1ff'; g.fillRect(cx-1, 6, 12, 4);
+    const win = (x, y) => { g.fillStyle = '#8a5a20'; g.fillRect(x-1, y-1, 12, 14); g.fillStyle = '#ffd98a'; g.fillRect(x, y, 10, 12);
+      g.fillStyle = '#fff3c4'; g.fillRect(x+2, y+2, 3, 4); g.fillStyle = '#8a5a20'; g.fillRect(x+4, y, 2, 12); g.fillRect(x, y+5, 10, 2); };
+    win(24, 60); win(62, 60); win(43, 32);
+    g.fillStyle = '#4e3427'; g.fillRect(43, 64, 11, 20);
+    g.fillStyle = '#2e7d4f'; g.beginPath(); g.arc(48.5, 70, 3.2, 0, 7); g.fill();
+    g.fillStyle = '#d84f4f'; g.beginPath(); g.arc(48.5, 70, 1.2, 0, 7); g.fill();
+    g.strokeStyle = 'rgba(30,30,50,0.7)'; g.lineWidth = 1; g.beginPath();
+    CHALET_BULBS.forEach((bl, i) => { i ? g.lineTo(bl.x, bl.y) : g.moveTo(bl.x, bl.y); }); g.stroke();
+    for (const bl of CHALET_BULBS){ g.fillStyle = bl.c; g.globalAlpha = 0.45; g.fillRect(bl.x-1, bl.y, 2, 3); }
+    g.globalAlpha = 1;
+  });
+}
+const SPR = {
+  pineS: pineSprite(1,true), pineM: pineSprite(2,true), pineL: pineSprite(3,true),
+  chalet: [chaletSprite(0), chaletSprite(1), chaletSprite(2)],
+  lamp: mkSprite(6,16,(g)=>{ g.fillStyle='#3a3550'; g.fillRect(2,5,2,11); g.fillStyle='#ffd98a'; g.fillRect(1,1,4,5); g.fillStyle='#fff3c4'; g.fillRect(2,2,2,3); g.fillStyle='#2c2844'; g.fillRect(0,0,6,1.4); })
+};
+function drawBulbs(sx, sy, w, h, sw, sh, bulbs, seed, t){
+  for (let i=0;i<bulbs.length;i++){
+    const bl = bulbs[i], tw = 0.5 + 0.5*Math.sin(t*2.3 + seed + i*1.71);
+    b.globalAlpha = 0.15 + 0.85*tw; b.fillStyle = bl.c;
+    b.fillRect(sx + bl.x/sw*w - 1, sy + bl.y/sh*h - 1, 2.2, 2.2);
+  }
+  b.globalAlpha = 1;
+}
+// dithered snow tile (sky-to-ground sparkle + ground)
+const tile = mkSprite(128,128,(g)=>{
+  g.fillStyle = PAL.snowA; g.fillRect(0,0,128,128);
+  const R = mulberry32(42);
+  for (let i=0;i<2600;i++){ g.fillStyle = R()<0.5?PAL.snowB:PAL.snowC; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+  for (let i=0;i<46;i++){ g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+});
+
+// ---------- audio (procedural WebAudio, Big Snowman kitchen) ----------
+const AU = { ctx: null, master: null, windGain: null, noiseBuf: null, ready: false };
+function audioInit(){
+  if (AU.ready) return;
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    const c = AU.ctx = new C();
+    AU.master = c.createGain(); AU.master.gain.value = 0.9; AU.master.connect(c.destination);
+    const sb = c.createBuffer(1, 1, 22050), ss = c.createBufferSource(); ss.buffer = sb; ss.connect(c.destination); ss.start(0);
+    const len = 2 * c.sampleRate, nbuf = c.createBuffer(1, len, c.sampleRate), nd = nbuf.getChannelData(0);
+    let last = 0; for (let i=0;i<len;i++){ const w = Math.random()*2-1; last = (last + 0.02*w)/1.02; nd[i] = last*3.2; }
+    const wind = c.createBufferSource(); wind.buffer = nbuf; wind.loop = true;
+    const wf = c.createBiquadFilter(); wf.type='lowpass'; wf.frequency.value = 420;
+    AU.windGain = c.createGain(); AU.windGain.gain.value = 0.045;
+    wind.connect(wf); wf.connect(AU.windGain); AU.windGain.connect(AU.master); wind.start();
+    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.07; lg.gain.value = 0.018;
+    lfo.connect(lg); lg.connect(AU.windGain.gain); lfo.start();
+    AU.noiseBuf = nbuf; AU.ready = true;
+  } catch(e) { /* audio is garnish */ }
+}
+addEventListener('pointerdown', () => { audioInit(); if (AU.ctx && AU.ctx.state === 'suspended') AU.ctx.resume(); }, { passive:true });
+function tone(freq, t0, dur, type, vol, slideTo){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime + t0;
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type||'sine'; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(28, slideTo), t+dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol||0.16, t+0.015);
+  g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t+dur+0.05);
+}
+function noiseHit(dur, vol, freq){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime;
+  const src = c.createBufferSource(); src.buffer = AU.noiseBuf; src.playbackRate.value = 0.8 + Math.random()*0.3;
+  const f = c.createBiquadFilter(); f.type='bandpass'; f.Q.value = 0.8; f.frequency.value = freq||500;
+  const g = c.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  src.connect(f); f.connect(g); g.connect(AU.master); src.start(t, Math.random()*1.4, dur+0.05);
+}
+const sndDrop  = () => tone(880, 0, 0.34, 'sine', 0.10, 240);                       // falling whistle
+const sndChime = () => { tone(523.25, 0, 0.5, 'triangle', 0.20); tone(783.99, 0.07, 0.65, 'sine', 0.16); tone(1046.5, 0.15, 0.7, 'sine', 0.12); };
+const sndRoof  = () => { tone(340, 0, 0.10, 'square', 0.07, 210); noiseHit(0.08, 0.10, 900); };
+const sndThud  = () => { tone(150, 0, 0.18, 'sine', 0.16, 55); noiseHit(0.14, 0.13, 320); };
+const sndBurst = () => noiseHit(0.30, 0.16, 1400);
+
+// ---------- input: gptouch stick + A/B, keyboard ----------
+const tc = new TouchController({ buttons: [ { id:'a', label:'A' }, { id:'b', label:'B' } ], zIndex: 1100 });
+const keys = {};
+addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (e.key.startsWith('Arrow') || e.key === ' ') e.preventDefault(); });
+addEventListener('keyup',   e => { keys[e.key.toLowerCase()] = false; });
+function readInput(){
+  let x = 0, y = 0, aP = false, bP = false;
+  const ti = tc.getInput();
+  if (ti) { x += ti.x; y += ti.y; aP = !!ti.aPressed; bP = !!ti.bPressed; }
+  if (keys['a'] || keys['arrowleft']) x -= 1;
+  if (keys['d'] || keys['arrowright']) x += 1;
+  if (keys['w'] || keys['arrowup']) y -= 1;
+  if (keys['s'] || keys['arrowdown']) y += 1;
+  if (keys[' '] && !keys._sp) { aP = true; keys._sp = true; }
+  if (!keys[' ']) keys._sp = false;
+  if ((keys['shift'] || keys['x']) && !keys._sh) { bP = true; keys._sh = true; }
+  if (!keys['shift'] && !keys['x']) keys._sh = false;
+  const m = Math.hypot(x, y);
+  if (m > 1) { x/=m; y/=m; }
+  return { x, y, aP, bP };
+}
+
+// ---------- world: an endless dusk village street ----------
+const HOUSE_W = 4.6, HOUSE_H = HOUSE_W * 84/96;         // chalet sprite aspect
+const CHIM_TOP = HOUSE_H * (1 - 6/84);                  // chimney mouth height (m)
+const ROOF_PEAK = HOUSE_H * (1 - 8/84), ROOF_EAVE = HOUSE_H * (1 - 44/84);
+const houses = [];   // {x, v, chimX, served, seed}
+const decors = [];   // {x, type, var} pines & lamps between houses
+let nextHouseX = 16;
+function chimOffsetX(v){ return ((v === 1 ? 29 : 69)/96 - 0.5) * HOUSE_W; }
+function genAhead(uptoX){
+  while (nextHouseX < uptoX){
+    const v = (rng()*3)|0;
+    houses.push({ x: nextHouseX, v, chimX: nextHouseX + chimOffsetX(v), served: false, seed: rng()*1000 });
+    // dressing in the gap before the next house
+    const gap = 11 + rng()*8;
+    const nDec = 2 + (rng()*3|0);
+    for (let i=0;i<nDec;i++){
+      const dx = nextHouseX + HOUSE_W/2 + 1.5 + rng()*(gap - 3);
+      const r = rng();
+      decors.push({ x: dx, type: r < 0.62 ? 'pine' : (r < 0.85 ? 'pineS' : 'lamp'), var: (rng()*3)|0 });
+    }
+    nextHouseX += HOUSE_W + gap;
+  }
+  // prune far behind
+  while (houses.length && houses[0].x < uptoX - 260) houses.shift();
+  while (decors.length && decors[0].x < uptoX - 260) decors.shift();
+}
+function roofYAt(h, px){
+  const t = clamp(Math.abs(px - h.x) / (HOUSE_W/2), 0, 1);
+  return lerp(ROOF_PEAK, ROOF_EAVE, t);
+}
+
+// ---------- game state ----------
+const NIGHT_LEN = 90, SACK = 20;
+const game = {
+  state: 'title',           // title | play | end
+  t: 0, night: NIGHT_LEN, score: 0,
+  presentsLeft: SACK, chimneys: 0, servedCount: 0,
+  streak: 0, bestStreak: 0, best: +(localStorage.getItem('pdBest') || 0),
+  wind: 0, dropCd: 0, endT: 0
+};
+const sleigh = { x: 0, y: 9.5, vx: 7, vy: 0, burst: 0, burstCd: 0, tilt: 0 };
+const drops = [];    // falling presents {x,y,vx,vy,rot,vr}
+const parts = [];    // particles {x,y,vx,vy,life,col,r,heart}
+const popups = [];   // {x,y,text,col,t,big}
+const smokes = [];   // chimney smoke {x,y,t,life,r,heart}
+function burstP(x, y, n, col, spd, heart){
+  for (let i=0;i<n;i++){ const a = rng()*Math.PI*2, s = (0.4+rng()*0.6)*(spd||2.4);
+    parts.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s + 0.6, life: 0.7+rng()*0.5, col: col||'#ffffff', r: 0.06+rng()*0.09, heart: !!heart }); }
+}
+function popup(x, y, text, col, big){ popups.push({ x, y, text, col: col||'#fff', t: 0, big: !!big }); }
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(text, ms){
+  toastEl.textContent = text; toastEl.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=> toastEl.style.opacity = 0, ms||1500);
+}
+function resetRun(){
+  game.state = 'play'; game.t = 0; game.night = NIGHT_LEN; game.score = 0;
+  game.presentsLeft = SACK; game.chimneys = 0; game.servedCount = 0;
+  game.streak = 0; game.bestStreak = 0; game.dropCd = 0; game.endT = 0;
+  sleigh.x = 0; sleigh.y = 9.5; sleigh.vx = 7; sleigh.vy = 0; sleigh.burst = 0; sleigh.burstCd = 0;
+  drops.length = 0; parts.length = 0; popups.length = 0; smokes.length = 0;
+  houses.length = 0; decors.length = 0; nextHouseX = 16; genAhead(120);
+  for (const h of houses) h.served = false;
+  document.getElementById('titleCard').classList.add('hidden');
+  document.getElementById('endCard').classList.add('hidden');
+  document.getElementById('hint').style.opacity = .9;
+}
+function endRun(){
+  game.state = 'end';
+  game.best = Math.max(game.best, game.score);
+  localStorage.setItem('pdBest', game.best);
+  document.getElementById('endScore').textContent = game.score;
+  document.getElementById('endChimneys').textContent = game.chimneys;
+  document.getElementById('endHouses').textContent = game.servedCount;
+  document.getElementById('endStreak').textContent = '×' + game.bestStreak;
+  document.getElementById('endBest').textContent = game.best;
+  document.getElementById('endLine').textContent =
+    game.chimneys >= 12 ? 'Every stocking in the village is FULL. Legendary Eve! 🎄' :
+    game.chimneys >= 7  ? 'The village sleeps happy — lovely rounds, pilot.' :
+    game.chimneys >= 3  ? 'A decent Eve! The wind took a few. Same time next year?' :
+                          'Mostly roof-thuds tonight… the reindeer saw nothing.';
+  document.getElementById('endCard').classList.remove('hidden');
+  document.getElementById('hint').style.opacity = 0;
+}
+document.getElementById('startBtn').addEventListener('click', () => { audioInit(); resetRun(); });
+document.getElementById('againBtn').addEventListener('click', () => { audioInit(); resetRun(); });
+
+// ---------- update ----------
+function dropPresent(){
+  if (game.presentsLeft <= 0 || game.dropCd > 0) return;
+  game.presentsLeft--; game.dropCd = 0.32;
+  drops.push({ x: sleigh.x + 0.3, y: sleigh.y - 0.55, vx: sleigh.vx, vy: sleigh.vy - 0.4, rot: 0, vr: (rng()-0.5)*2.4, prevY: sleigh.y - 0.55 });
+  sndDrop();
+}
+function resolveDrop(p){
+  // chimney? (crossing the chimney mouth this step)
+  for (const h of houses){
+    if (Math.abs(p.x - h.chimX) < 0.62 && p.prevY > CHIM_TOP && p.y <= CHIM_TOP + 0.1){
+      const first = !h.served;
+      h.served = true;
+      game.chimneys++; game.streak++;
+      game.bestStreak = Math.max(game.bestStreak, game.streak);
+      if (first) game.servedCount++;
+      const pts = (first ? 300 : 120) + (game.streak - 1) * 25;
+      game.score += pts;
+      burstP(h.chimX, CHIM_TOP + 0.4, 12, '#ff8fb3', 2.0, true);
+      burstP(h.chimX, CHIM_TOP + 0.4, 8, '#ffd98a', 2.2, false);
+      for (let i=0;i<4;i++) smokes.push({ x: h.chimX + (rng()-0.5)*0.2, y: CHIM_TOP + 0.3, t: -i*0.12, life: 1.6, r: 0.16, heart: true });
+      popup(h.chimX, CHIM_TOP + 1.3, (first ? 'DOWN THE CHIMNEY! +' : 'CHIMNEY AGAIN! +') + pts, '#ffe9a8', true);
+      if (game.streak >= 3) popup(h.chimX, CHIM_TOP + 2.3, '🔥 STREAK ×' + game.streak, '#ffb35c', false);
+      sndChime();
+      return true;
+    }
+  }
+  // roof?
+  for (const h of houses){
+    if (Math.abs(p.x - h.x) < HOUSE_W/2 && p.y <= roofYAt(h, p.x) && p.y > 0.4){
+      game.score += 60; game.streak = 0;
+      burstP(p.x, p.y + 0.2, 7, '#ffffff', 1.6, false);
+      popup(p.x, p.y + 1.0, 'ON THE ROOF +60', '#cfe8ff', false);
+      sndRoof();
+      return true;
+    }
+  }
+  // snow?
+  if (p.y <= 0.16){
+    game.streak = 0;
+    burstP(p.x, 0.3, 10, '#eef1ff', 1.8, false);
+    popup(p.x, 1.1, 'INTO THE SNOW', '#aeb6e4', false);
+    sndThud();
+    return true;
+  }
+  return false;
+}
+function update(dt){
+  game.t += dt;
+  // wind: slow layered gusts, -2.6..+2.6 m/s
+  game.wind = Math.sin(game.t*0.33)*1.7 + Math.sin(game.t*0.117 + 1.7)*1.1;
+  if (game.state !== 'play'){
+    // gentle attract drift behind the cards
+    sleigh.x += 2.2*dt; sleigh.y = 9.5 + Math.sin(game.t*0.8)*0.5;
+    genAhead(sleigh.x + 140);
+    updateAmbient(dt);
+    return;
+  }
+  const inp = readInput();
+  game.night -= dt;
+  if (game.dropCd > 0) game.dropCd -= dt;
+  if (sleigh.burstCd > 0) sleigh.burstCd -= dt;
+  // --- sleigh flight ---
+  const targetV = clamp(7 + inp.x * 4.2, 2.8, 11.5) + (sleigh.burst > 0 ? 5.5 : 0);
+  sleigh.vx = lerp(sleigh.vx, targetV, 1 - Math.exp(-2.2*dt));
+  sleigh.vy = lerp(sleigh.vy, -inp.y * 5.2, 1 - Math.exp(-6*dt));   // stick up = climb
+  sleigh.x += sleigh.vx * dt;
+  sleigh.y = clamp(sleigh.y + sleigh.vy * dt + Math.sin(game.t*2.1)*0.12*dt, 3.1, 15.5);
+  sleigh.tilt = lerp(sleigh.tilt, clamp(-sleigh.vy*0.045, -0.3, 0.3), 1 - Math.exp(-8*dt));
+  if (sleigh.burst > 0){
+    sleigh.burst -= dt;
+    if (Math.random() < 0.7) parts.push({ x: sleigh.x - 1.6, y: sleigh.y - 0.2 + (rng()-0.5)*0.4, vx: -sleigh.vx*0.4, vy: (rng()-0.5)*0.5, life: 0.45, col: '#ffd98a', r: 0.05+rng()*0.06, heart: false });
+  }
+  if (inp.bP && sleigh.burstCd <= 0 && sleigh.burst <= 0){
+    sleigh.burst = 0.85; sleigh.burstCd = 2.6; sndBurst();
+    popup(sleigh.x + 2, sleigh.y + 1.4, '💨 BURST!', '#ffd98a', false);
+  }
+  if (inp.aP) dropPresent();
+  // --- presents ---
+  for (let i=drops.length-1;i>=0;i--){
+    const p = drops[i];
+    p.prevY = p.y;
+    p.vy -= 9.8 * dt;
+    p.vx += (game.wind - p.vx) * 0.55 * dt;      // the air drags the drop toward the wind
+    p.x += p.vx * dt; p.y += p.vy * dt; p.rot += p.vr * dt;
+    if (resolveDrop(p)) drops.splice(i,1);
+    else if (p.y < -2 || p.x < sleigh.x - 60) drops.splice(i,1);
+  }
+  genAhead(sleigh.x + 140);
+  updateAmbient(dt);
+  // --- end of the night ---
+  if (game.night <= 0 || (game.presentsLeft <= 0 && drops.length === 0)){
+    game.endT += dt;
+    if (game.endT > 0.9) endRun();
+  } else game.endT = 0;
+  // --- HUD ---
+  document.getElementById('hudPresents').textContent = '🎁 ' + game.presentsLeft;
+  document.getElementById('hudHouses').textContent = '🏠 ' + game.servedCount + (game.streak > 1 ? '  🔥×' + game.streak : '');
+  const mm = Math.max(0, Math.ceil(game.night));
+  const wdir = game.wind > 0.35 ? '→' : (game.wind < -0.35 ? '←' : '·');
+  const wtxt = Math.abs(game.wind) < 0.35 ? 'calm' : (Math.abs(game.wind) < 1.6 ? 'breeze' : 'gusting');
+  document.getElementById('meterLabel').textContent = '🌙 night ' + ((mm/60)|0) + ':' + String(mm%60).padStart(2,'0') + ' · wind ' + wdir + ' ' + wtxt + ' · score ' + game.score;
+  document.getElementById('meterBar').style.width = clamp(game.night / NIGHT_LEN * 100, 0, 100) + '%';
+}
+// ambient: chimney smoke, particles, popups (runs in every state)
+let smokeAcc = 0;
+function updateAmbient(dt){
+  smokeAcc += dt;
+  if (smokeAcc > 0.3){
+    smokeAcc = 0;
+    const near = houses.filter(h => Math.abs(h.x - sleigh.x) < 40);
+    if (near.length){
+      const h = near[(Math.random()*near.length)|0];
+      smokes.push({ x: h.chimX + (rng()-0.5)*0.1, y: CHIM_TOP + 0.25, t: 0, life: 3.4 + rng()*1.2, r: 0.15, heart: false });
+      if (smokes.length > 90) smokes.splice(0, smokes.length - 90);
+    }
+  }
+  for (let i=smokes.length-1;i>=0;i--){ const s = smokes[i]; s.t += dt;
+    if (s.t > s.life){ smokes.splice(i,1); continue; }
+    if (s.t > 0){ s.y += 0.55*dt; s.x += game.wind*0.25*dt; s.r += 0.13*dt; } }
+  for (let i=parts.length-1;i>=0;i--){ const p = parts[i]; p.life -= dt; if (p.life<=0){ parts.splice(i,1); continue; } p.x += p.vx*dt; p.y += p.vy*dt; p.vy -= 1.2*dt; }
+  for (let i=popups.length-1;i>=0;i--){ const p = popups[i]; p.t += dt; p.y += dt*0.8; if (p.t > 1.5) popups.splice(i,1); }
+}
+
+// ---------- rendering (side view) ----------
+const VIEW_H = 24;                       // metres of sky on screen (portrait phones are tall — frame by height, or the village shrinks to a sliver)
+const stars = [];
+for (let i=0;i<110;i++) stars.push({ x: Math.random(), y: Math.random()*0.62, s: Math.random()<0.24 ? 2 : 1, tw: Math.random()*7 });
+const flakes = [];
+for (let i=0;i<80;i++) flakes.push({ x: Math.random(), y: Math.random(), s: 0.3+Math.random()*0.8, o: Math.random()*7 });
+function heartPath(x, y, r){
+  b.beginPath();
+  b.moveTo(x, y + r*0.9);
+  b.bezierCurveTo(x - r*1.25, y - r*0.15, x - r*0.62, y - r*1.05, x, y - r*0.38);
+  b.bezierCurveTo(x + r*0.62, y - r*1.05, x + r*1.25, y - r*0.15, x, y + r*0.9);
+  b.closePath();
+}
+function drawPresent(x, y, s, rot){
+  b.save(); b.translate(x, y); b.rotate(rot);
+  b.fillStyle = '#c22f3d'; b.fillRect(-s*0.5, -s*0.42, s, s*0.84);
+  b.fillStyle = '#a32424'; b.fillRect(-s*0.58, -s*0.52, s*1.16, s*0.2);
+  b.fillStyle = '#ffd23e'; b.fillRect(-s*0.09, -s*0.52, s*0.18, s*0.94);
+  b.fillRect(-s*0.58, -s*0.09, s*1.16, s*0.16);
+  b.restore();
+}
+function drawSleigh(sx, sy, ppm){
+  const s = ppm;   // 1 metre = s px
+  b.save(); b.translate(sx, sy); b.rotate(sleigh.tilt);
+  // long dusk shadow of the sleigh is skipped (it's airborne) — runners:
+  b.fillStyle = '#7a4a28';
+  b.fillRect(-1.55*s, 0.52*s, 3.1*s, 0.13*s);                                   // runner bar
+  b.beginPath(); b.moveTo(1.35*s, 0.52*s); b.quadraticCurveTo(1.85*s, 0.5*s, 1.8*s, 0.08*s); b.lineTo(1.62*s, 0.08*s); b.quadraticCurveTo(1.66*s, 0.34*s, 1.3*s, 0.36*s); b.closePath(); b.fill(); // curled tip
+  b.fillRect(-1.2*s, 0.28*s, 0.14*s, 0.26*s); b.fillRect(0.9*s, 0.28*s, 0.14*s, 0.26*s); // struts
+  // body
+  b.fillStyle = '#a32424'; b.beginPath();
+  b.moveTo(-1.5*s, 0.3*s); b.lineTo(1.45*s, 0.3*s); b.lineTo(1.2*s, -0.28*s); b.lineTo(-1.25*s, -0.28*s); b.closePath(); b.fill();
+  b.fillStyle = '#cf4040'; b.fillRect(-1.5*s, -0.38*s, 2.95*s, 0.13*s);          // rail
+  b.fillStyle = '#ffd98a'; b.fillRect(-1.5*s, -0.27*s, 2.95*s, 0.05*s);          // gold trim
+  // sack of presents at the back (shrinks as the sack empties)
+  const fill = game.state === 'play' ? game.presentsLeft / SACK : 1;
+  drawPresent(-1.05*s, -0.62*s, 0.52*s*(0.6+0.4*fill), 0.15);
+  drawPresent(-0.55*s, -0.68*s, 0.44*s*(0.6+0.4*fill), -0.2);
+  // the pilot: Big Snowman's kid in the red coat + orange hat
+  b.fillStyle = PAL.charCoat; b.fillRect(-0.18*s, -0.95*s, 0.5*s, 0.55*s);       // coat
+  b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0.07*s, -1.08*s, 0.17*s, 0, 7); b.fill(); // face
+  b.fillStyle = PAL.charHat; b.fillRect(-0.11*s, -1.3*s, 0.36*s, 0.14*s);        // hat
+  b.fillStyle = '#fff'; b.beginPath(); b.arc(0.07*s, -1.33*s, 0.06*s, 0, 7); b.fill();    // pompom
+  b.strokeStyle = PAL.charCoat; b.lineWidth = 0.11*s;                            // arm to the reins
+  b.beginPath(); b.moveTo(0.28*s, -0.8*s); b.lineTo(0.95*s, -0.55*s); b.stroke();
+  // reins forward + a hint of reindeer nose-glow ahead
+  b.strokeStyle = 'rgba(40,30,40,0.55)'; b.lineWidth = 1;
+  b.beginPath(); b.moveTo(0.95*s, -0.55*s); b.lineTo(2.6*s, -0.42*s); b.stroke();
+  b.save(); b.globalCompositeOperation = 'lighter';
+  const tw = 0.55 + 0.45*Math.sin(game.t*5.2);
+  const gg = b.createRadialGradient(2.75*s, -0.4*s, 0.5, 2.75*s, -0.4*s, 0.55*s);
+  gg.addColorStop(0, 'rgba(255,90,70,' + (0.75*tw) + ')'); gg.addColorStop(1, 'rgba(255,90,70,0)');
+  b.fillStyle = gg; b.beginPath(); b.arc(2.75*s, -0.4*s, 0.55*s, 0, 7); b.fill();
+  b.restore();
+  b.restore();
+}
+function render(){
+  const ppm = BH / VIEW_H;
+  const groundPx = BH - Math.max(9, BH*0.055);          // snow surface line (internal px)
+  const camX = sleigh.x;
+  const W2 = (wx) => (wx - camX)*ppm + BW*0.26;
+  const H2 = (wy) => groundPx - wy*ppm;
+  // --- sky: dusk gradient bands ---
+  const skyH = groundPx;
+  const grad = b.createLinearGradient(0, 0, 0, skyH);
+  grad.addColorStop(0, PAL.skyTop); grad.addColorStop(0.55, PAL.skyMid); grad.addColorStop(1, PAL.skyLow);
+  b.fillStyle = grad; b.fillRect(0, 0, BW, skyH);
+  // stars (parallax-lite: drift slowly against the flight)
+  b.fillStyle = '#ffffff';
+  for (const st of stars){
+    const sx = ((st.x*BW - camX*ppm*0.12) % BW + BW) % BW, sy = st.y*skyH;
+    b.globalAlpha = 0.35 + 0.55*(0.5 + 0.5*Math.sin(game.t*1.7 + st.tw));
+    b.fillRect(sx, sy, st.s, st.s);
+  }
+  b.globalAlpha = 1;
+  // moon
+  const mx = BW*0.82, my = BH*0.13;
+  b.fillStyle = '#fdf6d8'; b.beginPath(); b.arc(mx, my, 6.5, 0, 7); b.fill();
+  b.fillStyle = PAL.skyTop; b.beginPath(); b.arc(mx + 3.4, my - 1.6, 5.4, 0, 7); b.fill();
+  // far pine ridge silhouette
+  b.fillStyle = 'rgba(70,80,130,0.5)';
+  for (let i=0;i<26;i++){
+    const fx = ((i*37.7 - camX*0.55) % (BW+60) + BW+60) % (BW+60) - 30;
+    const fh = 12 + ((i*53)%17);
+    b.beginPath(); b.moveTo(fx - 8, groundPx); b.lineTo(fx, groundPx - fh); b.lineTo(fx + 8, groundPx); b.closePath(); b.fill();
+  }
+  // --- ground snow ---
+  const pat = b.createPattern(tile, 'repeat');
+  b.save(); b.translate(-((camX*ppm) % 128 + 128) % 128, 0);
+  b.fillStyle = pat; b.fillRect(-128, groundPx, BW + 256, BH - groundPx + 128); b.restore();
+  b.fillStyle = 'rgba(255,255,255,0.5)'; b.fillRect(0, groundPx, BW, 1.4);
+  // packed street strip in front of the houses
+  b.fillStyle = 'rgba(146,152,205,0.4)'; b.fillRect(0, groundPx + (BH-groundPx)*0.42, BW, Math.max(2, (BH-groundPx)*0.3));
+  // lamp glow pools on the street
+  for (const d of decors){
+    if (d.type !== 'lamp') continue;
+    const sx = W2(d.x); if (sx < -30 || sx > BW + 30) continue;
+    b.save(); b.globalCompositeOperation = 'lighter';
+    const tw = 0.7 + 0.3*Math.sin(game.t*2.2 + d.x);
+    const lg = b.createRadialGradient(sx, groundPx + 2, 1, sx, groundPx + 2, 3.4*ppm);
+    lg.addColorStop(0, PAL.lampGlow + (0.30*tw) + ')'); lg.addColorStop(1, PAL.lampGlow + '0)');
+    b.fillStyle = lg; b.beginPath(); b.ellipse(sx, groundPx + 2, 3.4*ppm, 1.1*ppm, 0, 0, 7); b.fill();
+    b.restore();
+  }
+  // --- houses, dressing, smoke (back-to-front by type, all at street level) ---
+  for (const d of decors){
+    const sx = W2(d.x); if (sx < -40 || sx > BW + 40) continue;
+    if (d.type === 'lamp'){
+      const w = 0.8*ppm, h = w * SPR.lamp.height/SPR.lamp.width;
+      b.drawImage(SPR.lamp, sx - w/2, groundPx - h + 1, w, h);
+    } else {
+      const spr = d.type === 'pineS' ? SPR.pineS : (d.var === 2 ? SPR.pineL : SPR.pineM);
+      const w = (d.type === 'pineS' ? 2.2 : (d.var === 2 ? 5.2 : 3.6)) * ppm, h = w * spr.height/spr.width;
+      // long dusk shadow
+      b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(sx - h*0.32, groundPx + 1.5, w*0.42, 1.6, 0, 0, 7); b.fill();
+      b.drawImage(spr, sx - w/2, groundPx - h + 1, w, h);
+    }
+  }
+  for (const h of houses){
+    const sx = W2(h.x); if (sx < -70 || sx > BW + 70) continue;
+    const spr = SPR.chalet[h.v], w = HOUSE_W*ppm, hh = w * spr.height/spr.width;
+    const topY = groundPx - hh + 1;
+    b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(sx - hh*0.3, groundPx + 1.5, w*0.44, 1.8, 0, 0, 7); b.fill();
+    b.drawImage(spr, sx - w/2, topY, w, hh);
+    drawBulbs(sx - w/2, topY, w, hh, spr.width, spr.height, CHALET_BULBS, h.seed, game.t);
+    if (h.served){
+      // a golden star over served houses + warmer windows
+      const stw = 0.6 + 0.4*Math.sin(game.t*3 + h.seed);
+      b.save(); b.globalCompositeOperation = 'lighter'; b.globalAlpha = 0.5*stw;
+      const sg = b.createRadialGradient(sx, topY + 4, 0.5, sx, topY + 4, 2.2*ppm);
+      sg.addColorStop(0, 'rgba(255,217,138,0.8)'); sg.addColorStop(1, 'rgba(255,217,138,0)');
+      b.fillStyle = sg; b.beginPath(); b.arc(sx, topY + 4, 2.2*ppm, 0, 7); b.fill(); b.restore();
+      b.fillStyle = '#ffd94e';
+      b.beginPath();
+      const cxp = sx, cyp = topY + 4, r = Math.max(2, 0.32*ppm);
+      for (let i=0;i<8;i++){ const a = i*Math.PI/4 - Math.PI/2, rr = i%2 ? r*0.45 : r;
+        const px = cxp + Math.cos(a)*rr, py = cyp + Math.sin(a)*rr; i ? b.lineTo(px,py) : b.moveTo(px,py); }
+      b.closePath(); b.fill();
+    }
+  }
+  // chimney smoke (+ hearts over freshly served chimneys)
+  for (const s of smokes){
+    if (s.t < 0) continue;
+    const sx = W2(s.x), sy = H2(s.y); if (sx < -20 || sx > BW + 20) continue;
+    const fade = 1 - s.t/s.life;
+    if (s.heart){
+      b.globalAlpha = fade; b.fillStyle = '#ff8fb3';
+      heartPath(sx, sy, Math.max(1.6, s.r*ppm*0.55)); b.fill();
+    } else {
+      b.globalAlpha = 0.34*fade; b.fillStyle = '#e8ecff';
+      b.beginPath(); b.arc(sx, sy, Math.max(1, s.r*ppm), 0, 7); b.fill();
+    }
+  }
+  b.globalAlpha = 1;
+  // --- falling presents + a faint aim trail of sparkles ---
+  for (const p of drops){
+    const sx = W2(p.x), sy = H2(p.y); if (sx < -20 || sx > BW + 20) continue;
+    b.globalAlpha = 0.35; b.fillStyle = '#fff';
+    b.fillRect(sx - 0.5, sy - 0.55*ppm, 1, 1.6);
+    b.globalAlpha = 1;
+    drawPresent(sx, sy, Math.max(2.4, 0.52*ppm), p.rot);
+  }
+  // --- particles & popups ---
+  for (const p of parts){
+    const sx = W2(p.x), sy = H2(p.y);
+    if (p.heart){ b.fillStyle = p.col; heartPath(sx, sy, Math.max(1.4, p.r*ppm*0.6)); b.fill(); }
+    else { b.fillStyle = p.col; b.fillRect(sx, sy, Math.max(1, p.r*ppm), Math.max(1, p.r*ppm)); }
+  }
+  b.textAlign = 'center';
+  for (const p of popups){
+    const sx = W2(p.x), sy = H2(p.y);
+    b.globalAlpha = clamp(1.6 - p.t, 0, 1);
+    b.font = '900 ' + (p.big ? 8.5 : 6.5) + 'px ui-rounded, "Trebuchet MS", sans-serif';
+    b.fillStyle = p.col; b.fillText(p.text, sx, sy);
+  }
+  b.globalAlpha = 1;
+  // --- the sleigh ---
+  drawSleigh(W2(sleigh.x), H2(sleigh.y), ppm);
+  // --- falling snow over everything ---
+  b.fillStyle = '#ffffff';
+  for (const f of flakes){
+    const sx = ((f.x*BW + game.t*7*f.s - camX*ppm*0.85) % BW + BW) % BW;
+    const sy = (f.y*BH + game.t*11*f.s) % BH;
+    b.globalAlpha = 0.5 + 0.4*Math.sin(game.t + f.o);
+    b.fillRect(sx, sy, f.s < 0.62 ? 1 : 2, f.s < 0.62 ? 1 : 2);
+  }
+  b.globalAlpha = 1;
+  // blit
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = PAL.skyTop; ctx.fillRect(0, 0, VW, VH);
+  ctx.drawImage(buf, 0, 0, BW, BH, 0, 0, VW, VH);
+}
+
+// ---------- main loop ----------
+let last = performance.now();
+function frame(now){
+  const dt = Math.min(0.05, (now - last)/1000 || 0.016);
+  last = now;
+  update(dt);
+  render();
+  requestAnimationFrame(frame);
+}
+genAhead(160);
+requestAnimationFrame(frame);
+
+// ---------- debug/QA hook (observation only) ----------
+window.__PD__ = {
+  game, sleigh, drops, houses,
+  wind: () => game.wind,
+  roofYAt,
+  constants: { CHIM_TOP, HOUSE_W, NIGHT_LEN, SACK }
+};
+</script>
+</body>
+</html>
