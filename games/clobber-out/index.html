@@ -2527,6 +2527,7 @@
       this.zIndex = options.zIndex || 1000;
       this.enabled = false;
       this.vector = { x: 0, y: 0 };
+      this._peak = { x: 0, y: 0 }; // strongest stick excursion since last getInput()
       this._buttons = {};
       this._defs = (options.buttons && options.buttons.length ? options.buttons : [
         { id: 'a', label: 'A' },
@@ -2608,6 +2609,7 @@
         }
         if (e.clientX < window.innerWidth / 2 && this._activeStickId === null && !b) {
           this._activeStickId = e.pointerId;
+          this._peak = { x: 0, y: 0 };
           this._stickOrigin = { x: e.clientX, y: e.clientY };
           base.style.left = e.clientX + 'px'; base.style.top = e.clientY + 'px'; base.style.display = 'block';
           knob.style.left = e.clientX + 'px'; knob.style.top = e.clientY + 'px'; knob.style.display = 'block';
@@ -2620,6 +2622,11 @@
         const dy = e.clientY - this._stickOrigin.y;
         const v = gpStickVector(dx, dy, this.maxRadius, this.deadzone);
         this.vector.x = v.x; this.vector.y = v.y;
+        // Latch the peak excursion: a flick shorter than one frame (down,
+        // out, up between two polls) must still register on the next
+        // getInput() instead of vanishing when the vector snaps back to 0.
+        if (Math.abs(v.x) > Math.abs(this._peak.x)) this._peak.x = v.x;
+        if (Math.abs(v.y) > Math.abs(this._peak.y)) this._peak.y = v.y;
         const c = gpClampStick(dx, dy, this.maxRadius);
         const dist = Math.hypot(dx, dy) || 1e-9;
         knob.style.left = (this._stickOrigin.x + (dx / dist) * c.mag * this.maxRadius) + 'px';
@@ -2654,7 +2661,11 @@
       document.addEventListener('gesturechange', this._onGesture, { passive: false });
     }
     getInput() {
-      const out = { x: this.vector.x, y: this.vector.y };
+      const out = {
+        x: Math.abs(this._peak.x) > Math.abs(this.vector.x) ? this._peak.x : this.vector.x,
+        y: Math.abs(this._peak.y) > Math.abs(this.vector.y) ? this._peak.y : this.vector.y,
+      };
+      this._peak = { x: 0, y: 0 };
       for (const id in this._buttons) {
         const b = this._buttons[id];
         out[id] = b.held;
@@ -2669,10 +2680,15 @@
 
   // Cherie's mapping: stick side = dodge, stick back (down) = block,
   // A = left head, B = right head, down+A/B = body shots, A+B = star.
+  // Button ORDER matters: the controller lays defs out right-to-left
+  // (defs[0] is the rightmost button), so 'b' goes first — on screen the
+  // LEFT button is A (left punch) and the RIGHT button is B (right punch).
+  // Punch side matches the button's physical side; A-right/B-left felt
+  // mirrored in play ("still wrong controls", Dec 2).
   let touchCtl = null;
   try {
     touchCtl = new GPTouchController({
-      buttons: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }],
+      buttons: [{ id: 'b', label: 'B' }, { id: 'a', label: 'A' }],
       zIndex: 1000,
     });
   } catch (e) { touchCtl = null; }
