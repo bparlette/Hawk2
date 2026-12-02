@@ -264,7 +264,8 @@
     spawnT: { walrus: 0, bear: 0, mammoth: 6 },
     tick: 0,
     invuln: 0,
-    hint: '', hintT: 0,
+    hint: '', hintT: 0, hintShown: false,
+    pushT: 0, pushBlock: null,
     bg: null
   };
   const HOME_START = { c: 5, r: ROWS - 2 };
@@ -372,6 +373,8 @@
     });
     buildBackground(def);
     state.celebration = null;
+    state.hintShown = false;
+    state.pushT = 0; state.pushBlock = null;
     computeBridge();
     rebuildFusion();
     updateHud();
@@ -600,31 +603,94 @@
           sliding: false, dx: 0, dy: 0,
           thaw: ANIMAL_TYPES[a.type].thaw, placed: false, bob: Math.random() * 6
         });
+        // never entomb the hunter: if the fresh block covers him (an animal
+        // that froze while standing on his cell), he scrambles clear
+        const nb = state.blocks[state.blocks.length - 1];
+        if (p.x < nb.x + nb.wc * TILE - 2 && p.x + TILE > nb.x + 2 &&
+            p.y < nb.y + nb.hc * TILE - 2 && p.y + TILE > nb.y + 2) escapeHero();
         state.score += 50;
         SFX.freeze();
         addParticles(bc * TILE + a.wc * TILE / 2, br * TILE + a.hc * TILE / 2, '#aef4ff', 16, 80);
+        if (!state.hintShown) {
+          state.hintShown = true;
+          showHint('PUSH INTO IT — OR TAP B — TO SEND IT SLIDING! 🧊', 2.8);
+        }
         updateHud();
         return;
       }
     }
   }
 
-  function doKick() {
-    if (state.mode !== 'play' || !state.player) return;
-    initAudio();
+  // The hunter scrambles to the nearest clear cell (used when a fresh ice
+  // block spawns on top of him — without this he is wedged until it thaws).
+  function escapeHero() {
     const p = state.player;
-    const d = DIRS[p.dir];
-    const fc = Math.round(p.x / TILE) + d.dx;
-    const fr = Math.round(p.y / TILE) + d.dy;
-    for (const b of state.blocks) {
-      if (b.placed || b.sliding) continue;
-      if (fc >= b.c && fc < b.c + b.wc && fr >= b.r && fr < b.r + b.hc) {
-        b.sliding = true; b.dx = d.dx; b.dy = d.dy;
-        SFX.kick();
-        addParticles(b.x + b.wc * TILE / 2, b.y + b.hc * TILE / 2, '#dff8ff', 8, 50);
+    const pc = Math.round(p.x / TILE), pr = Math.round(p.y / TILE);
+    for (let rad = 1; rad <= 3; rad++) {
+      for (let r = pr - rad; r <= pr + rad; r++) for (let c = pc - rad; c <= pc + rad; c++) {
+        if (Math.max(Math.abs(c - pc), Math.abs(r - pr)) !== rad) continue;
+        const nx = c * TILE, ny = r * TILE;
+        if (nx < 0 || ny < 0 || nx > W - TILE || ny > H - TILE) continue;
+        if (!boxWalkable(nx, ny, TILE, TILE, heroWalkable)) continue;
+        if (state.blocks.some(b => nx < b.x + b.wc * TILE - 2 && nx + TILE > b.x + 2 && ny < b.y + b.hc * TILE - 2 && ny + TILE > b.y + 2)) continue;
+        p.x = nx; p.y = ny;
+        addParticles(p.x + TILE / 2, p.y + TILE / 2, '#ffffff', 10, 60);
         return;
       }
     }
+  }
+
+  // Which block should a kick/push move? Real thumbs are never cell-perfect,
+  // so: (1) a generous zone one cell ahead in the facing direction (widened
+  // sideways), scoring the block most in front; (2) failing that, any loose
+  // block the hunter is physically touching, kicked away from him.
+  function kickTarget(preferDir) {
+    const p = state.player;
+    const dirName = preferDir || p.dir;
+    const d = DIRS[dirName];
+    let zx, zy, zw, zh;
+    if (d.dx > 0) { zx = p.x + TILE - 8; zw = TILE + 12; zy = p.y - 12; zh = TILE + 24; }
+    else if (d.dx < 0) { zx = p.x - TILE - 4; zw = TILE + 12; zy = p.y - 12; zh = TILE + 24; }
+    else if (d.dy > 0) { zy = p.y + TILE - 8; zh = TILE + 12; zx = p.x - 12; zw = TILE + 24; }
+    else { zy = p.y - TILE - 4; zh = TILE + 12; zx = p.x - 12; zw = TILE + 24; }
+    let best = null, bestScore = -1;
+    for (const b of state.blocks) {
+      if (b.placed || b.sliding) continue;
+      const ox = Math.min(zx + zw, b.x + b.wc * TILE) - Math.max(zx, b.x);
+      const oy = Math.min(zy + zh, b.y + b.hc * TILE) - Math.max(zy, b.y);
+      if (ox <= 0 || oy <= 0) continue;
+      const along = d.dx !== 0 ? ox : oy;
+      const score = along * 100 + ox * oy;
+      if (score > bestScore) { bestScore = score; best = { b, dir: dirName }; }
+    }
+    if (best) return best;
+    const ex = p.x - 7, ey = p.y - 7, ew = TILE + 14, eh = TILE + 14;
+    for (const b of state.blocks) {
+      if (b.placed || b.sliding) continue;
+      const ox = Math.min(ex + ew, b.x + b.wc * TILE) - Math.max(ex, b.x);
+      const oy = Math.min(ey + eh, b.y + b.hc * TILE) - Math.max(ey, b.y);
+      if (ox <= 2 || oy <= 2) continue;
+      const dx = (b.x + b.wc * TILE / 2) - (p.x + TILE / 2);
+      const dy = (b.y + b.hc * TILE / 2) - (p.y + TILE / 2);
+      const dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+      return { b, dir };
+    }
+    return null;
+  }
+
+  function launchBlock(b, dir) {
+    const d = DIRS[dir];
+    b.sliding = true; b.dx = d.dx; b.dy = d.dy;
+    b.pushShake = false;
+    SFX.kick();
+    addParticles(b.x + b.wc * TILE / 2, b.y + b.hc * TILE / 2, '#dff8ff', 8, 50);
+  }
+
+  function doKick() {
+    if (state.mode !== 'play' || !state.player) return;
+    initAudio();
+    const t = kickTarget();
+    if (t) launchBlock(t.b, t.dir);
   }
 
   // ============ Damage: a knock into open water is a splash ============
@@ -824,6 +890,7 @@
   }
 
   function updateBlocks(dt) {
+    for (const b of state.blocks) if (b !== state.pushBlock) b.pushShake = false;
     for (let i = state.blocks.length - 1; i >= 0; i--) {
       const b = state.blocks[i];
       if (b.sliding) {
@@ -955,7 +1022,22 @@
       p.dir = moveDir;
       p.moving = moveBox(p, moveDir, dt, heroWalkable);
       p.anim += dt * 9;
-    } else p.moving = false;
+      // PUSH: leaning on a loose block sends it sliding (Kickle rules).
+      // Touch players push far more often than they find the B button, and
+      // walking into a block used to do nothing at all.
+      if (!p.moving) {
+        const t = kickTarget(moveDir);
+        if (t && t.dir === moveDir) {
+          if (state.pushBlock === t.b) state.pushT += dt;
+          else { state.pushBlock = t.b; state.pushT = 0; }
+          t.b.pushShake = state.pushT > 0.07;
+          if (state.pushT >= 0.22) {
+            launchBlock(t.b, moveDir);
+            state.pushT = 0; state.pushBlock = null;
+          }
+        } else { state.pushT = 0; state.pushBlock = null; }
+      } else { state.pushT = 0; state.pushBlock = null; }
+    } else { p.moving = false; state.pushT = 0; state.pushBlock = null; }
 
     // reached the far shore?
     const pc = Math.floor((p.x + TILE / 2) / TILE), pr = Math.floor((p.y + TILE / 2) / TILE);
@@ -1273,7 +1355,7 @@
     const wpx = b.wc * TILE, hpx = b.hc * TILE;
     let x = b.x, y = b.y;
     if (b.placed) y += blockBobY(b);
-    if (!b.placed && !b.sliding && b.thaw < 2.5) x += Math.sin(state.tick * 32) * 1.1;
+    if (!b.placed && !b.sliding && (b.thaw < 2.5 || b.pushShake)) x += Math.sin(state.tick * 32) * 1.1;
     // shadow / water shadow
     ctx.fillStyle = b.placed ? 'rgba(3,30,70,0.4)' : 'rgba(90,130,190,0.35)';
     ellipse(ctx, x + wpx / 2, y + hpx - 2, wpx / 2 - 1, 4.5);
