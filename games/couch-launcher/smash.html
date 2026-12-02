@@ -515,17 +515,24 @@
         if (statePromise) { try { buf = await statePromise; } catch {} }
         setTimeout(() => {
           if (s.emu !== emu) return;
+          s.stateBuf = buf;
           if (buf && buf.length > 100 && emu.gameManager && typeof emu.gameManager.loadState === 'function') {
             try { emu.gameManager.loadState(buf); } catch {}
           }
           const bar2 = s.el.querySelector('.ejs_menu_bar');
           if (bar2) bar2.classList.add('ejs_menu_bar_hidden');
-          s.ready = true;
           if (asStandby) {
-            // Freeze standby game cleanly on frame 1 in RAM (0% active CPU/GPU until smash!)
+            // Give RetroArch 400ms to apply & render the saved Level-1 frame before freezing standby in RAM!
             try { if (typeof emu.setVolume === 'function') emu.setVolume(0); } catch {}
-            try { if (typeof emu.pause === 'function') emu.pause(true); } catch {}
+            setTimeout(() => {
+              if (s.emu !== emu) return;
+              s.ready = true;
+              if (activeKey !== key) {
+                try { if (typeof emu.pause === 'function') emu.pause(true); } catch {}
+              }
+            }, 400);
           } else {
+            s.ready = true;
             try { if (typeof emu.setVolume === 'function') emu.setVolume(soundOn ? 0.85 : 0); } catch {}
             document.getElementById('splash').classList.add('hidden');
             // Now that Game #1 is live, silently pre-boot Game #2 behind the scenes!
@@ -536,7 +543,7 @@
               }
             }, 1400);
           }
-        }, 240);
+        }, 300);
       });
     }
 
@@ -588,6 +595,9 @@
         CouchControls.resetAudioUnlock();
         try { if (nextSlot.emu.setVolume) nextSlot.emu.setVolume(soundOn ? 0.85 : 0); } catch {}
         try { if (nextSlot.emu.play) nextSlot.emu.play(); } catch {}
+        if (nextSlot.stateBuf && nextSlot.stateBuf.length > 100 && nextSlot.emu.gameManager && typeof nextSlot.emu.gameManager.loadState === 'function') {
+          try { nextSlot.emu.gameManager.loadState(nextSlot.stateBuf); } catch {}
+        }
         CouchControls.autoResumeEmulator();
 
         // After explosion clears, tear down old game & silently pre-load the following game behind the scenes!
