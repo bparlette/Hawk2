@@ -56,8 +56,9 @@
      [LIGHT]  golden-hour grade, day->dusk drift, light pools
      [POWER]  nitro / shield / rapid / magnet pickups, boost pads
      [EVENTS] roadblocks, boss truck, combo + near-miss scoring
-     [GUNNER] at 60 s: 30 s in-the-bed gun view facing out the back
-              at the trailing pack, then back.
+     [GUNNER] the view alternates every 30 s, all run: 30 s top-down,
+              then 30 s in-the-bed gun view facing out the back at the
+              trailing pack, then back again.
               Hospital Escape ambulance-chase rig adapted to 2D (see
               the [GUNNER] block below drawGunner for what was borrowed).
    ============================================================ */
@@ -495,11 +496,13 @@ let enemies=[], bullets=[], ebullets=[], booms=[], parts=[], wrecks=[],
     pickups=[], barrels=[], pads=[], floaters=[];
 let barrelTimer = 3, puTimer = 5, spawnAcc = 0, firstPU = true;
 let nextPadDist = 110, nextBlockDist = 320, nextBossDist = 600;
-/* [GUNNER] over-the-shoulder bed-gun event state: at 60 s of run time the
-   camera swings behind the truck gun for 30 s, then swings back to the
-   top-down twin-stick view. One cycle per run. Same world, same state —
-   only the camera/render mode and the control scheme change. */
-const gun = { phase:'off', t:0, blend:0, left:0, done:false,
+/* [GUNNER] over-the-shoulder bed-gun view state: the view ALTERNATES
+   every 30 s for the whole run — 30 s top-down, swing (0.5 s), 30 s
+   behind the truck gun, swing back, repeat. gun.left counts down the
+   current phase (in 'off' it is the seconds until the next swing-in).
+   Same world, same state — only the camera/render mode and the
+   control scheme change. */
+const gun = { phase:'off', t:0, blend:0, left:30, done:false,
               ax:0.5, ay:0.45, flash:0, bannerT:0 };
 let gunFx = []; // screen-space tracers {x1,y1,x2,y2,t}
 
@@ -515,7 +518,7 @@ function reset(){
   player.boostT = 0; player.flashT = 0; player.turnSm = 0;
   barrelTimer = 2.5; puTimer = 4.5; spawnAcc = 0; firstPU = true;
   nextPadDist = 110; nextBlockDist = 320; nextBossDist = 600;
-  gun.phase='off'; gun.t=0; gun.blend=0; gun.left=0; gun.done=false;
+  gun.phase='off'; gun.t=0; gun.blend=0; gun.left=30; gun.done=false;
   gun.ax=0.5; gun.ay=0.45; gun.flash=0; gun.bannerT=0; gunFx=[];
 }
 function startGame(){
@@ -663,17 +666,19 @@ function applyPickup(p){
 /* ---------------- update ---------------- */
 function update(dt){
   game.t += dt;
-  // [GUNNER] event state machine: 60 s in -> swing (0.5 s) -> 30 s on the
-  // bed gun -> swing back. One cycle per run (gun.done latches).
-  if (!gun.done && gun.phase==='off' && game.t>=60 && !player.dead){
-    gun.phase='in'; gun.t=0; stickUp(drive); stickUp(aim);
+  // [GUNNER] view state machine: continuous 30 s alternation, all run —
+  // top-down ('off'; gun.left = seconds to the swing-in) -> swing in
+  // (0.5 s) -> 30 s on the bed gun ('on') -> swing back -> repeat.
+  if (gun.phase==='off' && !player.dead){
+    gun.left-=dt;
+    if (gun.left<=0){ gun.phase='in'; gun.t=0; stickUp(drive); stickUp(aim); }
   }
   if (gun.phase==='in'){ gun.t+=dt; const u=Math.min(1,gun.t/0.5); gun.blend=u*u*(3-2*u);
     if (gun.t>=0.5){ gun.phase='on'; gun.left=30; gun.bannerT=1.4; } }
   else if (gun.phase==='on'){ gun.left-=dt; if (gun.bannerT>0) gun.bannerT-=dt;
     if (gun.left<=0){ gun.phase='out'; gun.t=0; stickUp(drive); stickUp(aim); } }
   else if (gun.phase==='out'){ gun.t+=dt; const u=Math.min(1,gun.t/0.5); gun.blend=1-u*u*(3-2*u);
-    if (gun.t>=0.5){ gun.phase='off'; gun.blend=0; gun.done=true; } }
+    if (gun.t>=0.5){ gun.phase='off'; gun.blend=0; gun.left=30; } }
   const gCtrl = gun.phase==='on' || gun.blend>0.5;
   if (gun.flash>0) gun.flash-=dt;
   for (const f of gunFx) f.t+=dt;
@@ -689,9 +694,12 @@ function update(dt){
   if (keys['s']||keys['arrowdown']) dy += 1;
   const dm = Math.hypot(dx,dy); if (dm>1){ dx/=dm; dy/=dm; }
 
-  // HALF-SENSITIVITY CONTROLS (Cherie spec, unchanged): smooth the drive
-  // input (~6/s exponential) and chase the aim at a capped rate.
-  const lerpK = 1 - Math.exp(-6*dt);
+  // CONTROLS AT HALF SENSITIVITY AGAIN (Cherie, Dec 2 — the second
+  // halving): drive-input smoothing ~3/s exponential (was ~6/s), heading
+  // turn cap 1.2 rad/s (was 2.4), turret chase cap 1.75 rad/s (was 3.5),
+  // stick deadzones raised 0.12->0.18 and 0.2->0.26 for steadiness.
+  // Gunner reticle rates halved too (stick 0.95->0.475, keys 0.7->0.35).
+  const lerpK = 1 - Math.exp(-3*dt);
   player.sdx += (dx - player.sdx)*lerpK;
   player.sdy += (dy - player.sdy)*lerpK;
   const sdx = player.sdx, sdy = player.sdy;
@@ -716,7 +724,7 @@ function update(dt){
     const cs = (boosting?600:335) * terrF;
     dvx = Math.cos(ra)*cs; dvy = Math.sin(ra)*cs;
   }
-  else if (stickMag > 0.12){ dvx = sdx*maxSpd; dvy = sdy*maxSpd; }
+  else if (stickMag > 0.18){ dvx = sdx*maxSpd; dvy = sdy*maxSpd; }
   else { const cruise = 265*terrF; dvx = Math.cos(player.heading)*cruise; dvy = Math.sin(player.heading)*cruise; }
   const accK = 1 - Math.exp(-(pOnRoad?3.4:2.1)*dt);
   player.vx += (dvx-player.vx)*accK;
@@ -728,7 +736,7 @@ function update(dt){
     const want = Math.atan2(player.vy, player.vx);
     let dh = want - player.heading;
     while (dh>Math.PI) dh -= Math.PI*2; while (dh<-Math.PI) dh += Math.PI*2;
-    const mt = 2.4*dt;
+    const mt = 1.2*dt;
     const applied = Math.max(-mt, Math.min(mt, dh));
     player.heading += applied;
     pTurnInst = applied/Math.max(dt, 1e-4);
@@ -759,16 +767,16 @@ function update(dt){
     // bed gun auto-fires while aiming (the Hospital chase's reticle rule:
     // fixed rate while held, hits resolved against what's under the
     // reticle — here, the nearest projected car under it).
-    if (aimMag > 0.12){ gun.ax += aim.dx*dt*0.95; gun.ay += aim.dy*dt*0.95; }
+    if (aimMag > 0.18){ gun.ax += aim.dx*dt*0.475; gun.ay += aim.dy*dt*0.475; }
     if (aim.id===null && mouse.seen){ gun.ax = mouse.x/W; gun.ay = mouse.y/H; }
-    if (keys['arrowleft'])  gun.ax -= dt*0.7;
-    if (keys['arrowright']) gun.ax += dt*0.7;
-    if (keys['arrowup'])    gun.ay -= dt*0.7;
-    if (keys['arrowdown'])  gun.ay += dt*0.7;
+    if (keys['arrowleft'])  gun.ax -= dt*0.35;
+    if (keys['arrowright']) gun.ax += dt*0.35;
+    if (keys['arrowup'])    gun.ay -= dt*0.35;
+    if (keys['arrowdown'])  gun.ay += dt*0.35;
     gun.ax = Math.max(0.04, Math.min(0.96, gun.ax));
     gun.ay = Math.max(0.10, Math.min(0.93, gun.ay));
     player.turret = player.heading + Math.PI; // the bed gun faces the pack
-    const firingG = aimMag > 0.2 || mouse.down || !!keys[' '];
+    const firingG = aimMag > 0.26 || mouse.down || !!keys[' '];
     if (firingG && !player.dead && player.fireCd<=0){
       player.fireCd = player.rapidT>0 ? 0.0625 : 0.125;
       player.flashT = 0.045; gun.flash = 0.05;
@@ -777,16 +785,16 @@ function update(dt){
     }
   } else {
     let want = null;
-    if (aimMag > 0.2) want = Math.atan2(aim.dy, aim.dx);
+    if (aimMag > 0.26) want = Math.atan2(aim.dy, aim.dx);
     else if (aim.id===null && mouse.seen) want = Math.atan2(mouse.y-w2sY(player.wy), mouse.x-w2sX(player.wx));
     if (want !== null){
       let da = want - player.turret;
       while (da > Math.PI) da -= Math.PI*2;
       while (da < -Math.PI) da += Math.PI*2;
-      const step = 3.5*dt;
+      const step = 1.75*dt;
       player.turret += Math.max(-step, Math.min(step, da));
     }
-    const firing = aimMag > 0.2 || mouse.down || !!keys[' '];
+    const firing = aimMag > 0.26 || mouse.down || !!keys[' '];
     if (firing && !player.dead && player.fireCd<=0){
       player.fireCd = player.rapidT>0 ? 0.0625 : 0.125;
       player.flashT = 0.045;
@@ -1328,7 +1336,9 @@ function drawSprite(spr, x, y, ang, scale, alpha){
    in proportion to the smoothed turn rate. A lean, never a side view. */
 function vehLean(turnSm){
   const a = Math.abs(turnSm||0);
-  let t = (a - 0.55) / (2.3 - 0.55); t = t<0 ? 0 : t>1 ? 1 : t;
+  // thresholds halved with the turn caps (was 0.55..2.3 against the
+  // 2.4 rad/s cap) so full lock leans exactly as it did before
+  let t = (a - 0.275) / (1.15 - 0.275); t = t<0 ? 0 : t>1 ? 1 : t;
   return t*t*(3 - 2*t); // smoothstep: 0 straight, 1 at full-lock swoop
 }
 function drawVehicle(spr, x, y, ang, scale, alpha, turnSm){
@@ -1666,8 +1676,10 @@ function drawHUD(){
     ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(bx, 58, bw, 8);
     ctx.fillStyle = '#e33224'; ctx.fillRect(bx, 58, bw*Math.max(0, boss.hp/boss.maxhp), 8);
   }
-  // [GUNNER] countdown chip: reticle icon + seconds left (icons/numbers only)
-  if (gun.phase!=='off'){
+  // [GUNNER] countdown chip: reticle icon + seconds left in the CURRENT
+  // phase (icons/numbers only) — gunner seconds while on the gun, and
+  // seconds to the next swing-in while top-down.
+  if (game.state==='play'){
     const cx = W/2, cy = 88;
     ctx.fillStyle = 'rgba(0,0,0,0.55)'; rr(ctx, cx-42, cy-15, 84, 30, 8); ctx.fill();
     ctx.strokeStyle = '#ff8a70'; ctx.lineWidth = 2;
@@ -1677,7 +1689,7 @@ function drawHUD(){
     ctx.moveTo(cx-31, cy); ctx.lineTo(cx-28, cy); ctx.moveTo(cx-12, cy); ctx.lineTo(cx-9, cy);
     ctx.stroke();
     ctx.fillStyle = '#fff3da'; ctx.textAlign = 'left'; ctx.font = '700 19px Verdana, sans-serif';
-    ctx.fillText(gun.phase==='on' ? String(Math.max(0, Math.ceil(gun.left))) : (gun.phase==='in' ? '30' : '0'), cx+0, cy+1);
+    ctx.fillText(gun.phase==='in' ? '30' : gun.phase==='out' ? '0' : String(Math.max(0, Math.ceil(gun.left))), cx+0, cy+1);
     ctx.font = '700 21px Verdana, sans-serif';
   }
   ctx.restore();
