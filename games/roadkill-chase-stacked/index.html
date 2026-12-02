@@ -223,6 +223,12 @@ function noiseBurst(dur, vol){
 
 // ---------- game state ----------
 const ROAD_W = 300;
+const ZOOM = 0.25;   // camera zoom-out (Cherie): the whole world draws at 1/4 size; HUD + sticks stay screen-size
+// visible world rect under the zoomed camera (player anchored at (W/2, H*0.62) on screen)
+function visRect(){
+  const cx = player ? player.x : W/2, cy = player ? player.y : H*0.62;
+  return { l: cx - (W/2)/ZOOM, r: cx + (W/2)/ZOOM, t: cy - (H*0.62)/ZOOM, b: cy + (H*0.38)/ZOOM };
+}
 let ART = null;               // extracted sprites + pre-rendered vehicle frames
 let state = 'loading';        // loading | title | play | over
 let player, enemies, bullets, ebullets, booms, pickups, wrecks, barrels, props;
@@ -255,17 +261,18 @@ function targetSwarm(){ return Math.min(6 + elapsed * 0.35, 48); }
 function spawnEnemy(anywhere){
   const t = VEH_TYPES[Math.floor(Math.random() * VEH_TYPES.length)];
   const roll = Math.random();
+  const v = visRect();
   let x, y, mode;
   if (anywhere){
     mode = 'chase';
     for (let tries = 0; tries < 9; tries++){
-      x = roadCX() + (Math.random()*2-1) * ROAD_W/2; y = Math.random() * H;
+      x = roadCX() + (Math.random()*2-1) * ROAD_W/2; y = v.t + Math.random() * (v.b - v.t);
       if (!player || Math.hypot(x - player.x, y - player.y) > 290) break;
     }
   }
-  else if (roll < 0.62){ x = roadCX() + (Math.random()*2-1) * (ROAD_W/2 + 30); y = H + 90; mode = 'chase'; }        // behind
-  else if (roll < 0.85){ x = roadCX() + (Math.random()*2-1) * ROAD_W/2; y = -90; mode = 'front'; }                    // cuts in front
-  else { x = Math.random() < 0.5 ? -70 : W + 70; y = H * (0.25 + Math.random()*0.5); mode = 'side'; }                 // pulls alongside
+  else if (roll < 0.62){ x = roadCX() + (Math.random()*2-1) * (ROAD_W/2 + 30); y = v.b + 90; mode = 'chase'; }        // behind: just off the zoomed view
+  else if (roll < 0.85){ x = roadCX() + (Math.random()*2-1) * ROAD_W/2; y = v.t - 90; mode = 'front'; }                    // cuts in front
+  else { x = Math.random() < 0.5 ? v.l - 70 : v.r + 70; y = player.y + (Math.random()*0.5 - 0.37) * H; mode = 'side'; }                 // pulls alongside
   enemies.push({
     type: t, x, y, vx: 0, vy: 0, heading: 0, hp: t.hp, maxhp: t.hp,
     fireT: 1 + Math.random()*2, mode, sideOff: (Math.random()*2-1) * 105,
@@ -275,11 +282,12 @@ function spawnEnemy(anywhere){
 function spawnProp(anywhere){
   const spr = Math.random() < 0.55 ? ART.cactus : ART.rock;
   const side = Math.random() < 0.5 ? -1 : 1;
-  const px = Math.max(2, Math.min(W - 46, roadCX() + side * (ROAD_W/2 + 26 + Math.random() * 70)));
-  props.push({ spr, x: px, y: anywhere ? Math.random() * H : -50, s: 0.7 + Math.random()*0.5 });
+  const v = visRect();
+  const px = roadCX() + side * (ROAD_W/2 + 26 + Math.random() * 70);
+  props.push({ spr, x: px, y: anywhere ? v.t + Math.random() * (v.b - v.t) : v.t - 50, s: 0.7 + Math.random()*0.5 });
 }
 function spawnBarrel(){
-  barrels.push({ x: roadCX() + (Math.random()*2-1) * (ROAD_W/2 - 24), y: -50, hp: 10, r: 17 });
+  barrels.push({ x: roadCX() + (Math.random()*2-1) * (ROAD_W/2 - 24), y: visRect().t - 50, hp: 10, r: 17 });
 }
 
 // ---------- input: twin-stick + desktop ----------
@@ -346,6 +354,7 @@ function gameOver(){
 // ---------- update ----------
 function update(dt){
   elapsed += dt;
+  const vis = visRect();
   const dv = stickVec(driveStick), av = stickVec(aimStick);
 
   // player drive: stick steers/speeds; keys override-add
@@ -379,7 +388,7 @@ function update(dt){
   player.fireT -= dt;
   let aimTarget = null;
   if (av.mag > 0.2) aimTarget = Math.atan2(av.y, av.x);
-  else if (mouse.down || keys[' ']) aimTarget = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+  else if (mouse.down || keys[' ']) aimTarget = Math.atan2(mouse.y - H*0.62, mouse.x - W/2);   // mouse is screen-space; on screen the player sits at (W/2, H*0.62)
   if (aimTarget !== null){
     let da = aimTarget - player.turret;
     while (da > Math.PI) da -= Math.PI * 2;
@@ -402,11 +411,11 @@ function update(dt){
 
   // world scroll movers
   for (const p of props){ p.y += scroll * dt; }
-  props = props.filter(p => p.y < H + 70);
+  props = props.filter(p => p.y < vis.b + 70);
   for (const b of barrels){ b.y += scroll * dt; if (b.chainT !== undefined){ b.chainT -= dt; if (b.chainT <= 0 && b.hp <= 0){ explode(b.x, b.y, 92, 46, true); b.gone = true; } } }
-  barrels = barrels.filter(b => b.y < H + 60 && !b.gone);
+  barrels = barrels.filter(b => b.y < vis.b + 60 && !b.gone);
   for (const w of wrecks){ w.y += scroll * dt; w.life -= dt; }
-  wrecks = wrecks.filter(w => w.life > 0 && w.y < H + 80);
+  wrecks = wrecks.filter(w => w.life > 0 && w.y < vis.b + 80);
 
   // enemies
   const diff = 1 + Math.min(elapsed / 150, 0.9);
@@ -453,7 +462,7 @@ function update(dt){
       b.x += ux * push; b.y += uy * push * 0.5;
     }
   }
-  enemies = enemies.filter(e => e.y > -190 && e.y < H + 190 && e.x > -190 && e.x < W + 190);
+  enemies = enemies.filter(e => e.y > vis.t - 190 && e.y < vis.b + 190 && e.x > vis.l - 190 && e.x < vis.r + 190);
 
   // player bullets
   for (const b of bullets){
@@ -465,14 +474,14 @@ function update(dt){
       if (Math.abs(b.x - br.x) < br.r + 4 && Math.abs(b.y - br.y) < br.r + 4){ br.hp -= 9; b.life = 0; if (br.hp <= 0 && br.chainT === undefined){ explode(br.x, br.y, 92, 46, true); br.gone = true; } break; }
     }
   }
-  bullets = bullets.filter(b => b.life > 0 && b.y > -40 && b.y < H + 40 && b.x > -40 && b.x < W + 40);
+  bullets = bullets.filter(b => b.life > 0 && b.y > vis.t - 40 && b.y < vis.b + 40 && b.x > vis.l - 40 && b.x < vis.r + 40);
 
   // enemy bullets
   for (const b of ebullets){
     b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
     if (Math.abs(b.x - player.x) < 27 && Math.abs(b.y - player.y) < 25){ hurtPlayerBy(3); b.life = 0; }
   }
-  ebullets = ebullets.filter(b => b.life > 0 && b.y > -40 && b.y < H + 40 && b.x > -40 && b.x < W + 40);
+  ebullets = ebullets.filter(b => b.life > 0 && b.y > vis.t - 40 && b.y < vis.b + 40 && b.x > vis.l - 40 && b.x < vis.r + 40);
 
   // kills → wrecks + pickups
   for (const e of enemies){
@@ -504,7 +513,7 @@ function update(dt){
     if (d < 130){ p.x += (player.x - p.x) * dt * 3.4; p.y += (player.y - p.y) * dt * 3.4; }
     if (d < 32){ p.got = true; player.hp = Math.min(100, player.hp + (p.kind === 'heart' ? 22 : 38)); blip(880, 0.12, 'sine', 0.16); }
   }
-  pickups = pickups.filter(p => !p.got && p.y < H + 40);
+  pickups = pickups.filter(p => !p.got && p.y < vis.b + 40);
 
   for (const b of booms) b.t += dt;
   booms = booms.filter(b => b.t < b.dur);
@@ -525,36 +534,48 @@ function drawVehicle(frameset, x, y, heading, wpx, flash){
   }
 }
 
-// pre-rendered scrolling background strip (sand + sheet3 road tiles), built once
-let bgStrip = null, bgTileH = 0;
+// pre-rendered scrolling background strip (sand + sheet3 road tiles), built once.
+// Sized in WORLD units to cover the zoomed-out visible span (W/ZOOM × H/ZOOM)
+// plus the player's lateral travel; drawn under the camera transform.
+let bgStrip = null, bgTileH = 0, bgStripW = 0, bgStripH = 0;
 function buildBG(){
   if (!ART || !ART.roadTile) return;
   const tile = ART.roadTile;
   bgTileH = tile.height * (ROAD_W / tile.width);
-  const stripH = Math.ceil(H + bgTileH * 2);
+  bgStripW = Math.ceil(W / ZOOM + W + 80);
+  bgStripH = Math.ceil(H / ZOOM + bgTileH * 2);
+  const RES = 0.5;   // canvas px per world unit (= DPR 2 × ZOOM, so it lands 1:1 on screen)
   const c = document.createElement('canvas');
-  c.width = Math.round(W * DPR); c.height = Math.round(stripH * DPR);
-  const g = c.getContext('2d'); g.scale(DPR, DPR);
-  g.fillStyle = '#c9a35f'; g.fillRect(0, 0, W, stripH);
+  c.width = Math.round(bgStripW * RES); c.height = Math.round(bgStripH * RES);
+  const g = c.getContext('2d'); g.scale(RES, RES);
+  g.fillStyle = '#c9a35f'; g.fillRect(0, 0, bgStripW, bgStripH);
   g.fillStyle = 'rgba(160,124,62,.55)';
-  for (let y = 0; y < stripH; y += 47) for (let x = 13; x < W; x += 61)
-    g.fillRect((x + y * 7) % W, y, 5, 3);
-  const rx = roadCX() - ROAD_W/2;
-  for (let y = 0; y < stripH; y += bgTileH) g.drawImage(tile, rx, y, ROAD_W, bgTileH);
-  g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(rx, 0, 4, stripH); g.fillRect(rx + ROAD_W - 4, 0, 4, stripH);
+  for (let y = 0; y < bgStripH; y += 47 / ZOOM) for (let x = 13 / ZOOM; x < bgStripW; x += 61 / ZOOM)
+    g.fillRect((x + y * 7) % bgStripW, y, 5 / ZOOM, 3 / ZOOM);
+  const rx = bgStripW/2 - ROAD_W/2;
+  for (let y = 0; y < bgStripH; y += bgTileH) g.drawImage(tile, rx, y, ROAD_W, bgTileH);
+  g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(rx, 0, 4, bgStripH); g.fillRect(rx + ROAD_W - 4, 0, 4, bgStripH);
   bgStrip = c;
 }
 
 function render(){
-  if (bgStrip){
-    const roff = (distM * 46) % bgTileH;
-    ctx.drawImage(bgStrip, 0, -bgTileH + roff, W, H + bgTileH * 2);
-  } else {
-    ctx.fillStyle = '#c9a35f'; ctx.fillRect(0, 0, W, H);
-  }
-
+  const camX = player ? player.x : W/2, camY = player ? player.y : H*0.62;
   ctx.save();
   if (shake > 0) ctx.translate((Math.random()-0.5) * shake, (Math.random()-0.5) * shake);
+  // camera: world → screen at ZOOM, player anchored at (W/2, H*0.62) as before.
+  // Everything inside this save draws in world units; sticks + HUD stay outside.
+  ctx.translate(W/2, H*0.62);
+  ctx.scale(ZOOM, ZOOM);
+  ctx.translate(-camX, -camY);
+
+  if (bgStrip){
+    const roff = (distM * 46) % bgTileH;
+    const top = camY - (H*0.62)/ZOOM;
+    ctx.drawImage(bgStrip, roadCX() - bgStripW/2, top - bgTileH + roff, bgStripW, bgStripH);
+  } else {
+    ctx.fillStyle = '#c9a35f';
+    ctx.fillRect(camX - (W/2)/ZOOM, camY - (H*0.62)/ZOOM, W/ZOOM, H/ZOOM);
+  }
 
   for (const p of props) ctx.drawImage(p.spr, p.x - p.spr.width*p.s/2, p.y - p.spr.height*p.s/2, p.spr.width*p.s, p.spr.height*p.s);
   for (const b of barrels){
