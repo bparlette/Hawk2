@@ -29,13 +29,15 @@
     start:  { key: 'Enter',      code: 'Enter',      keyCode: 13 },
   };
 
-  function getKeySpec(action) {
+  function getKeySpec(action, coreOverride, nameOverride) {
     // Core/game-specific 2-button ergonomics:
     // - Super Bomberman (SNES): A = Drop Bomb (SNES A, btn 8), B = Detonate/Special (SNES B, btn 0)
     // - Other SNES action games (TMNT IV, Mega Man X, Contra III, Mario Kart):
     //   A = Jump/Gas (SNES B, btn 0), B = Attack/Shoot/Brake (SNES Y, btn 1)
-    if (window.EJS_core === 'snes') {
-      const name = String(window.EJS_gameName || '').toLowerCase();
+    const core = coreOverride !== undefined ? coreOverride : window.EJS_core;
+    const gameName = nameOverride !== undefined ? nameOverride : window.EJS_gameName;
+    if (core === 'snes') {
+      const name = String(gameName || '').toLowerCase();
       if (name.includes('bomberman')) {
         if (action === 'a') return { key: 'z', code: 'KeyZ', keyCode: 90, btn: 8 };
         if (action === 'b') return { key: 'x', code: 'KeyX', keyCode: 88, btn: 0 };
@@ -44,8 +46,8 @@
         if (action === 'b') return { key: 's', code: 'KeyS', keyCode: 83, btn: 1 };
       }
     }
-    if (window.EJS_core === 'segaMD') {
-      const name = String(window.EJS_gameName || '').toLowerCase();
+    if (core === 'segaMD') {
+      const name = String(gameName || '').toLowerCase();
       if (name.includes('castlevania')) {
         if (action === 'a') return { key: 'z', code: 'KeyZ', keyCode: 90, btn: 8 };
         if (action === 'b') return { key: 's', code: 'KeyS', keyCode: 83, btn: 1 };
@@ -81,44 +83,69 @@
   function autoResumeEmulator() {
     unlockIOSSilentSwitch();
     if (audioUnlocked) return;
-    const emu = window.EJS_emulator;
-    if (!emu) return;
+    const emus = [];
+    if (Array.isArray(window.EJS_emulators) && window.EJS_emulators.length) {
+      window.EJS_emulators.forEach((entry) => {
+        const e = entry && entry.emu ? entry.emu : entry;
+        if (e) emus.push(e);
+      });
+    } else if (window.EJS_emulator) {
+      emus.push(window.EJS_emulator);
+    }
+    if (!emus.length) return;
     try {
-      const al = emu.Module && emu.Module.AL;
+      const ctxs = new Set();
       let anySuspended = false;
-      if (al) {
-        const ctxs = new Set();
-        if (al.currentCtx && al.currentCtx.audioCtx) ctxs.add(al.currentCtx.audioCtx);
-        if (al.contexts) {
-          Object.values(al.contexts).forEach((c) => { if (c && c.audioCtx) ctxs.add(c.audioCtx); });
+      emus.forEach((emu) => {
+        const al = emu.Module && emu.Module.AL;
+        if (al) {
+          if (al.currentCtx && al.currentCtx.audioCtx) ctxs.add(al.currentCtx.audioCtx);
+          if (al.contexts) {
+            Object.values(al.contexts).forEach((c) => { if (c && c.audioCtx) ctxs.add(c.audioCtx); });
+          }
+          if (al.currentCtx && al.currentCtx.sources) {
+            const list = typeof al.currentCtx.sources.forEach === 'function'
+              ? Array.from(al.currentCtx.sources.values ? al.currentCtx.sources.values() : al.currentCtx.sources)
+              : Object.values(al.currentCtx.sources);
+            list.forEach((src) => {
+              if (src && src.gain && src.gain.context) ctxs.add(src.gain.context);
+            });
+          }
         }
-        if (al.currentCtx && al.currentCtx.sources) {
-          const list = typeof al.currentCtx.sources.forEach === 'function'
-            ? Array.from(al.currentCtx.sources.values ? al.currentCtx.sources.values() : al.currentCtx.sources)
-            : Object.values(al.currentCtx.sources);
-          list.forEach((src) => {
-            if (src && src.gain && src.gain.context) ctxs.add(src.gain.context);
-          });
+        if (emu.paused && typeof emu.play === 'function') emu.play();
+        if (emu.frontend && typeof emu.frontend.closePopup === 'function' && emu.frontend.isPopupOpen && emu.frontend.isPopupOpen()) {
+          emu.frontend.closePopup();
         }
-        ctxs.forEach((ctx) => {
-          try {
-            if (ctx && ctx.state === 'suspended') {
-              anySuspended = true;
-              ctx.resume();
-            }
-          } catch {}
-        });
-        if (ctxs.size > 0 && !anySuspended) audioUnlocked = true;
-      }
-      if (emu.paused && typeof emu.play === 'function') emu.play();
-      if (emu.frontend && typeof emu.frontend.closePopup === 'function' && emu.frontend.isPopupOpen && emu.frontend.isPopupOpen()) {
-        emu.frontend.closePopup();
-      }
+      });
+      ctxs.forEach((ctx) => {
+        try {
+          if (ctx && ctx.state === 'suspended') {
+            anySuspended = true;
+            ctx.resume();
+          }
+        } catch {}
+      });
+      if (ctxs.size > 0 && !anySuspended) audioUnlocked = true;
     } catch {}
   }
 
   function dispatchKey(action, isDown) {
     if (isDown) autoResumeEmulator();
+    // Multi-emulator broadcast mode (e.g. 4-CRT Quad Wall): drive all active games simultaneously
+    if (Array.isArray(window.EJS_emulators) && window.EJS_emulators.length) {
+      const val = isDown ? 1 : 0;
+      for (const entry of window.EJS_emulators) {
+        if (!entry) continue;
+        const emu = entry.emu || entry;
+        const gm = emu && emu.gameManager;
+        if (!gm || typeof gm.simulateInput !== 'function') continue;
+        const spec = getKeySpec(action, entry.core, entry.gameName);
+        if (spec && typeof spec.btn === 'number') {
+          try { gm.simulateInput(0, spec.btn, val); } catch {}
+        }
+      }
+      return;
+    }
     const spec = getKeySpec(action);
     if (!spec) return;
     // Direct EmulatorJS input (100% immune to iOS Safari focus / keyCode quirks)
@@ -323,5 +350,5 @@
     };
   }
 
-  window.CouchControls = { mount, applyEmulatorJSConfig, isTouchDevice, resetAudioUnlock, autoResumeEmulator, KEY_MAP: BASE_KEY_MAP };
+  window.CouchControls = { mount, applyEmulatorJSConfig, isTouchDevice, resetAudioUnlock, autoResumeEmulator, dispatchKey, KEY_MAP: BASE_KEY_MAP };
 })();

@@ -1,0 +1,844 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <script>
+    /* Wall-clock AudioContext fallback before first tap so all 4 CRTs boot live with zero black screen */
+    (function () {
+      var B = window.BaseAudioContext; if (!B) return;
+      var d = Object.getOwnPropertyDescriptor(B.prototype, 'currentTime'); if (!d || !d.get) return;
+      var t0 = performance.now(), gestured = false;
+      ['pointerdown', 'touchstart', 'mousedown', 'keydown'].forEach(function (ev) {
+        window.addEventListener(ev, function () { gestured = true; }, { capture: true, passive: true });
+      });
+      Object.defineProperty(B.prototype, 'currentTime', { configurable: true, get: function () {
+        if (this.__ccFake === undefined) this.__ccFake = !gestured;
+        if (!this.__ccFake) return d.get.call(this);
+        if (this.state !== 'running') { this.__ccLast = (performance.now() - t0) / 1000; return this.__ccLast; }
+        var real = d.get.call(this);
+        if (this.__ccOff === undefined) this.__ccOff = Math.max(0, (this.__ccLast || 0) - real);
+        return real + this.__ccOff;
+      }});
+    })();
+  </script>
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="icon" href="data:," />
+  <title>Quad CRT Shooter Wall</title>
+  <link rel="stylesheet" href="https://cdn.emulatorjs.org/stable/data/emulator.min.css" />
+  <link rel="stylesheet" href="./couch-controls.css?v=30" />
+  <style>
+    :root {
+      --top-h: 46px;
+      --pad-h: 222px;
+      --safe-t: env(safe-area-inset-top, 0px);
+      --safe-b: env(safe-area-inset-bottom, 0px);
+    }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100dvh; overflow: hidden;
+      background:
+        repeating-linear-gradient(90deg, rgba(255,190,115,0.03) 0 2px, transparent 2px 26px),
+        radial-gradient(ellipse 95% 55% at 50% 34%, #261c16 0%, #141015 58%, #0a080c 100%);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+      -webkit-user-select: none; user-select: none; touch-action: none;
+    }
+
+    /* Compact Top Bar */
+    .hdr {
+      position: fixed; top: 0; left: 0; right: 0;
+      height: calc(var(--top-h) + var(--safe-t));
+      padding: var(--safe-t) 10px 0;
+      z-index: 99999;
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
+      background: linear-gradient(180deg, rgba(20, 16, 22, 0.96) 0%, rgba(14, 11, 16, 0.90) 100%);
+      border-bottom: 1px solid rgba(255, 200, 130, 0.16);
+      box-sizing: border-box;
+    }
+    .hdr-left { display: flex; align-items: center; gap: 6px; }
+    .icon-btn {
+      height: 30px; padding: 0 10px; border-radius: 999px;
+      border: 1px solid rgba(255, 220, 180, 0.24);
+      background: rgba(28, 24, 34, 0.94); color: #efe5d8;
+      font-size: 12px; font-weight: 800; cursor: pointer; touch-action: manipulation;
+      display: inline-flex; align-items: center; gap: 4px;
+    }
+    .icon-btn.on { border-color: #5ce0f6; color: #8ff0ff; background: rgba(22, 50, 68, 0.94); }
+    .timer-pill {
+      height: 30px; padding: 0 11px; border-radius: 999px;
+      border: 1.5px solid rgba(92, 224, 246, 0.55);
+      background: rgba(16, 28, 44, 0.94); color: #9beeff;
+      font-size: 12px; font-weight: 900; letter-spacing: 0.04em;
+      display: inline-flex; align-items: center; gap: 5px;
+      cursor: pointer; touch-action: manipulation;
+    }
+    .timer-pill:active { transform: scale(0.95); }
+    .timer-pill.warn {
+      border-color: #ff6b2b; color: #fff2d6;
+      background: linear-gradient(135deg, #992214, #d95b16);
+      animation: warnPulse 0.5s ease-in-out infinite alternate;
+    }
+    @keyframes warnPulse {
+      from { transform: scale(1); }
+      to   { transform: scale(1.06); }
+    }
+    .next-btn {
+      height: 32px; padding: 0 12px; border-radius: 999px;
+      border: 1.5px solid rgba(255, 206, 86, 0.92);
+      background: linear-gradient(135deg, #25202d, #3d2c14);
+      color: #fff6d6; font-size: 12px; font-weight: 800; letter-spacing: 0.03em;
+      cursor: pointer; touch-action: manipulation;
+      display: inline-flex; align-items: center; gap: 5px;
+    }
+    .next-btn:active { transform: scale(0.95); }
+
+    /* 2x2 Wall of 4 Retro CRT Monitors */
+    .crt-wall {
+      position: fixed;
+      top: calc(var(--top-h) + var(--safe-t) + 6px);
+      left: 6px; right: 6px;
+      bottom: calc(var(--pad-h) + var(--safe-b) + 6px);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: 1fr 1fr;
+      gap: 7px;
+      z-index: 10;
+      box-sizing: border-box;
+    }
+
+    /* Individual Vintage CRT Monitor Cabinet */
+    .crt-unit {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      border-radius: 12px;
+      padding: 6px 6px 5px;
+      background:
+        linear-gradient(180deg, #4b4642 0%, #312e2c 14%, #242220 84%, #181615 100%);
+      border: 2px solid #59524c;
+      box-shadow:
+        0 6px 14px rgba(0,0,0,0.72),
+        inset 0 2px 1px rgba(255,255,255,0.18),
+        inset 0 -3px 5px rgba(0,0,0,0.65);
+      overflow: hidden;
+      min-height: 0;
+      min-width: 0;
+    }
+    .crt-unit.audio-focus {
+      border-color: #6ce87a;
+      box-shadow:
+        0 0 12px rgba(108, 232, 122, 0.25),
+        0 6px 14px rgba(0,0,0,0.72),
+        inset 0 2px 1px rgba(255,255,255,0.22);
+    }
+
+    /* Recessed Dark CRT Glass Tube */
+    .crt-bezel {
+      position: relative;
+      flex: 1 1 auto;
+      min-height: 0;
+      border-radius: 10px;
+      background: #040507;
+      border: 3px solid #121110;
+      box-shadow:
+        inset 0 3px 10px rgba(0,0,0,0.95),
+        0 1px 0 rgba(255,255,255,0.12);
+      overflow: hidden;
+    }
+    .crt-slot {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 4;
+      background: #000;
+    }
+    /* Subtle curved glass reflection + CRT scanlines */
+    .crt-glass {
+      position: absolute;
+      inset: 0;
+      z-index: 12;
+      pointer-events: none;
+      border-radius: 8px;
+      background:
+        repeating-linear-gradient(0deg, rgba(0,0,0,0.18) 0 1px, transparent 1px 3px),
+        radial-gradient(ellipse 92% 86% at 50% 48%, transparent 62%, rgba(0,0,0,0.48) 100%),
+        linear-gradient(135deg, rgba(255,255,255,0.10) 0%, rgba(255,255,255,0.02) 26%, transparent 45%);
+    }
+    /* Old-School B&W Squiggly Scramble Overlay Canvas */
+    .scramble-fx {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 18;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 90ms linear;
+    }
+    .scramble-fx.on {
+      opacity: 1;
+    }
+    /* Brief white CRT degauss pop when new games appear */
+    .crt-flash {
+      position: absolute;
+      inset: 0;
+      z-index: 20;
+      pointer-events: none;
+      background: #fff;
+      opacity: 0;
+    }
+    .crt-flash.pop {
+      animation: crtPop 240ms ease-out forwards;
+    }
+    @keyframes crtPop {
+      0%   { opacity: 0.92; }
+      100% { opacity: 0; }
+    }
+
+    /* Monitor Chin: Channel Tag, Title, Speaker Grille & Power LED */
+    .crt-chin {
+      flex: 0 0 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+      padding: 3px 3px 0;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .crt-ch {
+      font: 900 9px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #6ce87a;
+      background: #0d1610;
+      border: 1px solid rgba(108,232,122,0.35);
+      padding: 2px 4px;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+    .crt-title {
+      font: 800 10px/1.1 -apple-system, BlinkMacSystemFont, sans-serif;
+      color: #dcd6cc;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      flex: 1 1 auto;
+      text-align: center;
+      letter-spacing: 0.01em;
+    }
+    .crt-led {
+      width: 7px; height: 7px; border-radius: 50%;
+      background: #d64532;
+      box-shadow: 0 0 4px rgba(214,69,50,0.65);
+      flex-shrink: 0;
+    }
+    .crt-unit.audio-focus .crt-led {
+      background: #55ff70;
+      box-shadow: 0 0 7px rgba(85,255,112,0.9);
+    }
+
+    /* Hide EmulatorJS built-in chrome inside each mini CRT & fill tube edge-to-edge */
+    .crt-slot .ejs_parent,
+    .crt-slot .ejs_game,
+    .crt-slot canvas {
+      width: 100% !important;
+      height: 100% !important;
+      max-width: 100% !important;
+      max-height: 100% !important;
+      object-fit: fill !important;
+    }
+    .crt-slot .ejs_menu_bar,
+    .crt-slot .ejs_start_button,
+    .ejs_popup_container, .ejs_popup_box, .ejs_context_menu {
+      display: none !important;
+    }
+
+    /* Classic Retro NES Controller Deck */
+    .pad-shell {
+      position: fixed; left: 6px; right: 6px; bottom: calc(-16px + var(--safe-b));
+      height: 236px; z-index: 800; pointer-events: none;
+      border-radius: 18px 18px 30px 30px;
+      background:
+        linear-gradient(180deg, rgba(255,255,255,0.35) 0%, rgba(255,255,255,0) 18%),
+        linear-gradient(180deg, #d4d1c8 0%, #c3c0b6 55%, #aaa79d 100%);
+      border: 2px solid #8a867c;
+      box-shadow: 0 -6px 22px rgba(0,0,0,0.55), inset 0 2px 3px rgba(255,255,255,0.7), inset 0 -5px 9px rgba(0,0,0,0.22);
+      overflow: hidden;
+    }
+    .pad-logo {
+      position: absolute; top: 8px; left: 16px;
+      font: italic 900 12px/1 -apple-system, "Helvetica Neue", Arial, sans-serif;
+      letter-spacing: 0.06em; color: #c2202f; text-shadow: 0 1px 0 rgba(255,255,255,0.55);
+    }
+    .pad-logo small {
+      font: 800 8px/1 -apple-system, "Helvetica Neue", Arial, sans-serif;
+      letter-spacing: 0.16em; color: #6f6b61; margin-left: 6px; font-style: normal;
+    }
+    .pad-face {
+      position: absolute; left: 12px; right: 12px; top: 28px; bottom: 38px;
+      border-radius: 8px;
+      background: radial-gradient(ellipse at 50% 30%, #26262a 0%, #151517 70%);
+      box-shadow: inset 0 3px 7px rgba(0,0,0,0.85), 0 1px 0 rgba(255,255,255,0.55);
+    }
+    .pad-ring {
+      position: absolute; border-radius: 50%;
+      background: radial-gradient(circle at 50% 40%, #0b0b0c 0%, #1c1c1f 100%);
+      border: 2px solid #3a3a3f; box-shadow: inset 0 3px 6px rgba(0,0,0,0.9);
+    }
+    .pad-ring.a { width: 96px; height: 96px; right: 1px; bottom: 15px; }
+    .pad-ring.b { width: 80px; height: 80px; right: 86px; bottom: 75px; }
+    .pad-dpad { position: absolute; left: 4px; bottom: 54px; width: 104px; height: 104px; }
+    .pad-dpad::before {
+      content: ''; position: absolute; inset: -4px; border-radius: 50%;
+      background: radial-gradient(circle, #101012 55%, #202024 100%); box-shadow: inset 0 2px 5px rgba(0,0,0,0.9);
+    }
+    .pad-dpad i {
+      position: absolute; background: linear-gradient(180deg, #4a4a50 0%, #2b2b30 60%, #232327 100%);
+      border: 1px solid #55555c; border-radius: 4px; box-shadow: 0 3px 0 #0a0a0b, 0 5px 8px rgba(0,0,0,0.7);
+    }
+    .pad-dpad i.h { left: 0; top: 35px; width: 104px; height: 34px; }
+    .pad-dpad i.v { left: 35px; top: 0; width: 34px; height: 104px; }
+    .pad-dpad i.c { left: 38px; top: 38px; width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle at 40% 35%, #38383d, #1d1d20); box-shadow: inset 0 2px 3px rgba(0,0,0,0.8); border: 0; }
+
+    body.cc-nintendo .cc-actions { bottom: 46px; right: 28px; }
+    body.cc-nintendo .cc-meta { bottom: 40px; }
+    body.cc-nintendo .cc-stick-base:not(.active) { opacity: 0; }
+    body.cc-nintendo .cc-stick-base.active {
+      opacity: 0.95; background: radial-gradient(circle, rgba(14,14,16,0.7) 55%, rgba(14,14,16,0.4) 100%);
+      border: 2px solid rgba(255,255,255,0.4);
+    }
+    body.cc-nintendo .cc-stick-nub {
+      background: radial-gradient(circle at 35% 30%, #5b5b62 0%, #2c2c31 70%, #1a1a1d 100%);
+      border: 2px solid rgba(255,255,255,0.45);
+    }
+    body.cc-nintendo .cc-btn-a, body.cc-nintendo .cc-btn-b {
+      background: radial-gradient(circle at 35% 28%, #ff6a78 0%, #d4202f 58%, #8f1220 100%);
+      border: 2px solid #6e0c18; color: #ffe9eb;
+      box-shadow: 0 5px 0 #4d0710, 0 8px 14px rgba(0,0,0,0.7), inset 0 2px 4px rgba(255,205,210,0.55);
+    }
+    body.cc-nintendo .cc-btn-a.pressed, body.cc-nintendo .cc-btn-a:active,
+    body.cc-nintendo .cc-btn-b.pressed, body.cc-nintendo .cc-btn-b:active {
+      transform: translateY(4px) scale(0.97);
+      box-shadow: 0 1px 0 #4d0710, 0 2px 5px rgba(0,0,0,0.6), inset 0 3px 8px rgba(0,0,0,0.5);
+    }
+    body.cc-nintendo .cc-btn-pill {
+      background: linear-gradient(180deg, #46464b 0%, #28282c 100%);
+      border: 1.5px solid #101012; color: #ee4a3f;
+      box-shadow: 0 3px 0 #08080a, 0 5px 8px rgba(0,0,0,0.6), inset 0 1px 1px rgba(255,255,255,0.18);
+    }
+  </style>
+</head>
+<body class="cc-nintendo">
+  <header class="hdr">
+    <div class="hdr-left">
+      <button id="btn-sound" class="icon-btn on" type="button">🔊</button>
+      <button id="timer-pill" class="timer-pill" type="button" title="Tap to change timer (5/10/20/30/60s)">⏱ 30s</button>
+    </div>
+    <button id="btn-next" class="next-btn" type="button">
+      <span id="next-label">WALL 1/2 · 📺 NEXT 4</span>
+    </button>
+  </header>
+
+  <main class="crt-wall" id="crt-wall">
+    <section class="crt-unit audio-focus" data-slot="0">
+      <div class="crt-bezel">
+        <div id="slot0" class="crt-slot"></div>
+        <canvas id="fx0" class="scramble-fx on" width="200" height="150"></canvas>
+        <div id="flash0" class="crt-flash"></div>
+        <div class="crt-glass"></div>
+      </div>
+      <div class="crt-chin" data-focus="0">
+        <span class="crt-ch">CH 01</span>
+        <span class="crt-title" id="title0">TUNING...</span>
+        <span class="crt-led" title="Tap to focus audio"></span>
+      </div>
+    </section>
+
+    <section class="crt-unit" data-slot="1">
+      <div class="crt-bezel">
+        <div id="slot1" class="crt-slot"></div>
+        <canvas id="fx1" class="scramble-fx on" width="200" height="150"></canvas>
+        <div id="flash1" class="crt-flash"></div>
+        <div class="crt-glass"></div>
+      </div>
+      <div class="crt-chin" data-focus="1">
+        <span class="crt-ch">CH 02</span>
+        <span class="crt-title" id="title1">TUNING...</span>
+        <span class="crt-led" title="Tap to focus audio"></span>
+      </div>
+    </section>
+
+    <section class="crt-unit" data-slot="2">
+      <div class="crt-bezel">
+        <div id="slot2" class="crt-slot"></div>
+        <canvas id="fx2" class="scramble-fx on" width="200" height="150"></canvas>
+        <div id="flash2" class="crt-flash"></div>
+        <div class="crt-glass"></div>
+      </div>
+      <div class="crt-chin" data-focus="2">
+        <span class="crt-ch">CH 03</span>
+        <span class="crt-title" id="title2">TUNING...</span>
+        <span class="crt-led" title="Tap to focus audio"></span>
+      </div>
+    </section>
+
+    <section class="crt-unit" data-slot="3">
+      <div class="crt-bezel">
+        <div id="slot3" class="crt-slot"></div>
+        <canvas id="fx3" class="scramble-fx on" width="200" height="150"></canvas>
+        <div id="flash3" class="crt-flash"></div>
+        <div class="crt-glass"></div>
+      </div>
+      <div class="crt-chin" data-focus="3">
+        <span class="crt-ch">CH 04</span>
+        <span class="crt-title" id="title3">TUNING...</span>
+        <span class="crt-led" title="Tap to focus audio"></span>
+      </div>
+    </section>
+  </main>
+
+  <div class="pad-shell" aria-hidden="true">
+    <div class="pad-logo">QUAD CRT<small>4× SHOOTER WALL · 1 PAD</small></div>
+    <div class="pad-face">
+      <div class="pad-dpad"><i class="h"></i><i class="v"></i><i class="c"></i></div>
+      <div class="pad-ring b"></div>
+      <div class="pad-ring a"></div>
+    </div>
+  </div>
+
+  <script src="https://cdn.emulatorjs.org/stable/data/emulator.min.js"></script>
+  <script src="./couch-controls.js?v=30"></script>
+  <script>
+    const DATA_PATH = 'https://cdn.emulatorjs.org/stable/data/';
+
+    // Pure real shooter side-scrollers (all with instant-start Level-1 states!)
+    const SHOOTER_SLUGS = [
+      // Wall 1
+      'contra-iii-the-alien-wars-usa',
+      'gunstar-heroes',
+      'mega-man-x-usa-rev-1',
+      'u-n-squadron-usa',
+      // Wall 2
+      'contra-hard-corps',
+      'earthworm-jim-usa',
+      'vectorman',
+      'super-ghouls-n-ghosts-usa',
+    ];
+
+    if (window.EmulatorJS && window.EmulatorJS.prototype) {
+      window.EmulatorJS.prototype.checkStarted = function () {};
+    }
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(() => {});
+    }
+
+    function buildRomUrl(s, sl, f) {
+      const ext = { snes: '.sfc', genesis: '.md', gb: '.gb', sega32x: '.32x' }[s] || '';
+      if (ext && f.toLowerCase().endsWith('.zip')) {
+        return `/rom-raw/${encodeURIComponent(s)}/${encodeURIComponent(sl || 'game')}${ext}?file=${encodeURIComponent(f)}`;
+      }
+      return `/rom/${encodeURIComponent(s)}/${encodeURIComponent(f)}`;
+    }
+
+    const params = new URLSearchParams(location.search);
+    const TIMER_PRESETS = [5, 10, 20, 30, 60];
+    let roundSec = parseInt(params.get('sec') || '30', 10);
+    if (!TIMER_PRESETS.includes(roundSec) && roundSec < 5) roundSec = 30;
+    let batchIdx = Math.max(0, parseInt(params.get('batch') || '0', 10));
+    window.__CC = CouchControls.mount({ force: params.get('touch') === '1', restBottom: 128 });
+
+    let shooters = [];
+    let totalBatches = 2;
+    let soundOn = true;
+    let audioFocusIdx = 0; // Only 1 CRT plays audio at a time (tap any TV chin to switch!)
+    let countdown = roundSec;
+    let transitioning = false;
+    let rotationsDone = 0;
+
+    // 4 simultaneous EmulatorJS slots driven by 1 controller via window.EJS_emulators
+    const slots = [0, 1, 2, 3].map((i) => ({
+      idx: i,
+      el: document.getElementById(`slot${i}`),
+      fx: document.getElementById(`fx${i}`),
+      flash: document.getElementById(`flash${i}`),
+      titleEl: document.getElementById(`title${i}`),
+      unitEl: document.querySelector(`.crt-unit[data-slot="${i}"]`),
+      emu: null,
+      game: null,
+      core: 'snes',
+      gameName: '',
+      ready: false,
+    }));
+    window.EJS_emulators = slots;
+
+    // === Old-School B&W Squiggly Scrambled TV Animation (60fps 2D Canvas on all 4 CRTs) ===
+    let scrambleActive = true;
+    let scrambleRAF = 0;
+    const fxCtxs = slots.map((s) => s.fx.getContext('2d'));
+
+    function drawScrambledCRT(ctx, W, H, t, seed) {
+      // Base charcoal/black static backdrop
+      ctx.fillStyle = '#0c0c0e';
+      ctx.fillRect(0, 0, W, H);
+
+      // Horizontal sync-loss squiggly/wavy B&W scanline bands
+      const phase = t * 0.018 + seed * 2.17;
+      const rollY = ((t * 0.14 + seed * 43) % (H + 34)) - 17;
+
+      for (let y = 0; y < H; y += 2) {
+        // Wavy horizontal sync distortion (classic scrambled cable/antenna squiggle)
+        const wave1 = Math.sin(y * 0.14 + phase) * 18;
+        const wave2 = Math.sin(y * 0.37 - phase * 1.9 + seed) * 9;
+        const jitter = (Math.random() - 0.5) * 14;
+        const shift = wave1 + wave2 + jitter;
+
+        // Contrast alternating bright white/gray/black horizontal streaks
+        const band = Math.sin(y * 0.22 + phase * 1.3 + Math.sin(y * 0.05 - phase) * 3.0);
+        const lum = Math.max(15, Math.min(252, Math.floor(132 + band * 110 + (Math.random() - 0.5) * 70)));
+        ctx.fillStyle = `rgb(${lum},${lum},${lum})`;
+
+        // Broken squiggly segments across the scanline
+        const segW = 26 + ((y * 13 + seed * 37) % 48);
+        let x = ((shift % segW) - segW);
+        while (x < W) {
+          const w = Math.max(8, segW * (0.45 + Math.random() * 0.45));
+          ctx.fillRect(x, y, w, 1.8);
+          x += segW;
+        }
+      }
+
+      // Bold jagged squiggly white/black sync tear waves (signature old-school scrambled TV look!)
+      ctx.lineWidth = 2.2;
+      for (let k = 0; k < 5; k++) {
+        const baseY = ((k * (H / 5) + t * (0.09 + k * 0.015) + seed * 29) % H);
+        ctx.strokeStyle = k % 2 === 0 ? 'rgba(255,255,255,0.92)' : 'rgba(18,18,22,0.92)';
+        ctx.beginPath();
+        for (let x = 0; x <= W; x += 6) {
+          const sy = baseY
+            + Math.sin(x * 0.09 + phase * (1.4 + k * 0.3) + seed) * (6 + k * 1.5)
+            + Math.cos(x * 0.23 - phase * 2.2) * 3.5;
+          if (x === 0) ctx.moveTo(x, sy);
+          else ctx.lineTo(x, sy);
+        }
+        ctx.stroke();
+      }
+
+      // Rolling vertical-hold black sync bar
+      ctx.fillStyle = 'rgba(0,0,0,0.72)';
+      ctx.fillRect(0, rollY, W, 14);
+      ctx.fillStyle = 'rgba(255,255,255,0.55)';
+      ctx.fillRect(0, rollY + 14, W, 2);
+
+      // Fine B&W snow flecks
+      ctx.fillStyle = '#fff';
+      for (let i = 0; i < 48; i++) {
+        ctx.fillRect(Math.random() * W, Math.random() * H, 2, 1.5);
+      }
+    }
+
+    function scrambleLoop(now) {
+      if (!scrambleActive) { scrambleRAF = 0; return; }
+      for (let i = 0; i < 4; i++) {
+        drawScrambledCRT(fxCtxs[i], slots[i].fx.width, slots[i].fx.height, now, i + 1);
+      }
+      scrambleRAF = requestAnimationFrame(scrambleLoop);
+    }
+
+    function setScramble(on) {
+      scrambleActive = on;
+      slots.forEach((s) => s.fx.classList.toggle('on', on));
+      if (on && !scrambleRAF) {
+        scrambleRAF = requestAnimationFrame(scrambleLoop);
+      }
+      if (!on) {
+        // Trigger crisp white CRT pop-in flash on all 4 screens!
+        slots.forEach((s) => {
+          s.flash.classList.remove('pop');
+          void s.flash.offsetWidth;
+          s.flash.classList.add('pop');
+        });
+      }
+    }
+
+    // === Synthesized Analog TV Static Hiss + 60Hz Sync Hum SFX (0 KB) ===
+    function playScrambleSFX(durationSec = 1.0) {
+      if (!soundOn) return;
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return;
+        const ctx = new AC();
+        const now = ctx.currentTime;
+        // White noise static hiss through bandpass
+        const bufSize = Math.floor(ctx.sampleRate * durationSec);
+        const buf = ctx.createBuffer(1, bufSize, ctx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufSize; i++) data[i] = (Math.random() * 2 - 1);
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(2200, now);
+        bp.Q.setValueAtTime(0.7, now);
+        const ng = ctx.createGain();
+        ng.gain.setValueAtTime(0.001, now);
+        ng.gain.linearRampToValueAtTime(0.14, now + 0.06);
+        ng.gain.setValueAtTime(0.14, now + durationSec - 0.14);
+        ng.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+        src.connect(bp); bp.connect(ng); ng.connect(ctx.destination);
+        src.start(now);
+
+        // Classic 60Hz analog TV buzz
+        const hum = ctx.createOscillator();
+        const hg = ctx.createGain();
+        hum.type = 'sawtooth';
+        hum.frequency.setValueAtTime(60, now);
+        hg.gain.setValueAtTime(0.04, now);
+        hg.gain.exponentialRampToValueAtTime(0.001, now + durationSec);
+        hum.connect(hg); hg.connect(ctx.destination);
+        hum.start(now); hum.stop(now + durationSec);
+
+        setTimeout(() => ctx.close().catch(() => {}), (durationSec + 0.25) * 1000);
+      } catch {}
+    }
+
+    // === Audio Focus (1 unmuted TV at a time, tap any monitor chin to switch!) ===
+    function applyAudioMute() {
+      slots.forEach((s, i) => {
+        s.unitEl.classList.toggle('audio-focus', i === audioFocusIdx && soundOn);
+        if (!s.emu) return;
+        const wantSound = soundOn && i === audioFocusIdx;
+        try {
+          if (typeof s.emu.setVolume === 'function') s.emu.setVolume(wantSound ? 1 : 0);
+          if (s.emu.muted === wantSound && typeof s.emu.toggleMute === 'function') s.emu.toggleMute();
+        } catch {}
+      });
+    }
+
+    document.querySelectorAll('.crt-chin').forEach((chin) => {
+      chin.addEventListener('click', () => {
+        audioFocusIdx = parseInt(chin.dataset.focus, 10) || 0;
+        soundOn = true;
+        document.getElementById('btn-sound').classList.add('on');
+        document.getElementById('btn-sound').textContent = '🔊';
+        applyAudioMute();
+        CouchControls.autoResumeEmulator();
+      });
+    });
+
+    function teardownSlot(s) {
+      if (s.emu) {
+        try { if (typeof s.emu.pause === 'function') s.emu.pause(true); } catch {}
+        try { if (typeof s.emu.exit === 'function') s.emu.exit(); } catch {}
+      }
+      try {
+        s.el.querySelectorAll('canvas').forEach((cv) => {
+          const gl = cv.getContext('webgl2') || cv.getContext('webgl');
+          if (gl) { const ext = gl.getExtension('WEBGL_lose_context'); if (ext) ext.loseContext(); }
+        });
+      } catch {}
+      s.emu = null;
+      s.game = null;
+      s.ready = false;
+      s.el.innerHTML = '';
+    }
+
+    function bootSlot(s, g, onReady) {
+      teardownSlot(s);
+      s.game = g;
+      s.core = g.core || 'snes';
+      s.gameName = g.title;
+      s.ready = false;
+      s.titleEl.textContent = g.title.replace(/\s*\([^)]*\)/gi, '').replace(/\s*-\s*The Alien Wars/i, '').trim();
+
+      const stateUrl = g.hasState
+        ? `/state/${encodeURIComponent(g.sys)}/${encodeURIComponent(g.slug)}.state?v=${Date.now()}`
+        : undefined;
+      const statePromise = stateUrl
+        ? fetch(stateUrl, { cache: 'no-store' })
+            .then(r => r.ok ? r.arrayBuffer() : null)
+            .then(ab => ab ? new Uint8Array(ab) : null)
+            .catch(() => null)
+        : null;
+
+      CouchControls.applyEmulatorJSConfig();
+      const cfg = {
+        gameUrl: buildRomUrl(g.sys, g.slug, g.file),
+        dataPath: DATA_PATH,
+        system: s.core,
+        gameName: g.title,
+        color: '#5ce0f6',
+        threads: false,
+        disableDatabases: true,
+        startOnLoaded: true,
+        loadStateURL: stateUrl,
+        virtualGamepadSettings: [],
+        defaultOptions: { 'virtual-gamepad': 'disabled', 'shader': 'disabled', 'rewind-enabled': 'disabled' },
+      };
+
+      const emu = new window.EmulatorJS(`#slot${s.idx}`, cfg);
+      if (emu.frontend) emu.frontend.showResumePrompt = () => null;
+      s.emu = emu;
+
+      // Auto-click EmulatorJS's mobile start button inside each CRT
+      let bootTicks = 0;
+      const bootTimer = setInterval(() => {
+        bootTicks++;
+        if (s.emu !== emu || bootTicks > 260) { clearInterval(bootTimer); return; }
+        const startBtn = s.el.querySelector('.ejs_start_button');
+        if (startBtn) startBtn.click();
+        if (emu.frontend) {
+          emu.frontend.showResumePrompt = () => null;
+          if (typeof emu.frontend.closePopup === 'function') emu.frontend.closePopup();
+        }
+        if (emu.started) clearInterval(bootTimer);
+      }, 60);
+
+      emu.on('start', async () => {
+        const bar = s.el.querySelector('.ejs_menu_bar');
+        if (bar) bar.classList.add('ejs_menu_bar_hidden');
+        let buf = null;
+        if (statePromise) { try { buf = await statePromise; } catch {} }
+        setTimeout(() => {
+          if (s.emu !== emu) return;
+          if (buf && buf.length > 100 && emu.gameManager && typeof emu.gameManager.loadState === 'function') {
+            try { emu.gameManager.loadState(buf); } catch {}
+          }
+          s.ready = true;
+          applyAudioMute();
+          if (onReady) onReady();
+        }, 280);
+      });
+    }
+
+    function updateHeaderUI() {
+      const pill = document.getElementById('timer-pill');
+      if (transitioning) {
+        pill.classList.add('warn');
+        pill.textContent = '📺 SCRAMBLE!';
+      } else {
+        pill.classList.toggle('warn', countdown <= 5);
+        pill.textContent = `⏱ ${countdown}s`;
+      }
+      document.getElementById('next-label').textContent = `WALL ${(batchIdx % totalBatches) + 1}/${totalBatches} · 📺 NEXT 4`;
+    }
+
+    function loadBatch(idx, playSfx) {
+      transitioning = true;
+      batchIdx = ((idx % totalBatches) + totalBatches) % totalBatches;
+      updateHeaderUI();
+
+      // 1. Scramble all 4 CRTs with classic B&W squiggly lines!
+      setScramble(true);
+      if (playSfx) playScrambleSFX(1.15);
+
+      const minScrambleDone = new Promise((res) => setTimeout(res, 1150));
+
+      // 2. Pick the 4 shooter side-scrollers for this wall
+      const start = batchIdx * 4;
+      const batchGames = [0, 1, 2, 3].map((k) => shooters[(start + k) % shooters.length]);
+
+      let readyCount = 0;
+      let resolveAll;
+      const allReady = new Promise((res) => { resolveAll = res; });
+      const failsafe = setTimeout(() => resolveAll(), 9000);
+
+      // Stagger boot by 90ms per CRT so 4 WASM cores initialize smoothly without spike
+      batchGames.forEach((g, i) => {
+        setTimeout(() => {
+          bootSlot(slots[i], g, () => {
+            readyCount++;
+            if (readyCount >= 4) { clearTimeout(failsafe); resolveAll(); }
+          });
+        }, i * 90);
+      });
+
+      // 3. Once scramble beat finishes AND all 4 new games are loaded at Level 1, pop them up!
+      Promise.all([minScrambleDone, allReady]).then(() => {
+        setScramble(false);
+        transitioning = false;
+        countdown = roundSec;
+        applyAudioMute();
+        CouchControls.resetAudioUnlock();
+        CouchControls.autoResumeEmulator();
+        updateHeaderUI();
+      });
+    }
+
+    function triggerTransition() {
+      if (transitioning) return;
+      rotationsDone++;
+      const nextBatch = (batchIdx + 1) % totalBatches;
+      // Flush iOS Safari WebGL/WASM memory every 3 full 4-game rotations (12 core boots)
+      if (rotationsDone >= 3) {
+        setScramble(true);
+        playScrambleSFX(0.7);
+        setTimeout(() => {
+          const u = new URL(location.href);
+          u.searchParams.set('batch', String(nextBatch));
+          u.searchParams.set('sec', String(roundSec));
+          location.replace(u.toString());
+        }, 420);
+        return;
+      }
+      loadBatch(nextBatch, true);
+    }
+
+    // 1-second round countdown ticker
+    setInterval(() => {
+      if (transitioning || !shooters.length) return;
+      if (countdown > 0) {
+        countdown--;
+        updateHeaderUI();
+        if (countdown === 0) triggerTransition();
+      }
+    }, 1000);
+
+    // Top bar controls
+    document.getElementById('timer-pill').addEventListener('click', () => {
+      const idx = TIMER_PRESETS.indexOf(roundSec);
+      roundSec = TIMER_PRESETS[(idx + 1) % TIMER_PRESETS.length];
+      countdown = roundSec;
+      updateHeaderUI();
+    });
+    document.getElementById('btn-next').addEventListener('click', () => triggerTransition());
+    document.getElementById('btn-sound').addEventListener('click', (e) => {
+      soundOn = !soundOn;
+      e.currentTarget.classList.toggle('on', soundOn);
+      e.currentTarget.textContent = soundOn ? '🔊' : '🔇';
+      applyAudioMute();
+    });
+
+    // Desktop keyboard broadcast -> all 4 CRTs simultaneously!
+    const KB_MAP = {
+      ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+      KeyZ: 'a', KeyX: 'b', Enter: 'start', ShiftRight: 'select', KeyV: 'select',
+    };
+    window.addEventListener('keydown', (e) => {
+      const act = KB_MAP[e.code];
+      if (!act || e.repeat) return;
+      e.preventDefault();
+      CouchControls.dispatchKey(act, true);
+    });
+    window.addEventListener('keyup', (e) => {
+      const act = KB_MAP[e.code];
+      if (!act) return;
+      e.preventDefault();
+      CouchControls.dispatchKey(act, false);
+    });
+
+    // Kick off initial B&W scramble immediately while fetching ROM list
+    setScramble(true);
+
+    fetch('/api/roms', { cache: 'no-store' })
+      .then((r) => r.json())
+      .then((all) => {
+        const bySlug = new Map(all.map((g) => [g.slug, g]));
+        shooters = SHOOTER_SLUGS.map((s) => bySlug.get(s)).filter(Boolean);
+        totalBatches = Math.max(1, Math.ceil(shooters.length / 4));
+        loadBatch(batchIdx, false);
+      })
+      .catch(() => {
+        document.getElementById('timer-pill').textContent = 'LOAD ERR';
+      });
+  </script>
+</body>
+</html>

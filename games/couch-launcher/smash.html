@@ -63,11 +63,13 @@
     .icon-btn.on { border-color: #5ce0f6; color: #8ff0ff; background: rgba(22, 50, 68, 0.92); }
     .smash-pill {
       height: 32px; padding: 0 12px; border-radius: 999px;
-      border: 1.5px solid rgba(92, 224, 246, 0.45);
+      border: 1.5px solid rgba(92, 224, 246, 0.55);
       background: rgba(16, 28, 44, 0.92); color: #9beeff;
       font-size: 12px; font-weight: 900; letter-spacing: 0.04em;
       display: inline-flex; align-items: center; gap: 5px;
+      cursor: pointer; touch-action: manipulation;
     }
+    .smash-pill:active { transform: scale(0.95); }
     .smash-pill.armed {
       border-color: #ff6b2b; color: #fff0d4;
       background: linear-gradient(135deg, #b82914, #e86c16);
@@ -230,7 +232,7 @@
   <header class="hdr">
     <div class="hdr-left">
       <button id="btn-sound" class="icon-btn on" type="button">🔊</button>
-      <div id="smash-pill" class="smash-pill">⏱ 30s</div>
+      <button id="smash-pill" class="smash-pill" type="button" title="Tap to change timer (5/10/20/30/60s)">⏱ 30s</button>
     </div>
     <button id="btn-smash" class="next-btn" type="button">
       <span id="next-label">1/24 · 💥 SMASH</span>
@@ -311,7 +313,9 @@
     }
 
     const p = new URLSearchParams(location.search);
-    const ROUND_SEC = parseInt(p.get('sec') || '30', 10);
+    const TIMER_PRESETS = [5, 10, 20, 30, 60];
+    let ROUND_SEC = parseInt(p.get('sec') || '30', 10);
+    if (!TIMER_PRESETS.includes(ROUND_SEC) && ROUND_SEC < 5) ROUND_SEC = 30;
     window.__CC = CouchControls.mount({ force: p.get('touch') === '1', restBottom: 128 });
 
     let games = [];
@@ -513,16 +517,16 @@
         if (bar) bar.classList.add('ejs_menu_bar_hidden');
         let buf = null;
         if (statePromise) { try { buf = await statePromise; } catch {} }
+        s.stateBuf = buf;
         setTimeout(() => {
           if (s.emu !== emu) return;
-          s.stateBuf = buf;
           if (buf && buf.length > 100 && emu.gameManager && typeof emu.gameManager.loadState === 'function') {
             try { emu.gameManager.loadState(buf); } catch {}
           }
           const bar2 = s.el.querySelector('.ejs_menu_bar');
           if (bar2) bar2.classList.add('ejs_menu_bar_hidden');
           if (asStandby) {
-            // Give RetroArch 400ms to apply & render the saved Level-1 frame before freezing standby in RAM!
+            // Give RetroArch 450ms to apply & render the saved Level-1 frame before freezing standby in RAM!
             try { if (typeof emu.setVolume === 'function') emu.setVolume(0); } catch {}
             setTimeout(() => {
               if (s.emu !== emu) return;
@@ -530,7 +534,7 @@
               if (activeKey !== key) {
                 try { if (typeof emu.pause === 'function') emu.pause(true); } catch {}
               }
-            }, 400);
+            }, 450);
           } else {
             s.ready = true;
             try { if (typeof emu.setVolume === 'function') emu.setVolume(soundOn ? 0.85 : 0); } catch {}
@@ -543,7 +547,7 @@
               }
             }, 1400);
           }
-        }, 300);
+        }, asStandby ? 550 : 320);
       });
     }
 
@@ -595,9 +599,13 @@
         CouchControls.resetAudioUnlock();
         try { if (nextSlot.emu.setVolume) nextSlot.emu.setVolume(soundOn ? 0.85 : 0); } catch {}
         try { if (nextSlot.emu.play) nextSlot.emu.play(); } catch {}
-        if (nextSlot.stateBuf && nextSlot.stateBuf.length > 100 && nextSlot.emu.gameManager && typeof nextSlot.emu.gameManager.loadState === 'function') {
-          try { nextSlot.emu.gameManager.loadState(nextSlot.stateBuf); } catch {}
-        }
+        const applySavedState = () => {
+          if (nextSlot.stateBuf && nextSlot.stateBuf.length > 100 && nextSlot.emu && nextSlot.emu.gameManager && typeof nextSlot.emu.gameManager.loadState === 'function') {
+            try { nextSlot.emu.gameManager.loadState(nextSlot.stateBuf); } catch {}
+          }
+        };
+        applySavedState();
+        setTimeout(applySavedState, 120);
         CouchControls.autoResumeEmulator();
 
         // After explosion clears, tear down old game & silently pre-load the following game behind the scenes!
@@ -624,6 +632,14 @@
       if (!smashArmed || smashing) return;
       if (e.code === 'KeyS' || e.code === 'KeyX' || e.code === 'KeyZ') triggerSmashCut();
     }, { capture: true });
+
+    document.getElementById('smash-pill').addEventListener('click', () => {
+      const idx = TIMER_PRESETS.indexOf(ROUND_SEC);
+      ROUND_SEC = TIMER_PRESETS[(idx + 1) % TIMER_PRESETS.length];
+      countdown = ROUND_SEC;
+      smashArmed = false;
+      updateTimerUI();
+    });
 
     document.getElementById('btn-smash').addEventListener('click', () => {
       CouchControls.autoResumeEmulator();
