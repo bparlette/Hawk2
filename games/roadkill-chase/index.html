@@ -30,7 +30,8 @@
   <p id="loadMsg">LOADING SPRITES…</p>
   <p>LEFT thumb drives &nbsp;·&nbsp; RIGHT thumb aims &amp; fires<br>
      The road bends and the desert never ends — drive anywhere.<br>
-     Grab nitro, shields &amp; boost pads. Blow them up. Don't die.</p>
+     Grab nitro, shields &amp; boost pads. Blow them up. Don't die.<br>
+     Survive 60 s and you man the bed gun for 30.</p>
   <div class="tap">TAP TO START</div>
 </div>
 
@@ -55,6 +56,9 @@
      [LIGHT]  golden-hour grade, day->dusk drift, light pools
      [POWER]  nitro / shield / rapid / magnet pickups, boost pads
      [EVENTS] roadblocks, boss truck, combo + near-miss scoring
+     [GUNNER] at 60 s: 30 s over-the-shoulder bed-gun view, then back.
+              Hospital Escape ambulance-chase rig adapted to 2D (see
+              the [GUNNER] block below drawGunner for what was borrowed).
    ============================================================ */
 const W0 = 1320; // sheet size
 const cv = document.getElementById('cv');
@@ -199,6 +203,11 @@ async function extractSprites(){
   SPR.enemies = ENEMY_ART.map((n, i) => { const s = fleetSpr(n, ENEMY_LEN[i]); s.hp = ENEMY_HP[i]; return s; });
   SPR.wrecks = [128, 130, 128, 128, 130].map(L => fleetSpr('wreck-truck', L));
 
+  // [GUNNER] the truck's rear view (bed + mounted gun) from sheet2's top
+  // row — the over-the-shoulder foreground during the gunner event.
+  const rearC = s2.comps.find(c=>c.x>1200 && c.y<60 && c.w>=40 && c.w<=80 && c.h>=60 && c.h<=100);
+  SPR.rear = rearC ? cut(s2.keyed, rearC) : null;
+
   // explosions from sheet1: fire frames (hot) then smoke frames (grey)
   const boomAll = s1.comps.filter(c=>c.asp>=0.75 && c.asp<=1.35 && c.w>=85 && c.w<=170 &&
                                      c.h>=85 && c.h<=170 && c.y>450 && c.y<820 && c.cells>800);
@@ -244,7 +253,7 @@ async function extractSprites(){
   __dbg.spriteInfo = {
     player: 'player-truck',
     enemies: SPR.enemies.length, wrecks: SPR.wrecks.length, boomFrames: SPR.boom.length,
-    heart: !!SPR.heart, wrench: !!SPR.wrench, barrel: !!SPR.barrel,
+    rear: !!SPR.rear, heart: !!SPR.heart, wrench: !!SPR.wrench, barrel: !!SPR.barrel,
     tracer: !!SPR.tracer, cacti: SPR.cacti.length, props3: SPR.props3.length,
     comps: [s1.comps.length, s2.comps.length, s3.comps.length],
     fleet: SPR.enemies.map(s => s.fleet)
@@ -391,7 +400,8 @@ window.addEventListener('pointerdown', e=>{
   if (game.state==='title' && __dbg.ready){ startGame(); return; }
   if (game.state==='over' && game.overAt && performance.now()-game.overAt>600){ startGame(); return; }
   if (e.pointerType==='mouse'){ mouse.down=true; mouse.x=e.clientX; mouse.y=e.clientY; return; }
-  if (e.clientX < W/2 && drive.id===null) stickDown(drive, e.clientX, e.clientY, e.pointerId);
+  if (gun.blend>0.5 && aim.id===null) stickDown(aim, e.clientX, e.clientY, e.pointerId); // [GUNNER] one stick in play: aim
+  else if (e.clientX < W/2 && drive.id===null) stickDown(drive, e.clientX, e.clientY, e.pointerId);
   else if (e.clientX >= W/2 && aim.id===null) stickDown(aim, e.clientX, e.clientY, e.pointerId);
   e.preventDefault();
 }, {passive:false});
@@ -461,6 +471,13 @@ let enemies=[], bullets=[], ebullets=[], booms=[], parts=[], wrecks=[],
     pickups=[], barrels=[], pads=[], floaters=[];
 let barrelTimer = 3, puTimer = 5, spawnAcc = 0, firstPU = true;
 let nextPadDist = 110, nextBlockDist = 320, nextBossDist = 600;
+/* [GUNNER] over-the-shoulder bed-gun event state: at 60 s of run time the
+   camera swings behind the truck gun for 30 s, then swings back to the
+   top-down twin-stick view. One cycle per run. Same world, same state —
+   only the camera/render mode and the control scheme change. */
+const gun = { phase:'off', t:0, blend:0, left:0, done:false,
+              ax:0.5, ay:0.45, flash:0, bannerT:0 };
+let gunFx = []; // screen-space tracers {x1,y1,x2,y2,t}
 
 function reset(){
   enemies=[]; bullets=[]; ebullets=[]; booms=[]; parts=[]; wrecks=[];
@@ -474,6 +491,8 @@ function reset(){
   player.boostT = 0; player.flashT = 0; player.turnSm = 0;
   barrelTimer = 2.5; puTimer = 4.5; spawnAcc = 0; firstPU = true;
   nextPadDist = 110; nextBlockDist = 320; nextBossDist = 600;
+  gun.phase='off'; gun.t=0; gun.blend=0; gun.left=0; gun.done=false;
+  gun.ax=0.5; gun.ay=0.45; gun.flash=0; gun.bannerT=0; gunFx=[];
 }
 function startGame(){
   reset(); game.state='play'; __dbg.state='play';
@@ -620,6 +639,24 @@ function applyPickup(p){
 /* ---------------- update ---------------- */
 function update(dt){
   game.t += dt;
+  // [GUNNER] event state machine: 60 s in -> swing (0.5 s) -> 30 s on the
+  // bed gun -> swing back. One cycle per run (gun.done latches).
+  if (!gun.done && gun.phase==='off' && game.t>=60 && !player.dead){
+    gun.phase='in'; gun.t=0; stickUp(drive); stickUp(aim);
+  }
+  if (gun.phase==='in'){ gun.t+=dt; const u=Math.min(1,gun.t/0.5); gun.blend=u*u*(3-2*u);
+    if (gun.t>=0.5){ gun.phase='on'; gun.left=30; gun.bannerT=1.4; } }
+  else if (gun.phase==='on'){ gun.left-=dt; if (gun.bannerT>0) gun.bannerT-=dt;
+    if (gun.left<=0){ gun.phase='out'; gun.t=0; stickUp(drive); stickUp(aim); } }
+  else if (gun.phase==='out'){ gun.t+=dt; const u=Math.min(1,gun.t/0.5); gun.blend=1-u*u*(3-2*u);
+    if (gun.t>=0.5){ gun.phase='off'; gun.blend=0; gun.done=true; } }
+  const gCtrl = gun.phase==='on' || gun.blend>0.5;
+  if (gun.flash>0) gun.flash-=dt;
+  for (const f of gunFx) f.t+=dt;
+  gunFx = gunFx.filter(f=>f.t<0.09);
+  __dbg.gunner = gun.phase; __dbg.gunLeft = Math.max(0, Math.ceil(gun.left));
+  __dbg.gunBlend = Math.round(gun.blend*100)/100;
+  __dbg.gunAx = Math.round(gun.ax*100)/100; __dbg.gunAy = Math.round(gun.ay*100)/100;
   // drive input
   let dx = drive.dx, dy = drive.dy;
   if (keys['a']||keys['arrowleft']) dx -= 1;
@@ -647,7 +684,15 @@ function update(dt){
   const boosting = player.nitroT>0 || player.boostT>0;
   const maxSpd = (500 + (player.nitroT>0?230:0) + (player.boostT>0?300:0)) * terrF;
   let dvx, dvy;
-  if (stickMag > 0.12){ dvx = sdx*maxSpd; dvy = sdy*maxSpd; }
+  if (gCtrl){ // [GUNNER] auto-drive: hold cruise speed, steer at the road
+              // centre ~520 ahead — converges back onto the road from
+              // wherever the player was when the event triggered.
+    const ty = player.wy - 520, tx = roadCX(ty);
+    const ra = Math.atan2(ty - player.wy, tx - player.wx);
+    const cs = (boosting?600:335) * terrF;
+    dvx = Math.cos(ra)*cs; dvy = Math.sin(ra)*cs;
+  }
+  else if (stickMag > 0.12){ dvx = sdx*maxSpd; dvy = sdy*maxSpd; }
   else { const cruise = 265*terrF; dvx = Math.cos(player.heading)*cruise; dvy = Math.sin(player.heading)*cruise; }
   const accK = 1 - Math.exp(-(pOnRoad?3.4:2.1)*dt);
   player.vx += (dvx-player.vx)*accK;
@@ -683,26 +728,49 @@ function update(dt){
     engOsc.frequency.value = 42 + spd*0.075 + (player.nitroT>0?26:0); }
 
   // aim + fire — turret chases at capped rate, holds angle when centred.
-  let want = null;
   const aimMag = Math.hypot(aim.dx, aim.dy);
-  if (aimMag > 0.2) want = Math.atan2(aim.dy, aim.dx);
-  else if (aim.id===null && mouse.seen) want = Math.atan2(mouse.y-w2sY(player.wy), mouse.x-w2sX(player.wx));
-  if (want !== null){
-    let da = want - player.turret;
-    while (da > Math.PI) da -= Math.PI*2;
-    while (da < -Math.PI) da += Math.PI*2;
-    const step = 3.5*dt;
-    player.turret += Math.max(-step, Math.min(step, da));
-  }
-  const firing = aimMag > 0.2 || mouse.down || !!keys[' '];
   player.fireCd -= dt;
-  if (firing && !player.dead && player.fireCd<=0){
-    player.fireCd = player.rapidT>0 ? 0.0625 : 0.125;
-    player.flashT = 0.045;
-    const ax = Math.cos(player.turret), ay = Math.sin(player.turret);
-    bullets.push({ x:player.wx+ax*26, y:player.wy+ay*26,
-                   vx:ax*660+(Math.random()-0.5)*22, vy:ay*660+(Math.random()-0.5)*22, t:0 });
-    __dbg.shotsFired++; if ((__dbg.shotsFired&1)===0) sfxShot();
+  if (gCtrl){
+    // [GUNNER] the right stick / drag moves a reticle over the pack; the
+    // bed gun auto-fires while aiming (the Hospital chase's reticle rule:
+    // fixed rate while held, hits resolved against what's under the
+    // reticle — here, the nearest projected car under it).
+    if (aimMag > 0.12){ gun.ax += aim.dx*dt*0.95; gun.ay += aim.dy*dt*0.95; }
+    if (aim.id===null && mouse.seen){ gun.ax = mouse.x/W; gun.ay = mouse.y/H; }
+    if (keys['arrowleft'])  gun.ax -= dt*0.7;
+    if (keys['arrowright']) gun.ax += dt*0.7;
+    if (keys['arrowup'])    gun.ay -= dt*0.7;
+    if (keys['arrowdown'])  gun.ay += dt*0.7;
+    gun.ax = Math.max(0.04, Math.min(0.96, gun.ax));
+    gun.ay = Math.max(0.10, Math.min(0.93, gun.ay));
+    player.turret = player.heading + Math.PI; // the bed gun faces the pack
+    const firingG = aimMag > 0.2 || mouse.down || !!keys[' '];
+    if (firingG && !player.dead && player.fireCd<=0){
+      player.fireCd = player.rapidT>0 ? 0.0625 : 0.125;
+      player.flashT = 0.045; gun.flash = 0.05;
+      gunShoot();
+      __dbg.shotsFired++; if ((__dbg.shotsFired&1)===0) sfxShot();
+    }
+  } else {
+    let want = null;
+    if (aimMag > 0.2) want = Math.atan2(aim.dy, aim.dx);
+    else if (aim.id===null && mouse.seen) want = Math.atan2(mouse.y-w2sY(player.wy), mouse.x-w2sX(player.wx));
+    if (want !== null){
+      let da = want - player.turret;
+      while (da > Math.PI) da -= Math.PI*2;
+      while (da < -Math.PI) da += Math.PI*2;
+      const step = 3.5*dt;
+      player.turret += Math.max(-step, Math.min(step, da));
+    }
+    const firing = aimMag > 0.2 || mouse.down || !!keys[' '];
+    if (firing && !player.dead && player.fireCd<=0){
+      player.fireCd = player.rapidT>0 ? 0.0625 : 0.125;
+      player.flashT = 0.045;
+      const ax = Math.cos(player.turret), ay = Math.sin(player.turret);
+      bullets.push({ x:player.wx+ax*26, y:player.wy+ay*26,
+                     vx:ax*660+(Math.random()-0.5)*22, vy:ay*660+(Math.random()-0.5)*22, t:0 });
+      __dbg.shotsFired++; if ((__dbg.shotsFired&1)===0) sfxShot();
+    }
   }
 
   // combo decay
@@ -904,6 +972,255 @@ function bossShoot(e){
   ebullets.push({ x:e.x+Math.cos(a)*40, y:e.y+Math.sin(a)*40, vx:Math.cos(a)*430, vy:Math.sin(a)*430, t:0, near:false });
 }
 
+
+/* ============================================================
+   [GUNNER] over-the-shoulder bed-gun view — a camera/render mode
+   over the SAME world state, not a separate minigame.
+   Borrowed from Hospital Escape's ambulance chase
+   (games/hospital-escape/engine/rail.js + chase.js + combat.js):
+   - rail.js AMBULANCE rig: the camera is anchored to the hero
+     vehicle, offset into its "bay", looking BACK along the travel
+     direction, with look direction blended (tau-smoothed, no
+     snaps) -> here: the camera sits at the truck's bed gun looking
+     back at the pack, and view switches ease over 0.5 s with the
+     same smoothstep family instead of cutting.
+   - chase.js pursuers: slot/gap station-keeping behind the hero
+     (behind / left / right slots, servo to attack range, then
+     fire) -> this game's swarm already does slot AI in world
+     space; the gunner view simply projects the cars behind the
+     player, distance-scaled pseudo-3D.
+   - combat.js reticle fire: aim point in screen space, automatic
+     weapons fire while held at a fixed rate, each shot resolved
+     against what is under the reticle -> here: the nearest
+     projected enemy (or barrel) under the reticle takes the same
+     30-damage hit a top-down bullet deals.
+   ============================================================ */
+function gunProject(x, y){
+  const fx = Math.cos(player.heading), fy = Math.sin(player.heading);
+  const rx = x-player.wx, ry = y-player.wy;
+  const d = -(rx*fx + ry*fy);       // distance behind the truck
+  const lat = rx*(-fy) + ry*fx;     // right-positive lateral
+  if (d < -60 || d > 1600) return null;
+  const dd = Math.max(22, d);
+  const s = 85/(dd+85);             // 1 at the tailgate -> 0 at the horizon
+  return { sx: W/2 - lat*(1.9*s+0.12), sy: H*0.34 + (H-H*0.34)*s, s, d };
+}
+function gunTruckRect(){
+  const rs = SPR.rear;
+  const tw = W*0.74, th = rs ? tw*rs.h/rs.w : tw*0.8;
+  const sway = Math.sin(game.t*1.3)*3 - Math.max(-9, Math.min(9, (roadCX(player.wy+500)-player.wx)*0.03));
+  const bob = Math.sin(game.t*7.3)*1.6;
+  const x = W/2 - tw/2 + sway, y = H - th*0.84 + bob;
+  return { x, y, w: tw, h: th, mx: x+tw*0.5, my: y+th*0.10 }; // mx,my = muzzle
+}
+function gunShoot(){
+  const tr = gunTruckRect();
+  const axp = gun.ax*W, ayp = gun.ay*H;
+  let best = null, bestScore = 1e9, hx = axp, hy = ayp;
+  for (const e of enemies){
+    if (e.dead) continue;
+    const p = gunProject(e.x, e.y); if (!p) continue;
+    const dw = e.spr.w * e.scale * 1.5 * Math.pow(p.s, 0.9);
+    const dh = dw * (e.spr.h/e.spr.w);
+    const dist = Math.hypot(axp-p.sx, ayp-(p.sy-dh*0.30)), r = Math.max(18, dw*0.46);
+    if (dist < r*1.2 && dist-r < bestScore){ bestScore = dist-r; best = e; hx = p.sx; hy = p.sy-dh*0.30; }
+  }
+  let hitBarrel = null;
+  if (!best) for (const b of barrels){
+    if (b.dead) continue;
+    const p = gunProject(b.x, b.y); if (!p) continue;
+    if (Math.hypot(axp-p.sx, ayp-(p.sy-14)) < 30){ hitBarrel = b; hx = p.sx; hy = p.sy-14; break; }
+  }
+  gunFx.push({ x1: tr.mx, y1: tr.my, x2: hx, y2: hy, t: 0 });
+  if (best) hurtEnemy(best, 30);
+  else if (hitBarrel){ hitBarrel.hp -= 30;
+    if (hitBarrel.hp<=0){ hitBarrel.dead = true; explode(hitBarrel.x, hitBarrel.y, true); } }
+}
+function drawGunner(){
+  const horizonY = H*0.34;
+  const shx = game.shake ? (Math.random()-0.5)*game.shake : 0;
+  const shy = game.shake ? (Math.random()-0.5)*game.shake : 0;
+  const mix = (a, b) => Math.round(a + (b-a)*duskF);
+  ctx.save(); ctx.translate(shx, shy);
+  // sky: the same golden-hour -> dusk drift as the top-down grade
+  const sky = ctx.createLinearGradient(0, 0, 0, horizonY);
+  sky.addColorStop(0, 'rgb('+mix(255,36)+','+mix(196,22)+','+mix(120,70)+')');
+  sky.addColorStop(1, 'rgb('+mix(255,255)+','+mix(179,122)+','+mix(71,64)+')');
+  ctx.fillStyle = sky; ctx.fillRect(-20, -20, W+40, horizonY+22);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.35-0.15*duskF;
+  ctx.drawImage(ART.glow, W*0.28, horizonY-120, 240, 240); ctx.restore();
+  // mesa silhouettes, a whisper of parallax off the road curve
+  const par = Math.max(-30, Math.min(30, (roadCX(player.wy+1500)-player.wx)*0.05));
+  ctx.fillStyle = 'rgba('+mix(146,40)+','+mix(94,24)+','+mix(58,44)+',0.85)';
+  const mesa = (x, w, h) => { ctx.fillRect(x, horizonY-h, w, h); ctx.fillRect(x+12, horizonY-h-8, Math.max(10, w-24), 8); };
+  mesa(-40+par*0.4, 150, 46); mesa(W*0.55+par*0.7, 210, 62); mesa(W*0.86+par, 120, 34);
+  // sand
+  const gnd = ctx.createLinearGradient(0, horizonY, 0, H);
+  gnd.addColorStop(0, '#e8ba72'); gnd.addColorStop(1, '#c08d47');
+  ctx.fillStyle = gnd; ctx.fillRect(-20, horizonY, W+40, H-horizonY+20);
+  // speed streaks rushing toward the camera (sell the auto-drive)
+  ctx.fillStyle = 'rgba(120,80,35,0.16)';
+  const ph = (((-player.wy) % 110) + 110) % 110;
+  for (let i=0;i<15;i++){
+    const p = gunProject(player.wx - Math.cos(player.heading)*(i*110+ph),
+                         player.wy - Math.sin(player.heading)*(i*110+ph));
+    if (p) ctx.fillRect(-20, p.sy, W+40, Math.max(1, 3*p.s));
+  }
+  // road ribbon: sample the real winding road behind, project both edges
+  const samples = [];
+  for (let d=16; d<=1500; d+=54){
+    const by = player.wy - Math.sin(player.heading)*d;
+    const cxr = roadCX(by);
+    const l = gunProject(cxr-ROAD_W/2-30, by), r = gunProject(cxr+ROAD_W/2+30, by);
+    const la = gunProject(cxr-ROAD_W/2, by), ra = gunProject(cxr+ROAD_W/2, by);
+    if (l && r && la && ra) samples.push({ l, r, la, ra });
+  }
+  const strip = (pick, fill) => { if (samples.length<2) return; ctx.beginPath();
+    samples.forEach((smp, i)=>{ const q = pick(smp, 0); i?ctx.lineTo(q.sx, q.sy):ctx.moveTo(q.sx, q.sy); });
+    for (let i=samples.length-1;i>=0;i--){ const q = pick(samples[i], 1); ctx.lineTo(q.sx, q.sy); }
+    ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); };
+  strip((s, side)=> side? s.r : s.l, '#a87c44');
+  strip((s, side)=> side? s.ra : s.la, '#424144');
+  ctx.strokeStyle = 'rgba(232,220,192,0.6)'; ctx.lineWidth = 2;
+  for (const side of ['la','ra']){ ctx.beginPath();
+    samples.forEach((smp, i)=>{ const q = smp[side]; i?ctx.lineTo(q.sx, q.sy):ctx.moveTo(q.sx, q.sy); }); ctx.stroke(); }
+  // ---- world entities, far -> near, all from the same world state ----
+  const draws = [];
+  if (SPR.propSprites && SPR.propSprites.length){
+    const CELL = 380;
+    for (let cy = Math.floor((player.wy-100)/CELL); cy <= Math.floor((player.wy+1500)/CELL); cy++)
+    for (let cx = Math.floor((player.wx-1600)/CELL); cx <= Math.floor((player.wx+1600)/CELL); cx++){
+      const h = hash2(cx*13+5, cy*17+3); if (h > 0.55) continue;
+      const px = cx*CELL + hash2(cx, cy*3)*CELL, py = cy*CELL + hash2(cx*3, cy)*CELL;
+      if (onRoad(px, py, 70)) continue;
+      const p = gunProject(px, py); if (!p) continue;
+      const spr = SPR.propSprites[(h*SPR.propSprites.length)|0];
+      draws.push({ d: p.d, f: () => { const w = 90*(1.9*p.s+0.12), hh = w*spr.h/spr.w;
+        ctx.globalAlpha = 0.95; ctx.drawImage(spr.img, p.sx-w/2, p.sy-hh, w, hh); ctx.globalAlpha = 1; } });
+    }
+  }
+  for (const w of wrecks){
+    const p = gunProject(w.x, w.y); if (!p) continue;
+    draws.push({ d: p.d, f: () => { const dw = w.spr.w*0.79*1.5*Math.pow(p.s,0.9), dh = dw*w.spr.h/w.spr.w;
+      ctx.save(); ctx.translate(p.sx, p.sy-dh*0.3); ctx.rotate(Math.PI/2 + (w.ang - player.heading));
+      ctx.globalAlpha = (!w.static && w.t>4.5) ? Math.max(0, 1-(w.t-4.5)/1.5) : 1;
+      ctx.drawImage(w.spr.img, -dw/2, -dh/2, dw, dh); ctx.restore(); } });
+  }
+  if (SPR.barrel) for (const b of barrels){
+    if (b.dead) continue;
+    const p = gunProject(b.x, b.y); if (!p) continue;
+    draws.push({ d: p.d, f: () => { const w = 40*(1.9*p.s+0.12), hh = w*SPR.barrel.h/SPR.barrel.w;
+      ctx.drawImage(SPR.barrel.img, p.sx-w/2, p.sy-hh, w, hh); } });
+  }
+  for (const pk of pickups){
+    const p = gunProject(pk.x, pk.y); if (!p) continue;
+    draws.push({ d: p.d, f: () => { const r = Math.max(5, 26*p.s+3);
+      ctx.save(); ctx.globalAlpha = 0.8; ctx.drawImage(ART.glow, p.sx-r*2, p.sy-r*3, r*4, r*4); ctx.restore(); } });
+  }
+  for (const pt of parts){
+    if (pt.kind!=='dust') continue;
+    const p = gunProject(pt.x, pt.y); if (!p) continue;
+    draws.push({ d: p.d-1, f: () => { const f2 = pt.t/pt.life, sz = pt.s*(2.0*p.s+0.15)*(1+f2*1.6);
+      ctx.globalAlpha = 0.30*(1-f2); ctx.drawImage(SPR.smoke.img, p.sx-sz/2, p.sy-sz*0.8, sz, sz); ctx.globalAlpha = 1; } });
+  }
+  for (const e of enemies){
+    const p = gunProject(e.x, e.y); if (!p) continue;
+    draws.push({ d: p.d, f: () => {
+      const dw = e.spr.w * e.scale * 1.5 * Math.pow(p.s, 0.9), dh = dw * (e.spr.h/e.spr.w);
+      ctx.fillStyle = 'rgba(30,16,6,0.30)';
+      ctx.beginPath(); ctx.ellipse(p.sx, p.sy, dw*0.42, Math.max(2, dw*0.13), 0, 0, 7); ctx.fill();
+      ctx.save(); ctx.translate(p.sx, p.sy - dh*0.30);
+      ctx.rotate(Math.PI/2 + (e.heading - player.heading)); ctx.scale(1, 0.92);
+      ctx.drawImage(e.spr.img, -dw/2, -dh/2, dw, dh);
+      if (e.flash>0){ ctx.globalAlpha = Math.min(1, e.flash*5); ctx.globalCompositeOperation = 'lighter';
+        ctx.drawImage(e.spr.img, -dw/2, -dh/2, dw, dh); }
+      ctx.restore();
+      if (e.hp<e.maxhp){ const bw = Math.max(16, dw*0.7), f3 = Math.max(0, e.hp/e.maxhp);
+        ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(p.sx-bw/2, p.sy-dh*0.85, bw, 4);
+        ctx.fillStyle = f3>0.4 ? '#d84b35' : '#ff2d1e'; ctx.fillRect(p.sx-bw/2, p.sy-dh*0.85, bw*f3, 4); }
+    } });
+  }
+  draws.sort((a, b) => b.d - a.d);
+  for (const dr of draws) dr.f();
+  // explosions (same sheet frames, projected)
+  for (const b of booms){
+    const p = gunProject(b.x, b.y); if (!p) continue;
+    const n = SPR.boom.length; if (!n) continue;
+    const idx = Math.min(n-1, (b.t/0.75*n)|0);
+    const sz = 150 * b.scale * (1.9*p.s + 0.06) * (1 + Math.sin(Math.min(1, b.t/0.75)*Math.PI)*0.3);
+    ctx.drawImage(SPR.boom[idx].img, p.sx-sz/2, p.sy-sz*0.75, sz, sz);
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = 0.4*(1-b.t/0.75);
+    ctx.drawImage(ART.glow, p.sx-sz, p.sy-sz*0.9, sz*2, sz*2); ctx.restore();
+  }
+  // debris + sparks
+  for (const pt of parts){
+    if (pt.kind==='dust') continue;
+    const p = gunProject(pt.x, pt.y); if (!p) continue;
+    const a = Math.max(0, 1 - pt.t/pt.life);
+    ctx.save(); ctx.globalAlpha = a;
+    if (pt.kind==='debris'){ ctx.fillStyle = pt.col; const sz = Math.max(1.5, pt.s*(1.9*p.s+0.1));
+      ctx.fillRect(p.sx-sz/2, p.sy-sz/2-10*p.s, sz, sz*0.6); }
+    else { ctx.fillStyle = pt.col; ctx.beginPath(); ctx.arc(p.sx, p.sy-8*p.s, Math.max(1, pt.s*p.s), 0, 7); ctx.fill(); }
+    ctx.restore();
+  }
+  // incoming enemy fire, growing as it reaches the camera
+  ctx.fillStyle = '#ff9a3c';
+  for (const b of ebullets){
+    const p = gunProject(b.x, b.y); if (!p) continue;
+    ctx.beginPath(); ctx.arc(p.sx, p.sy - 16*p.s, Math.max(1.5, 7*p.s+1), 0, 7); ctx.fill();
+  }
+  // floating score text
+  ctx.save(); ctx.font = '700 26px Verdana, sans-serif'; ctx.textAlign = 'center';
+  for (const f of floaters){
+    if (f.t<0) continue;
+    const p = gunProject(f.x, f.y); if (!p) continue;
+    ctx.globalAlpha = Math.max(0, 1-f.t/0.95); ctx.fillStyle = f.col;
+    ctx.fillText(f.txt, p.sx, p.sy - 60*p.s - f.t*40);
+  }
+  ctx.restore();
+  // ---- the truck itself: rear view + bed gun, near foreground ----
+  const tr = gunTruckRect();
+  ctx.fillStyle = 'rgba(20,10,4,0.35)';
+  ctx.beginPath(); ctx.ellipse(tr.mx, H+6, tr.w*0.52, 26, 0, 0, 7); ctx.fill();
+  if (SPR.rear) ctx.drawImage(SPR.rear.img, tr.x, tr.y, tr.w, tr.h);
+  else { ctx.fillStyle = '#4a4426'; rr(ctx, tr.x, tr.y+tr.h*0.25, tr.w, tr.h*0.75, 10); ctx.fill();
+         ctx.fillStyle = '#2e2a18'; ctx.fillRect(tr.mx-7, tr.y, 14, tr.h*0.3); }
+  if (gun.flash>0){
+    ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = Math.min(1, gun.flash*14);
+    ctx.drawImage(ART.glow, tr.mx-90, tr.my-90, 180, 180); ctx.restore();
+  }
+  for (const f of gunFx){
+    const a = 1 - f.t/0.09;
+    ctx.save(); ctx.lineCap = 'round';
+    ctx.globalAlpha = a*0.85; ctx.strokeStyle = '#ffd76a'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(f.x1, f.y1); ctx.lineTo(f.x2, f.y2); ctx.stroke();
+    ctx.globalAlpha = a; ctx.strokeStyle = '#fff3d0'; ctx.lineWidth = 1.2;
+    ctx.beginPath(); ctx.moveTo(f.x1, f.y1); ctx.lineTo(f.x2, f.y2); ctx.stroke();
+    ctx.restore();
+  }
+  // reticle
+  const axp = gun.ax*W, ayp = gun.ay*H, rad = (player.fireCd>0.1 ? 13 : 16);
+  ctx.save(); ctx.strokeStyle = 'rgba(255,90,50,0.95)'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.arc(axp, ayp, rad, 0, 7); ctx.stroke();
+  ctx.beginPath();
+  for (const dv of [[0,-1],[0,1],[-1,0],[1,0]]){
+    ctx.moveTo(axp+dv[0]*(rad+2), ayp+dv[1]*(rad+2));
+    ctx.lineTo(axp+dv[0]*(rad+9), ayp+dv[1]*(rad+9));
+  }
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,90,50,0.95)'; ctx.fillRect(axp-1.5, ayp-1.5, 3, 3);
+  ctx.restore();
+  ctx.restore(); // shake
+}
+function drawGunnerBanner(){
+  if (gun.bannerT<=0 || gun.phase!=='on') return;
+  ctx.save(); ctx.globalAlpha = Math.min(1, gun.bannerT/0.45);
+  ctx.font = '800 44px Verdana, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffb347'; ctx.shadowColor = 'rgba(0,0,0,0.7)'; ctx.shadowBlur = 12;
+  ctx.fillText('GUNNER!', W/2, H*0.30);
+  ctx.restore();
+}
+
 /* ---------------- [LIGHT] day cycle ---------------- */
 let duskF = 0;
 function computeDusk(){
@@ -1078,6 +1395,9 @@ function drawPickup(p){
 function draw(){
   ctx.clearRect(0,0,W,H);
   computeDusk();
+  if (gun.blend>=1){ // [GUNNER] fully over-the-shoulder: skip the top-down pass
+    drawGunner(); drawLighting(); drawHUD(); drawGunnerBanner(); return;
+  }
   const shx = game.shake ? (Math.random()-0.5)*game.shake : 0;
   const shy = game.shake ? (Math.random()-0.5)*game.shake : 0;
   ctx.save(); ctx.translate(shx, shy);
@@ -1188,8 +1508,17 @@ function draw(){
   ctx.restore();
   ctx.restore();
 
+  // [GUNNER] swing the over-the-shoulder layer in over the top-down world
+  if (gun.blend > 0){
+    ctx.save(); ctx.globalAlpha = gun.blend;
+    const gz = 0.92 + 0.08*gun.blend;
+    ctx.translate(W/2, H*0.72); ctx.scale(gz, gz); ctx.translate(-W/2, -H*0.72);
+    drawGunner();
+    ctx.restore();
+  }
   drawLighting();
   drawHUD();
+  drawGunnerBanner();
   drawSticks();
 }
 /* [LIGHT] screen-space grade: golden wash, dusk drift, horizon haze, vignette */
@@ -1250,6 +1579,20 @@ function drawHUD(){
     const bw = W*0.46, bx = (W-bw)/2;
     ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(bx, 58, bw, 8);
     ctx.fillStyle = '#e33224'; ctx.fillRect(bx, 58, bw*Math.max(0, boss.hp/boss.maxhp), 8);
+  }
+  // [GUNNER] countdown chip: reticle icon + seconds left (icons/numbers only)
+  if (gun.phase!=='off'){
+    const cx = W/2, cy = 88;
+    ctx.fillStyle = 'rgba(0,0,0,0.55)'; rr(ctx, cx-42, cy-15, 84, 30, 8); ctx.fill();
+    ctx.strokeStyle = '#ff8a70'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(cx-20, cy, 7, 0, 7); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx-20, cy-11); ctx.lineTo(cx-20, cy-8); ctx.moveTo(cx-20, cy+8); ctx.lineTo(cx-20, cy+11);
+    ctx.moveTo(cx-31, cy); ctx.lineTo(cx-28, cy); ctx.moveTo(cx-12, cy); ctx.lineTo(cx-9, cy);
+    ctx.stroke();
+    ctx.fillStyle = '#fff3da'; ctx.textAlign = 'left'; ctx.font = '700 19px Verdana, sans-serif';
+    ctx.fillText(gun.phase==='on' ? String(Math.max(0, Math.ceil(gun.left))) : (gun.phase==='in' ? '30' : '0'), cx+0, cy+1);
+    ctx.font = '700 21px Verdana, sans-serif';
   }
   ctx.restore();
 }
