@@ -1,0 +1,696 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>ROADKILL CHASE — STACKED</title>
+<style>
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+  html,body{width:100%;height:100%;overflow:hidden;background:#191411;touch-action:none;overscroll-behavior:none}
+  #game{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+  .overlay{position:fixed;inset:0;z-index:1300;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(12,8,6,.72);color:#f3e2c7;font-family:'Trebuchet MS',Verdana,sans-serif;text-align:center;padding:24px}
+  .overlay h1{font-size:34px;letter-spacing:2px;color:#ffb347;text-shadow:0 3px 0 #7a2d12,0 6px 18px #000;margin-bottom:6px}
+  .overlay h2{font-size:17px;letter-spacing:4px;color:#e8e3d8;margin-bottom:26px}
+  .overlay p{font-size:15px;line-height:1.55;color:#d8c9ae;max-width:320px;margin-bottom:26px}
+  .bigbtn{z-index:1400;background:#c33d12;color:#fff;border:3px solid #ffb347;border-radius:14px;
+    font-family:inherit;font-size:21px;font-weight:bold;letter-spacing:1px;padding:14px 42px;cursor:pointer;
+    box-shadow:0 6px 0 #6e1f08,0 10px 24px rgba(0,0,0,.6)}
+  .bigbtn:active{transform:translateY(4px);box-shadow:0 2px 0 #6e1f08}
+  #overScreen{display:none}
+  #loadScreen{background:#14100d}
+  #loadBar{width:230px;height:14px;border:2px solid #ffb347;border-radius:8px;overflow:hidden;margin-top:14px}
+  #loadFill{height:100%;width:0%;background:#c33d12}
+  .stat{font-size:19px;color:#ffb347;margin-bottom:20px}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div class="overlay" id="loadScreen">
+  <h1>ROADKILL CHASE</h1><h2>— STACKED —</h2>
+  <p>Keying sprite sheets &amp; pre-rendering stacked cars…</p>
+  <div id="loadBar"><div id="loadFill"></div></div>
+</div>
+
+<div class="overlay" id="startScreen" style="display:none">
+  <h1>ROADKILL CHASE</h1><h2>— STACKED —</h2>
+  <p>LEFT thumb drives. RIGHT thumb aims — your gun fires while you push it.<br>
+     They'll swarm you, box you in and shoot back. Blow up the red barrels.<br>
+     Grab hearts &amp; wrenches from the wreckage. Don't stop.</p>
+  <button class="bigbtn" id="startBtn">START ENGINE</button>
+</div>
+
+<div class="overlay" id="overScreen">
+  <h1>WRECKED!</h1><h2>— STACKED —</h2>
+  <div class="stat" id="finalStats"></div>
+  <button class="bigbtn" id="againBtn">RUN IT AGAIN</button>
+</div>
+
+<script>
+'use strict';
+/* ============================================================
+   ROADKILL CHASE — STACKED
+   Sprite-stack bake-off variant. Vehicles are extracted from
+   Cherie's sheets (bg keyed out at load), sliced into horizontal
+   layers, stacked with an upward offset per layer for fake-3D
+   volume, then pre-rendered at 32 headings. Runtime only blits
+   pre-rendered frames. Road / props / FX stay flat.
+   ============================================================ */
+
+// ---------- measured sprite boxes on the sheets (x, y, w, h) ----------
+const SPR = {
+  player:    {s:1, b:[7,16,120,68]},
+  tech:      {s:1, b:[8,99,118,68]},      // green gun-truck, enemy hands
+  sedanA:    {s:1, b:[7,355,119,54]},
+  sedanB:    {s:1, b:[139,356,118,53]},
+  sedanC:    {s:1, b:[8,435,118,54]},
+  sedanPale: {s:1, b:[799,352,118,57]},
+  sedanBlk:  {s:1, b:[1064,352,117,57]},
+  jeepA:     {s:1, b:[147,512,99,63]},
+  jeepB:     {s:1, b:[12,596,102,84]},
+  pickupTan: {s:1, b:[271,680,116,60]},
+  pickupBlk: {s:1, b:[140,764,115,84]},
+  boom1:     {s:1, b:[669,512,119,84]},
+  boom2:     {s:1, b:[798,512,121,84]},
+  boom3:     {s:1, b:[933,513,115,83]},
+  boom4:     {s:1, b:[1066,515,111,81]},
+  boomDark:  {s:1, b:[670,680,117,84]},
+  smoke:     {s:1, b:[810,680,99,81]},
+  heart:     {s:1, b:[662,1092,48,50]},
+  wrench:    {s:1, b:[1005,1092,58,52]},
+  barrel:    {s:1, b:[578,1178,56,52]},
+  cactus:    {s:1, b:[582,1085,44,66]},
+  rock:      {s:1, b:[500,1090,60,58]},
+  wreck1:    {s:2, b:[790,525,140,80]},
+  wreck2:    {s:2, b:[925,515,140,90]},
+  roadTile:  {s:3, b:[288,5,84,109], flat:true, raw:true},
+};
+
+// ---------- stack tuning ----------
+const STACK_LAYERS = 11;     // horizontal slices per car
+const STACK_DY     = 2.4;    // px of upward offset per layer (sprite px)
+const HEADINGS     = 32;     // pre-rendered rotations per vehicle type
+
+// ---------- canvas ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);   // perf cap: stacked blits stay cheap
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+}
+window.addEventListener('resize', () => { resize(); if (typeof buildBG === 'function') buildBG(); });
+resize();
+
+// ---------- sheet loading + keying ----------
+function loadImg(src){ return new Promise((res, rej)=>{ const i = new Image(); i.onload = ()=>res(i); i.onerror = rej; i.src = src; }); }
+
+function keySheet(img){
+  // Flood-fill keying: only background CONNECTED to the sheet's borders is
+  // removed. Dark vehicle bodies that merely resemble the slate bg are
+  // enclosed by their outlines, so they stay fully opaque (no ghost cars).
+  const c = document.createElement('canvas'); c.width = img.width; c.height = img.height;
+  const g = c.getContext('2d'); g.drawImage(img, 0, 0);
+  const Wd = c.width, Hd = c.height;
+  const id = g.getImageData(0, 0, Wd, Hd);
+  const d = id.data;
+  const br = d[12], bgc = d[13], bb = d[14];           // corner sample (~3,3)
+  const cand = new Uint8Array(Wd * Hd);
+  for (let p = 0, i = 0; p < Wd * Hd; p++, i += 4){
+    const dist = Math.abs(d[i]-br) + Math.abs(d[i+1]-bgc) + Math.abs(d[i+2]-bb);
+    if (dist < 78) cand[p] = 1;
+  }
+  const seen = new Uint8Array(Wd * Hd);
+  const stack = [];
+  for (let x = 0; x < Wd; x++){ if (cand[x]) stack.push(x); const b = (Hd-1)*Wd + x; if (cand[b]) stack.push(b); }
+  for (let y = 0; y < Hd; y++){ const l = y*Wd, r = y*Wd + Wd - 1; if (cand[l]) stack.push(l); if (cand[r]) stack.push(r); }
+  while (stack.length){
+    const p = stack.pop();
+    if (seen[p]) continue;
+    seen[p] = 1;
+    const x = p % Wd, y = (p / Wd) | 0;
+    if (x > 0 && cand[p-1] && !seen[p-1]) stack.push(p-1);
+    if (x < Wd-1 && cand[p+1] && !seen[p+1]) stack.push(p+1);
+    if (y > 0 && cand[p-Wd] && !seen[p-Wd]) stack.push(p-Wd);
+    if (y < Hd-1 && cand[p+Wd] && !seen[p+Wd]) stack.push(p+Wd);
+  }
+  for (let p = 0, i = 0; p < Wd * Hd; p++, i += 4) if (seen[p]) d[i+3] = 0;
+  g.putImageData(id, 0, 0);
+  return c;
+}
+
+function extract(keyed, box){
+  const [x, y, w, h] = box;
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.drawImage(keyed, x, y, w, h, 0, 0, w, h);
+  // trim to alpha bbox
+  const id = g.getImageData(0, 0, w, h), d = id.data;
+  let x0 = w, x1 = -1, y0 = h, y1 = -1;
+  for (let yy = 0; yy < h; yy++) for (let xx = 0; xx < w; xx++){
+    if (d[(yy*w+xx)*4+3] > 40){ if (xx<x0)x0=xx; if (xx>x1)x1=xx; if (yy<y0)y0=yy; if (yy>y1)y1=yy; }
+  }
+  if (x1 < 0) return c;
+  const t = document.createElement('canvas'); t.width = x1-x0+1; t.height = y1-y0+1;
+  t.getContext('2d').drawImage(c, x0, y0, t.width, t.height, 0, 0, t.width, t.height);
+  return t;
+}
+
+// ---------- sprite stacking ----------
+function stackSprite(spr){
+  const w = spr.width, h = spr.height, L = STACK_LAYERS;
+  const sh = h / L, extra = Math.ceil((L-1) * STACK_DY);
+  const c = document.createElement('canvas'); c.width = w; c.height = h + extra;
+  const g = c.getContext('2d');
+  for (let i = 0; i < L; i++){                        // i = 0 bottom slice → L-1 top slice
+    const sy = h - (i+1) * sh;
+    g.drawImage(spr, 0, sy, w, sh + 1.5, 0, sy + (L-1-i) * STACK_DY, w, sh + 1.5);
+  }
+  // shade the lower stack so the extrusion reads as solid depth, not ghost bands
+  const grad = g.createLinearGradient(0, c.height, 0, c.height * 0.35);
+  grad.addColorStop(0, 'rgba(10,6,4,0.42)');
+  grad.addColorStop(1, 'rgba(10,6,4,0)');
+  g.globalCompositeOperation = 'source-atop';
+  g.fillStyle = grad; g.fillRect(0, 0, c.width, c.height);
+  g.globalCompositeOperation = 'source-over';
+  return c;
+}
+
+function prerenderHeadings(stacked){
+  const w = stacked.width, h = stacked.height;
+  const diag = Math.ceil(Math.hypot(w, h)) + 4;
+  const frames = [];
+  for (let i = 0; i < HEADINGS; i++){
+    const c = document.createElement('canvas'); c.width = diag; c.height = diag;
+    const g = c.getContext('2d');
+    g.translate(diag/2, diag/2);
+    g.rotate(i * Math.PI * 2 / HEADINGS + Math.PI/2);  // sprite front points LEFT; heading 0 = up
+    g.drawImage(stacked, -w/2, -h/2);
+    frames.push(c);
+  }
+  return { frames, diag };
+}
+
+// ---------- audio (tiny synth, starts on first gesture) ----------
+let AC = null, masterGain = null;
+function initAudio(){
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = AC.createGain(); masterGain.gain.value = 0.25; masterGain.connect(AC.destination);
+  } catch(e){ AC = null; }
+}
+function blip(freq, dur, type, vol){
+  if (!AC) return;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type || 'square'; o.frequency.value = freq;
+  g.gain.setValueAtTime(vol, AC.currentTime);
+  g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + dur);
+  o.connect(g); g.connect(masterGain); o.start(); o.stop(AC.currentTime + dur);
+}
+function noiseBurst(dur, vol){
+  if (!AC) return;
+  const n = Math.floor(AC.sampleRate * dur), buf = AC.createBuffer(1, n, AC.sampleRate);
+  const ch = buf.getChannelData(0); for (let i = 0; i < n; i++) ch[i] = (Math.random()*2-1) * (1 - i/n);
+  const src = AC.createBufferSource(); src.buffer = buf;
+  const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900;
+  const g = AC.createGain(); g.gain.value = vol;
+  src.connect(f); f.connect(g); g.connect(masterGain); src.start();
+}
+
+// ---------- game state ----------
+const ROAD_W = 300;
+let ART = null;               // extracted sprites + pre-rendered vehicle frames
+let state = 'loading';        // loading | title | play | over
+let player, enemies, bullets, ebullets, booms, pickups, wrecks, barrels, props;
+let kills, score, distM, elapsed, shake, spawnT, barrelT, propT, fpsEMA = 60;
+let lastTs = 0;
+
+const VEH_TYPES = [
+  { key:'sedanA',    hp:30, spd:1.00, fire:0.55, w:94 },
+  { key:'sedanB',    hp:30, spd:1.02, fire:0.55, w:94 },
+  { key:'sedanC',    hp:30, spd:0.98, fire:0.50, w:94 },
+  { key:'sedanPale', hp:34, spd:1.00, fire:0.55, w:94 },
+  { key:'sedanBlk',  hp:38, spd:1.04, fire:0.65, w:94 },
+  { key:'jeepA',     hp:24, spd:1.10, fire:0.70, w:86 },
+  { key:'jeepB',     hp:24, spd:1.12, fire:0.70, w:86 },
+  { key:'pickupTan', hp:44, spd:0.94, fire:0.60, w:98 },
+  { key:'pickupBlk', hp:48, spd:0.96, fire:0.65, w:98 },
+  { key:'tech',      hp:58, spd:0.92, fire:0.95, w:98 },
+];
+
+function reset(){
+  player = { x: W/2, y: H*0.62, vx: 0, vy: 0, heading: 0, hp: 100, fireT: 0, hurtT: 0, dead: false };
+  enemies = []; bullets = []; ebullets = []; booms = []; pickups = []; wrecks = []; barrels = []; props = [];
+  kills = 0; score = 0; distM = 0; elapsed = 0; shake = 0; spawnT = 0; barrelT = 2.5; propT = 0;
+  for (let i = 0; i < 6; i++) spawnEnemy(true);
+  for (let i = 0; i < 14; i++) spawnProp(true);
+}
+function roadCX(){ return W/2; }
+function targetSwarm(){ return Math.min(6 + elapsed * 0.35, 48); }
+
+function spawnEnemy(anywhere){
+  const t = VEH_TYPES[Math.floor(Math.random() * VEH_TYPES.length)];
+  const roll = Math.random();
+  let x, y, mode;
+  if (anywhere){
+    mode = 'chase';
+    for (let tries = 0; tries < 9; tries++){
+      x = roadCX() + (Math.random()*2-1) * ROAD_W/2; y = Math.random() * H;
+      if (!player || Math.hypot(x - player.x, y - player.y) > 290) break;
+    }
+  }
+  else if (roll < 0.62){ x = roadCX() + (Math.random()*2-1) * (ROAD_W/2 + 30); y = H + 90; mode = 'chase'; }        // behind
+  else if (roll < 0.85){ x = roadCX() + (Math.random()*2-1) * ROAD_W/2; y = -90; mode = 'front'; }                    // cuts in front
+  else { x = Math.random() < 0.5 ? -70 : W + 70; y = H * (0.25 + Math.random()*0.5); mode = 'side'; }                 // pulls alongside
+  enemies.push({
+    type: t, x, y, vx: 0, vy: 0, heading: 0, hp: t.hp, maxhp: t.hp,
+    fireT: 1 + Math.random()*2, mode, sideOff: (Math.random()*2-1) * 105,
+    wob: Math.random() * Math.PI * 2, ramT: 0,
+  });
+}
+function spawnProp(anywhere){
+  const spr = Math.random() < 0.55 ? ART.cactus : ART.rock;
+  const side = Math.random() < 0.5 ? -1 : 1;
+  const px = Math.max(2, Math.min(W - 46, roadCX() + side * (ROAD_W/2 + 26 + Math.random() * 70)));
+  props.push({ spr, x: px, y: anywhere ? Math.random() * H : -50, s: 0.7 + Math.random()*0.5 });
+}
+function spawnBarrel(){
+  barrels.push({ x: roadCX() + (Math.random()*2-1) * (ROAD_W/2 - 24), y: -50, hp: 10, r: 17 });
+}
+
+// ---------- input: twin-stick + desktop ----------
+const driveStick = { id: null, ax: 0, ay: 0, dx: 0, dy: 0 };
+const aimStick   = { id: null, ax: 0, ay: 0, dx: 0, dy: 0 };
+const keys = {};
+let mouse = { x: 0, y: 0, down: false };
+
+function stickVec(s){
+  const m = Math.hypot(s.dx, s.dy), max = 55;
+  if (m < 6) return { x: 0, y: 0, mag: 0 };
+  const cl = Math.min(m, max);
+  return { x: s.dx / m * cl / max, y: s.dy / m * cl / max, mag: cl / max };
+}
+cv.addEventListener('pointerdown', e => {
+  initAudio();
+  const s = e.clientX < W/2 ? driveStick : aimStick;
+  if (s.id !== null) return;
+  s.id = e.pointerId; s.ax = e.clientX; s.ay = e.clientY; s.dx = 0; s.dy = 0;
+  cv.setPointerCapture(e.pointerId);
+  e.preventDefault();
+});
+cv.addEventListener('pointermove', e => {
+  for (const s of [driveStick, aimStick])
+    if (s.id === e.pointerId){ s.dx = e.clientX - s.ax; s.dy = e.clientY - s.ay; }
+  if (e.pointerType === 'mouse'){ mouse.x = e.clientX; mouse.y = e.clientY; }
+});
+function stickEnd(e){
+  for (const s of [driveStick, aimStick])
+    if (s.id === e.pointerId){ s.id = null; s.dx = 0; s.dy = 0; }
+  if (e.pointerType === 'mouse') mouse.down = false;
+}
+cv.addEventListener('pointerup', stickEnd);
+cv.addEventListener('pointercancel', stickEnd);
+cv.addEventListener('mousedown', ()=>{ mouse.down = true; });
+window.addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (e.key === ' ') e.preventDefault(); });
+window.addEventListener('keyup',   e => { keys[e.key.toLowerCase()] = false; });
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault());
+
+// ---------- combat helpers ----------
+function explode(x, y, r, dmg, hurtPlayer){
+  booms.push({ x, y, t: 0, dur: 0.5, r });
+  shake = Math.min(shake + r * 0.10, 16);
+  noiseBurst(0.35, 0.5);
+  const hit = (o, orad) => Math.hypot(o.x - x, o.y - y) < r + orad;
+  for (const e of enemies) if (hit(e, 30)){ e.hp -= dmg; e.flash = 0.12; }
+  if (hurtPlayer && hit(player, 30)) hurtPlayerBy(dmg * 0.7);
+  for (const b of barrels) if (Math.hypot(b.x-x, b.y-y) < r + b.r && b.hp > 0){ b.hp = 0; b.chainT = 0.09; }
+}
+function hurtPlayerBy(d){
+  if (player.dead) return;
+  player.hp -= d; player.hurtT = 0.18;
+  if (player.hp <= 0){ player.hp = 0; player.dead = true; explode(player.x, player.y, 85, 0, false); setTimeout(gameOver, 700); }
+}
+function gameOver(){
+  if (state !== 'play') return;
+  state = 'over';
+  document.getElementById('finalStats').textContent =
+    '☠ ' + kills + ' kills · ' + Math.floor(distM) + ' m · score ' + score;
+  document.getElementById('overScreen').style.display = 'flex';
+}
+
+// ---------- update ----------
+function update(dt){
+  elapsed += dt;
+  const dv = stickVec(driveStick), av = stickVec(aimStick);
+
+  // player drive: stick steers/speeds; keys override-add
+  let ix = dv.x, iy = dv.y;
+  if (keys['a'] || keys['arrowleft']) ix -= 1;
+  if (keys['d'] || keys['arrowright']) ix += 1;
+  if (keys['w'] || keys['arrowup']) iy -= 1;
+  if (keys['s'] || keys['arrowdown']) iy += 1;
+  const il = Math.hypot(ix, iy); if (il > 1){ ix /= il; iy /= il; }
+
+  const scroll = 300 - iy * 130;                       // world speed (auto-drive + stick)
+  player.x += ix * 265 * dt;
+  player.x = Math.max(26, Math.min(W - 26, player.x));
+  player.y = H * 0.62 + iy * 90;
+  player.heading += ((ix * 0.55) - player.heading) * Math.min(1, dt * 7);
+  distM += scroll * dt / 46;
+  score = kills * 100 + Math.floor(distM);
+  if (player.hurtT > 0) player.hurtT -= dt;
+
+  // firing: aim stick deflected, or mouse held / space
+  player.fireT -= dt;
+  let aim = null;
+  if (av.mag > 0.25) aim = Math.atan2(av.y, av.x);
+  else if (mouse.down || keys[' ']) aim = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+  if (aim !== null && player.fireT <= 0 && !player.dead){
+    player.fireT = 0.115;
+    const sp = 740, gx = player.x + Math.cos(player.heading - Math.PI/2) * 6, gy = player.y - 20;
+    bullets.push({ x: gx, y: gy, vx: Math.cos(aim) * sp, vy: Math.sin(aim) * sp, life: 0.85 });
+    blip(660 + Math.random()*90, 0.06, 'square', 0.10);
+  }
+
+  // spawn pressure
+  spawnT -= dt;
+  if (enemies.length < targetSwarm() && spawnT <= 0){ spawnEnemy(false); spawnT = 0.35; }
+  barrelT -= dt; if (barrelT <= 0){ spawnBarrel(); barrelT = 4 + Math.random() * 5; }
+  propT -= dt; if (propT <= 0){ spawnProp(false); propT = 0.5; }
+
+  // world scroll movers
+  for (const p of props){ p.y += scroll * dt; }
+  props = props.filter(p => p.y < H + 70);
+  for (const b of barrels){ b.y += scroll * dt; if (b.chainT !== undefined){ b.chainT -= dt; if (b.chainT <= 0 && b.hp <= 0){ explode(b.x, b.y, 92, 46, true); b.gone = true; } } }
+  barrels = barrels.filter(b => b.y < H + 60 && !b.gone);
+  for (const w of wrecks){ w.y += scroll * dt; w.life -= dt; }
+  wrecks = wrecks.filter(w => w.life > 0 && w.y < H + 80);
+
+  // enemies
+  const diff = 1 + Math.min(elapsed / 150, 0.9);
+  for (const e of enemies){
+    e.wob += dt * 2;
+    let tx, ty, want;
+    if (e.mode === 'front'){ tx = player.x + e.sideOff * 0.8; ty = player.y - 165; want = scroll * 0.86; }
+    else if (e.mode === 'side'){ tx = player.x + Math.sign(e.sideOff || 1) * 88; ty = player.y + Math.sin(e.wob) * 26; want = scroll; }
+    else { tx = player.x + e.sideOff; ty = player.y + 128 + Math.sin(e.wob * 0.7) * 30; want = scroll * 1.22; }
+    const dx = tx - e.x, dy = ty - e.y;
+    const steer = Math.max(-260, Math.min(260, dx * 2.4));
+    e.vx += (steer - e.vx) * Math.min(1, dt * 3);
+    const vyT = (scroll - want * e.type.spd) + Math.max(-190, Math.min(190, dy * 2.2));
+    e.vy += (vyT - e.vy) * Math.min(1, dt * 2.6);
+    e.x += e.vx * dt; e.y += e.vy * dt;
+    // facing = velocity relative to the ground (screen vel minus world scroll)
+    e.heading += ((Math.atan2(e.vx, scroll - e.vy) * 0.85) - e.heading) * Math.min(1, dt * 5);
+    if (e.flash > 0) e.flash -= dt;
+
+    // enemy fire
+    e.fireT -= dt;
+    const pd = Math.hypot(player.x - e.x, player.y - e.y);
+    if (e.fireT <= 0 && pd < 430 && !player.dead){
+      e.fireT = (3.6 / (e.type.fire * diff)) * (0.7 + Math.random() * 0.6);
+      const a = Math.atan2(player.y - e.y, player.x - e.x) + (Math.random() - 0.5) * 0.16;
+      ebullets.push({ x: e.x, y: e.y, vx: Math.cos(a) * 430, vy: Math.sin(a) * 430, life: 1.15 });
+    }
+    // ram
+    if (e.ramT > 0) e.ramT -= dt;
+    if (pd < 52 && e.ramT <= 0){
+      e.ramT = 0.5; e.hp -= 15; hurtPlayerBy(7);
+      const push = Math.atan2(e.y - player.y, e.x - player.x);
+      e.vx += Math.cos(push) * 190; e.vy += Math.sin(push) * 190;
+      shake = Math.min(shake + 4, 14); noiseBurst(0.12, 0.25);
+    }
+  }
+  // separation: no two cars share the same patch of road
+  for (let i = 0; i < enemies.length; i++) for (let j = i + 1; j < enemies.length; j++){
+    const a = enemies[i], b = enemies[j];
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+    if (d > 0.01 && d < 58){
+      const push = (58 - d) / 2, ux = dx / d, uy = dy / d;
+      a.x -= ux * push; a.y -= uy * push * 0.5;
+      b.x += ux * push; b.y += uy * push * 0.5;
+    }
+  }
+  enemies = enemies.filter(e => e.y > -190 && e.y < H + 190 && e.x > -190 && e.x < W + 190);
+
+  // player bullets
+  for (const b of bullets){
+    b.x += b.vx * dt; b.y += (b.vy + scroll * 0.25) * dt; b.life -= dt;
+    for (const e of enemies){
+      if (Math.abs(b.x - e.x) < 34 && Math.abs(b.y - e.y) < 30){ e.hp -= 14; e.flash = 0.1; b.life = 0; break; }
+    }
+    if (b.life > 0) for (const br of barrels){
+      if (Math.abs(b.x - br.x) < br.r + 4 && Math.abs(b.y - br.y) < br.r + 4){ br.hp -= 9; b.life = 0; if (br.hp <= 0 && br.chainT === undefined){ explode(br.x, br.y, 92, 46, true); br.gone = true; } break; }
+    }
+  }
+  bullets = bullets.filter(b => b.life > 0 && b.y > -40 && b.y < H + 40 && b.x > -40 && b.x < W + 40);
+
+  // enemy bullets
+  for (const b of ebullets){
+    b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+    if (Math.abs(b.x - player.x) < 27 && Math.abs(b.y - player.y) < 25){ hurtPlayerBy(3); b.life = 0; }
+  }
+  ebullets = ebullets.filter(b => b.life > 0 && b.y > -40 && b.y < H + 40 && b.x > -40 && b.x < W + 40);
+
+  // kills → wrecks + pickups
+  for (const e of enemies){
+    if (e.hp <= 0 && !e.counted){
+      e.counted = true; kills++;
+      explode(e.x, e.y, 62, 14, false);
+      wrecks.push({ x: e.x, y: e.y, spr: Math.random() < 0.5 ? ART.wreck1 : ART.wreck2,
+                    rot: Math.random() * Math.PI * 2, life: 7, burn: 2.2 });
+      const r = Math.random();
+      if (r < 0.24) pickups.push({ x: e.x, y: e.y, kind: 'heart', t: 0 });
+      else if (r < 0.40) pickups.push({ x: e.x, y: e.y, kind: 'wrench', t: 0 });
+    }
+  }
+  enemies = enemies.filter(e => e.hp > 0);
+
+  // wreck hazards
+  for (const w of wrecks){
+    if (w.burn > 0) w.burn -= dt;
+    if (Math.hypot(w.x - player.x, w.y - player.y) < 44){
+      hurtPlayerBy(12 * dt);
+      player.x += (player.x - w.x) * dt * 2.2;
+    }
+  }
+
+  // pickups
+  for (const p of pickups){
+    p.t += dt; p.y += scroll * dt * 0.92;
+    const d = Math.hypot(p.x - player.x, p.y - player.y);
+    if (d < 130){ p.x += (player.x - p.x) * dt * 3.4; p.y += (player.y - p.y) * dt * 3.4; }
+    if (d < 32){ p.got = true; player.hp = Math.min(100, player.hp + (p.kind === 'heart' ? 22 : 38)); blip(880, 0.12, 'sine', 0.16); }
+  }
+  pickups = pickups.filter(p => !p.got && p.y < H + 40);
+
+  for (const b of booms) b.t += dt;
+  booms = booms.filter(b => b.t < b.dur);
+  if (shake > 0) shake = Math.max(0, shake - dt * 26);
+}
+
+// ---------- render ----------
+function drawVehicle(frameset, x, y, heading, wpx, flash){
+  const frames = frameset.frames;
+  let idx = Math.round(((heading % (Math.PI*2)) + Math.PI*2) % (Math.PI*2) / (Math.PI*2) * HEADINGS) % HEADINGS;
+  const f = frames[idx];
+  const scale = wpx / frameset.srcW;
+  const dw = frameset.diag * scale, dh = frameset.diag * scale;
+  ctx.drawImage(f, x - dw/2, y - dh/2, dw, dh);
+  if (flash > 0){
+    ctx.save(); ctx.globalAlpha = Math.min(flash * 5, 0.7); ctx.globalCompositeOperation = 'lighter';
+    ctx.drawImage(f, x - dw/2, y - dh/2, dw, dh); ctx.restore();
+  }
+}
+
+// pre-rendered scrolling background strip (sand + sheet3 road tiles), built once
+let bgStrip = null, bgTileH = 0;
+function buildBG(){
+  if (!ART || !ART.roadTile) return;
+  const tile = ART.roadTile;
+  bgTileH = tile.height * (ROAD_W / tile.width);
+  const stripH = Math.ceil(H + bgTileH * 2);
+  const c = document.createElement('canvas');
+  c.width = Math.round(W * DPR); c.height = Math.round(stripH * DPR);
+  const g = c.getContext('2d'); g.scale(DPR, DPR);
+  g.fillStyle = '#c9a35f'; g.fillRect(0, 0, W, stripH);
+  g.fillStyle = 'rgba(160,124,62,.55)';
+  for (let y = 0; y < stripH; y += 47) for (let x = 13; x < W; x += 61)
+    g.fillRect((x + y * 7) % W, y, 5, 3);
+  const rx = roadCX() - ROAD_W/2;
+  for (let y = 0; y < stripH; y += bgTileH) g.drawImage(tile, rx, y, ROAD_W, bgTileH);
+  g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(rx, 0, 4, stripH); g.fillRect(rx + ROAD_W - 4, 0, 4, stripH);
+  bgStrip = c;
+}
+
+function render(){
+  if (bgStrip){
+    const roff = (distM * 46) % bgTileH;
+    ctx.drawImage(bgStrip, 0, -bgTileH + roff, W, H + bgTileH * 2);
+  } else {
+    ctx.fillStyle = '#c9a35f'; ctx.fillRect(0, 0, W, H);
+  }
+
+  ctx.save();
+  if (shake > 0) ctx.translate((Math.random()-0.5) * shake, (Math.random()-0.5) * shake);
+
+  for (const p of props) ctx.drawImage(p.spr, p.x - p.spr.width*p.s/2, p.y - p.spr.height*p.s/2, p.spr.width*p.s, p.spr.height*p.s);
+  for (const b of barrels){
+    ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(b.x, b.y + 12, 16, 6, 0, 0, 7); ctx.fill();
+    ctx.drawImage(ART.barrel, b.x - 17, b.y - 17, 34, 31);
+  }
+  for (const w of wrecks){
+    ctx.save(); ctx.translate(w.x, w.y); ctx.rotate(w.rot);
+    ctx.drawImage(w.spr, -w.spr.width*0.42, -w.spr.height*0.42, w.spr.width*0.84, w.spr.height*0.84);
+    ctx.restore();
+    if (w.burn > 0){
+      const f = ART.boomFrames[Math.floor(w.burn * 9) % ART.boomFrames.length];
+      ctx.globalAlpha = 0.75; ctx.drawImage(f, w.x - 30, w.y - 44, 60, 46); ctx.globalAlpha = 1;
+    }
+  }
+  for (const p of pickups){
+    const spr = p.kind === 'heart' ? ART.heart : ART.wrench;
+    const bob = Math.sin(p.t * 6) * 3;
+    ctx.drawImage(spr, p.x - 15, p.y - 15 + bob, 30, 29);
+  }
+
+  // enemy cars (stacked)
+  for (const e of enemies){
+    ctx.fillStyle = 'rgba(0,0,0,.28)';
+    ctx.beginPath(); ctx.ellipse(e.x + 4, e.y + 16, 40, 13, 0, 0, 7); ctx.fill();
+    drawVehicle(ART.veh[e.type.key], e.x, e.y, e.heading, e.type.w, e.flash || 0);
+    if (e.hp < e.maxhp){
+      ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(e.x - 22, e.y - 40, 44, 5);
+      ctx.fillStyle = '#e2483a'; ctx.fillRect(e.x - 22, e.y - 40, 44 * Math.max(e.hp, 0) / e.maxhp, 5);
+    }
+  }
+
+  // player (stacked)
+  if (!player.dead){
+    ctx.fillStyle = 'rgba(0,0,0,.3)';
+    ctx.beginPath(); ctx.ellipse(player.x + 4, player.y + 17, 42, 14, 0, 0, 7); ctx.fill();
+    drawVehicle(ART.veh.player, player.x, player.y, player.heading, 100, player.hurtT > 0 ? 0.1 : 0);
+  }
+
+  // tracers
+  ctx.fillStyle = '#ffe9a3';
+  for (const b of bullets) ctx.fillRect(b.x - 5, b.y - 1.6, 10, 3.2);
+  ctx.fillStyle = '#ff7a5c';
+  for (const b of ebullets) ctx.fillRect(b.x - 4, b.y - 1.6, 8, 3.2);
+
+  // explosions (flat FX)
+  for (const b of booms){
+    const k = b.t / b.dur;
+    const f = ART.boomFrames[Math.min(ART.boomFrames.length - 1, Math.floor(k * ART.boomFrames.length))];
+    const s = b.r * 2.3 * (0.6 + k * 0.7);
+    ctx.globalAlpha = 1 - k * 0.55;
+    ctx.drawImage(f, b.x - s/2, b.y - s/2, s, s * 0.78);
+    ctx.globalAlpha = 1;
+  }
+  ctx.restore();
+
+  // sticks
+  for (const [s, col] of [[driveStick, '#ffb347'], [aimStick, '#ff5c39']]){
+    if (s.id === null) continue;
+    const v = stickVec(s);
+    ctx.strokeStyle = col; ctx.globalAlpha = 0.55; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(s.ax, s.ay, 52, 0, 7); ctx.stroke();
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.arc(s.ax + v.x * 40, s.ay + v.y * 40, 21, 0, 7); ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // HUD — icons + numbers only
+  ctx.drawImage(ART.heart, 12, 10, 26, 25);
+  ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(44, 14, 104, 15);
+  ctx.fillStyle = player.hp > 30 ? '#7ed957' : '#e2483a';
+  ctx.fillRect(46, 16, 100 * Math.max(player.hp, 0) / 100, 11);
+  ctx.fillStyle = '#fff'; ctx.font = 'bold 15px Verdana'; ctx.textAlign = 'left';
+  ctx.fillText(Math.ceil(player.hp), 152, 28);
+  ctx.textAlign = 'right'; ctx.fillStyle = '#ffe9a3';
+  ctx.font = 'bold 19px Verdana';
+  ctx.fillText(score, W - 12, 30);
+  ctx.font = 'bold 13px Verdana'; ctx.fillStyle = '#fff';
+  ctx.fillText('☠ ' + kills + ' · ' + enemies.length + ' on tail', W - 12, 50);
+}
+
+// ---------- main loop ----------
+function loop(ts){
+  requestAnimationFrame(loop);
+  const dt = Math.min((ts - lastTs) / 1000 || 0.016, 0.05);
+  lastTs = ts;
+  if (dt > 0) fpsEMA += ((1 / dt) - fpsEMA) * 0.05;
+  if (state === 'play'){ update(dt); render(); }
+  else if (state === 'over'){ render(); }
+}
+
+// ---------- boot ----------
+(async function boot(){
+  const fill = document.getElementById('loadFill');
+  const sheets = [], rawSheets = [];
+  for (let i = 1; i <= 3; i++){
+    const img = await loadImg('sheet' + i + '.jpg');
+    const rc = document.createElement('canvas'); rc.width = img.width; rc.height = img.height;
+    rc.getContext('2d').drawImage(img, 0, 0);
+    rawSheets.push(rc);
+    sheets.push(keySheet(img));
+    fill.style.width = (i * 22) + '%';
+  }
+  const get = name => {
+    const def = SPR[name];
+    if (def.raw){ const [x, y, w, h] = def.b; const t = document.createElement('canvas'); t.width = w; t.height = h; t.getContext('2d').drawImage(rawSheets[def.s - 1], x, y, w, h, 0, 0, w, h); return t; }
+    return extract(sheets[def.s - 1], def.b);
+  };
+  ART = { veh: {}, boomFrames: [] };
+  const vehKeys = ['player', ...VEH_TYPES.map(t => t.key)];
+  for (const k of vehKeys){
+    const spr = get(k);
+    const stacked = stackSprite(spr);
+    const pre = prerenderHeadings(stacked);
+    pre.srcW = spr.width;
+    ART.veh[k] = pre;
+  }
+  fill.style.width = '82%';
+  for (const k of ['boom1','boom2','boom3','boom4','boomDark','smoke']) ART.boomFrames.push(get(k));
+  ART.heart = get('heart'); ART.wrench = get('wrench'); ART.barrel = get('barrel');
+  ART.cactus = get('cactus'); ART.rock = get('rock');
+  ART.wreck1 = get('wreck1'); ART.wreck2 = get('wreck2'); ART.roadTile = get('roadTile');
+  fill.style.width = '100%';
+  buildBG();
+  reset();
+  state = 'title';
+  document.getElementById('loadScreen').style.display = 'none';
+  document.getElementById('startScreen').style.display = 'flex';
+  render();
+  requestAnimationFrame(loop);
+})();
+
+document.getElementById('startBtn').addEventListener('click', () => {
+  initAudio();
+  document.getElementById('startScreen').style.display = 'none';
+  reset(); state = 'play';
+});
+document.getElementById('againBtn').addEventListener('click', () => {
+  initAudio();
+  document.getElementById('overScreen').style.display = 'none';
+  reset(); state = 'play';
+});
+
+// read-only probe for the test harness (never used to drive the game)
+window.__dbg = {
+  get state(){ return state; },
+  get enemies(){ return enemies ? enemies.length : 0; },
+  get kills(){ return kills; },
+  get hp(){ return player ? player.hp : 0; },
+  get elapsed(){ return elapsed; },
+  get fps(){ return Math.round(fpsEMA); },
+  get score(){ return score; },
+};
+</script>
+</body>
+</html>
