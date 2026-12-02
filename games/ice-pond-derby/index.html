@@ -1,0 +1,864 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Ice Pond Derby — bumper cars on ice</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#8f96c8;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;image-rendering:pixelated;image-rendering:crisp-edges;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;text-shadow:0 2px 0 rgba(60,60,120,.55),0 0 12px rgba(80,80,160,.6);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;}
+  .chip{background:rgba(38,40,92,.55);border:2px solid rgba(255,255,255,.35);border-radius:14px;padding:5px 11px;font-weight:800;font-size:17px;letter-spacing:.3px;backdrop-filter:blur(2px);}
+  .chip small{display:block;font-size:10px;font-weight:700;opacity:.85;letter-spacing:1.2px;}
+  #hudMeter{left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));width:min(88vw,430px);text-align:center;}
+  #meterLabel{font-size:15px;font-weight:800;margin-bottom:5px;}
+  #meterBarWrap{height:14px;border-radius:8px;background:rgba(30,32,80,.55);border:2px solid rgba(255,255,255,.4);overflow:hidden;}
+  #meterBar{height:100%;width:0%;border-radius:6px;background:linear-gradient(90deg,#ffd76a,#fff3c4);transition:width .12s;}
+  #toast{top:22%;left:50%;transform:translateX(-50%);font-size:30px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
+  #hint{bottom:calc(64px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:13px;font-weight:700;opacity:.9;text-align:center;width:92vw;}
+  #musicBtn:not(.playing){animation:musicPulse 1.6s ease-in-out infinite;}
+  @keyframes musicPulse{0%,100%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 0 rgba(255,217,138,.55);}50%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 10px rgba(255,217,138,0);}}
+  .card{position:fixed;inset:0;z-index:1400;display:flex;align-items:center;justify-content:center;background:rgba(24,26,64,.45);}
+  .card.hidden{display:none;}
+  .panel{background:rgba(38,40,92,.88);border:3px solid rgba(255,255,255,.45);border-radius:22px;padding:26px 30px;max-width:min(86vw,380px);text-align:center;color:#fff;box-shadow:0 12px 40px rgba(10,10,50,.5);}
+  .panel h1{margin:0 0 6px;font-size:34px;font-weight:900;letter-spacing:.5px;text-shadow:0 3px 0 rgba(20,20,60,.6);}
+  .panel h2{margin:0 0 10px;font-size:15px;font-weight:800;color:#ffe9a8;letter-spacing:.4px;}
+  .panel p{margin:6px 0;font-size:14.5px;font-weight:700;line-height:1.45;opacity:.95;}
+  .panel .stats{font-size:17px;line-height:1.7;}
+  .bigbtn{margin-top:16px;padding:13px 34px;border-radius:999px;border:3px solid #ffd98a;background:linear-gradient(180deg,#57b368,#3c8a4e);color:#fff;font-size:19px;font-weight:900;letter-spacing:.5px;cursor:pointer;box-shadow:0 5px 16px rgba(10,40,16,.5);text-shadow:0 1px 2px rgba(0,0,0,.35);font-family:inherit;}
+  .bigbtn:active{transform:scale(.96);}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="hudTop">
+  <div class="chip"><small>SCORE</small><span id="hudScore">0</span></div>
+  <div class="chip" style="text-align:right"><small>TIME LEFT</small><span id="hudTime">2:00</span></div>
+</div>
+<div class="hud" id="hudMeter">
+  <div id="meterLabel">SLAM RIVALS INTO THE BANK!</div>
+  <div id="meterBarWrap"><div id="meterBar"></div></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="hint">stick to skate — A: shoulder-check dash · B: spin move</div>
+<button id="musicBtn" data-snowmusic-ui onclick="SnowMusic.toggle()" aria-label="toggle music" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 64px);left:50%;transform:translateX(-50%);z-index:1300;padding:10px 20px;border-radius:999px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;font-size:16px;font-weight:800;letter-spacing:.4px;color:#fff;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);">🎵 MUSIC: OFF</button>
+
+<div class="card" id="titleCard">
+  <div class="panel">
+    <h1>🧊 ICE POND DERBY</h1>
+    <h2>BUMPER CARS… ON SKATES</h2>
+    <p>Two minutes on the frozen pond. Build up speed, slam the other skaters into the snowbank — or crack them through the weak ice in the middle. Splash!</p>
+    <p>⛸️ stick / WASD — skate &nbsp;·&nbsp; <b>A</b> — shoulder-check dash<br><b>B</b> — spin move &nbsp;·&nbsp; whoosh past a rival for +10</p>
+    <button class="bigbtn" id="startBtn">▶ HIT THE ICE</button>
+  </div>
+</div>
+<div class="card hidden" id="endCard">
+  <div class="panel">
+    <h1 id="endTitle">⏰ TIME!</h1>
+    <h2 id="endRank">POND SKATER</h2>
+    <p class="stats" id="endStats"></p>
+    <button class="bigbtn" id="againBtn">↻ SKATE AGAIN</button>
+  </div>
+</div>
+
+<script src="music.js"></script>
+<script>SnowMusic.attach();</script>
+<script>
+  (function(){
+    var btn = document.getElementById('musicBtn');
+    function sync(){
+      var on = !!(window.SnowMusic && SnowMusic.isPlaying());
+      btn.textContent = on ? '🔊 MUSIC: ON' : '🎵 MUSIC: OFF';
+      btn.classList.toggle('playing', on);
+    }
+    btn.addEventListener('click', function(){ setTimeout(sync, 80); });
+    setInterval(sync, 600); sync();
+  })();
+</script>
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ---------- guards: no double-tap zoom / gestures ----------
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive:false });
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
+
+// ---------- canvas: low internal resolution, chunky pixels ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const buf = document.createElement('canvas');
+const b = buf.getContext('2d');
+let VW = 0, VH = 0, BW = 0, BH = 0;
+function resize(){
+  VW = innerWidth; VH = innerHeight;
+  cv.width = VW; cv.height = VH;
+  const scale = Math.max(2, Math.round(VW / 150));   // ~150 internal px across a phone
+  BW = Math.ceil(VW / scale); BH = Math.ceil(VH / scale);
+  buf.width = BW; buf.height = BH;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- utils ----------
+const clamp = (v,a,c) => v<a?a:(v>c?c:v);
+const lerp = (a,c,t) => a+(c-a)*t;
+const dist2 = (x1,y1,x2,y2) => { const dx=x2-x1, dy=y2-y1; return dx*dx+dy*dy; };
+function mulberry32(seed){ let t = seed>>>0; return function(){ t+=0x6D2B79F5; let r=Math.imul(t^t>>>15,1|t); r^=r+Math.imul(r^r>>>7,61|r); return ((r^r>>>14)>>>0)/4294967296; }; }
+const rng = mulberry32(20261202);
+const norm2 = (x, y) => { const m = Math.hypot(x, y) || 1; return [x/m, y/m]; };
+
+// ---------- palette (lavender-blue dusk, Big Snowman) ----------
+const PAL = {
+  snowA:'#c3c6e8', snowB:'#b7bbdf', snowC:'#cfd2ef', drift:'#d8dbf4',
+  shadow:'rgba(96,102,166,0.42)',
+  pineDark:'#3d4a63', pineMid:'#55688a', pineSnow:'#e8ecff', trunk:'#4a3b47',
+  bare:'#5d4a56', rock:'#8d90b8', rockHi:'#c9cdea',
+  lampGlow:'rgba(255,196,92,', charCoat:'#d84f4f', charHat:'#e8762c',
+  iceA:'#b9cdf2', iceB:'#a9c0ea', iceC:'#c9daf7', iceEdge:'#8fa8d8',
+  weakIce:'#7e97c4', water:'#3d5a94'
+};
+const COATS = ['#2e9e7b','#e8a13c','#7a5fd0','#3c78d8','#e56ba0'];
+const RIVAL_NAMES = ['MINTY','GOLDIE','GRAPE','SKY','BUBBLE'];
+
+// ---------- ground tile (dithered snow, same as Big Snowman) ----------
+function mkSprite(w,h,fn){ const c=document.createElement('canvas'); c.width=w; c.height=h; fn(c.getContext('2d'),w,h); return c; }
+const tile = mkSprite(128,128,(g)=>{
+  g.fillStyle = PAL.snowA; g.fillRect(0,0,128,128);
+  const R = mulberry32(42);
+  for (let i=0;i<2600;i++){ g.fillStyle = R()<0.5?PAL.snowB:PAL.snowC; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+  for (let i=0;i<46;i++){ g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+});
+// ice texture tile: pale blue dither + faint skate scuffs
+const iceTile = mkSprite(128,128,(g)=>{
+  g.fillStyle = PAL.iceA; g.fillRect(0,0,128,128);
+  const R = mulberry32(97);
+  for (let i=0;i<2200;i++){ g.fillStyle = R()<0.5?PAL.iceB:PAL.iceC; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+  g.strokeStyle = 'rgba(240,246,255,0.35)'; g.lineWidth = 1;
+  for (let i=0;i<12;i++){ g.beginPath(); const x=R()*128, y=R()*128; g.moveTo(x,y); g.lineTo(x+(R()-0.5)*36, y+(R()-0.5)*10); g.stroke(); }
+  for (let i=0;i<30;i++){ g.fillStyle = 'rgba(255,255,255,0.8)'; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+});
+function pineSprite(s, snowy){
+  return mkSprite(24*s, 30*s, (g) => {
+    const R = mulberry32(s*77 + (snowy?5:9));
+    g.fillStyle = PAL.trunk; g.fillRect(11*s, 26*s, 2*s, 4*s);
+    for (let tier=0; tier<5; tier++){
+      const ty = 26*s - tier*5*s, wdt = (11 - tier*1.7)*s;
+      g.fillStyle = tier%2 ? PAL.pineMid : PAL.pineDark;
+      g.beginPath(); g.moveTo(12*s-wdt/2, ty); g.lineTo(12*s+wdt/2, ty); g.lineTo(12*s, ty-6.5*s); g.closePath(); g.fill();
+      if (snowy){ g.fillStyle = PAL.pineSnow; const n = 3+(R()*4|0);
+        for (let i=0;i<n;i++){ const px = 12*s + (R()-0.5)*wdt*0.8, py = ty - R()*3*s; g.fillRect(px, py, (1.6+R()*2)*s, 1.1*s); } }
+    }
+    g.fillStyle = PAL.pineSnow; g.fillRect(11*s, 0, 2*s, 2.4*s);
+  });
+}
+const SPR = {
+  pine: [pineSprite(2,true), pineSprite(3,true), pineSprite(2,false)],
+  rock: mkSprite(14,10,(g)=>{ g.fillStyle=PAL.rock; g.beginPath(); g.moveTo(1,9); g.lineTo(3,3); g.lineTo(8,1); g.lineTo(13,4); g.lineTo(13,9); g.closePath(); g.fill(); g.fillStyle=PAL.rockHi; g.beginPath(); g.moveTo(3,3); g.lineTo(8,1); g.lineTo(10,4); g.lineTo(5,5); g.closePath(); g.fill(); g.fillStyle=PAL.pineSnow; g.fillRect(4,1.6,6,1.6); }),
+  lamp: mkSprite(6,16,(g)=>{ g.fillStyle='#3a3550'; g.fillRect(2,5,2,11); g.fillStyle='#ffd98a'; g.fillRect(1,1,4,5); g.fillStyle='#fff3c4'; g.fillRect(2,2,2,3); g.fillStyle='#2c2844'; g.fillRect(0,0,6,1.4); })
+};
+
+// ---------- the pond & dressing ----------
+const POND_R = 10.5;                       // metres — ice radius
+const WEAK = { x: 2.2, y: -1.6, r: 2.3 };  // the weak-ice patch, just off centre
+const SK_R = 0.42;                          // skater body radius
+const dressing = [];                        // pines/rocks/lamps outside the ice {x,y,type,var}
+{
+  for (let i=0;i<70;i++){
+    const a = rng()*Math.PI*2, d = POND_R + 2.6 + Math.sqrt(rng())*16;
+    const x = Math.cos(a)*d, y = Math.sin(a)*d*0.82;
+    if (Math.hypot(x, y) < POND_R + 1.8) continue;
+    dressing.push({ x, y, type: rng() < 0.82 ? 'pine' : 'rock', var: (rng()*3)|0 });
+  }
+  for (let i=0;i<6;i++){                      // lamps ring the pond
+    const a = i/6*Math.PI*2 + 0.35;
+    dressing.push({ x: Math.cos(a)*(POND_R+1.5), y: Math.sin(a)*(POND_R+1.5), type:'lamp', var:0 });
+  }
+}
+const drifts = [];
+for (let i=0;i<130;i++){ const a=rng()*Math.PI*2, d=POND_R+1+rng()*17; drifts.push({x:Math.cos(a)*d, y:Math.sin(a)*d*0.82, rx:1.6+rng()*4.5, ry:0.8+rng()*1.8, a:0.05+rng()*0.10}); }
+// weak-ice crack spokes (pre-drawn jagged polylines, revealed as stress grows)
+const cracks = [];
+{
+  const R = mulberry32(1234);
+  for (let i=0;i<9;i++){
+    const a0 = i/9*Math.PI*2 + R()*0.4, pts = [[0,0]];
+    let a = a0, d = 0;
+    for (let s=0;s<4;s++){ d += WEAK.r*(0.22+R()*0.14); a += (R()-0.5)*0.55; pts.push([Math.cos(a)*d, Math.sin(a)*d]); }
+    cracks.push(pts);
+  }
+}
+
+// ---------- particles & popups ----------
+const parts = [], popups = [];
+function burst(x, y, n, col, spd){
+  for (let i=0;i<n;i++){ const a = rng()*Math.PI*2, s = (0.4+rng()*0.6)*(spd||2.4);
+    parts.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s - 0.8, life: 0.7+rng()*0.5, col: col||'#ffffff', r: 0.05+rng()*0.09 }); }
+}
+function spray(x, y, dirx, diry, n, col){
+  for (let i=0;i<n;i++){ const sp = 0.8+rng()*1.6, off = (rng()-0.5)*1.1;
+    parts.push({ x, y, vx: dirx*sp + off*diry, vy: diry*sp - off*dirx + 0.3, life: 0.4+rng()*0.35, col: col||'#eef4ff', r: 0.04+rng()*0.06 }); }
+}
+function popup(x, y, text, col, big){ popups.push({ x, y, text, col: col||'#fff', t: 0, big: !!big }); }
+
+// ---------- audio (procedural WebAudio, house kitchen) ----------
+const AU = { ctx: null, master: null, windGain: null, ready: false };
+function audioInit(){
+  if (AU.ready) return;
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    const c = AU.ctx = new C();
+    AU.master = c.createGain(); AU.master.gain.value = 0.9; AU.master.connect(c.destination);
+    const sb = c.createBuffer(1, 1, 22050), ss = c.createBufferSource(); ss.buffer = sb; ss.connect(c.destination); ss.start(0);
+    const len = 2 * c.sampleRate, nbuf = c.createBuffer(1, len, c.sampleRate), nd = nbuf.getChannelData(0);
+    let last = 0; for (let i=0;i<len;i++){ const w = Math.random()*2-1; last = (last + 0.02*w)/1.02; nd[i] = last*3.2; }
+    const wind = c.createBufferSource(); wind.buffer = nbuf; wind.loop = true;
+    const wf = c.createBiquadFilter(); wf.type='lowpass'; wf.frequency.value = 420;
+    AU.windGain = c.createGain(); AU.windGain.gain.value = 0.045;
+    wind.connect(wf); wf.connect(AU.windGain); AU.windGain.connect(AU.master); wind.start();
+    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.07; lg.gain.value = 0.018;
+    lfo.connect(lg); lg.connect(AU.windGain.gain); lfo.start();
+    AU.noiseBuf = nbuf; AU.ready = true;
+  } catch(e) { /* audio is garnish */ }
+}
+addEventListener('pointerdown', () => { audioInit(); if (AU.ctx && AU.ctx.state === 'suspended') AU.ctx.resume(); }, { passive:true });
+function noiseHit(dur, freq, type, vol, slideTo){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime;
+  const src = c.createBufferSource(); src.buffer = AU.noiseBuf; src.playbackRate.value = 0.9 + Math.random()*0.25;
+  const f = c.createBiquadFilter(); f.type = type||'bandpass'; f.Q.value = 0.9;
+  f.frequency.setValueAtTime(freq, t);
+  if (slideTo) f.frequency.exponentialRampToValueAtTime(slideTo, t+dur);
+  const g = c.createGain(); g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  src.connect(f); f.connect(g); g.connect(AU.master); src.start(t, Math.random()*1.5, dur+0.05);
+}
+function tone(freq, t0, dur, type, vol, slideTo){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime + t0;
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type||'sine'; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t+dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol||0.16, t+0.015);
+  g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t+dur+0.05);
+}
+const boingSnd  = () => { tone(210, 0, 0.22, 'sine', 0.20, 560); tone(210, 0.02, 0.20, 'triangle', 0.08, 480); };
+const thudSnd   = () => { tone(120, 0, 0.16, 'sine', 0.20, 55); noiseHit(0.12, 300, 'lowpass', 0.14); };
+const splashSnd = () => { noiseHit(0.5, 900, 'lowpass', 0.30, 220); tone(420, 0, 0.4, 'sine', 0.10, 90); };
+const crackSnd  = () => { noiseHit(0.09, 2400, 'highpass', 0.13); };
+const whooshSnd = () => { noiseHit(0.28, 500, 'bandpass', 0.16, 1900); };
+const dashSnd   = () => { noiseHit(0.2, 700, 'bandpass', 0.12, 1600); };
+const koChime   = () => { tone(659.25, 0, 0.4, 'triangle', 0.18); tone(987.77, 0.08, 0.55, 'sine', 0.15); };
+const fanfare   = () => { [523.25, 659.25, 783.99, 1046.5].forEach((f,i)=> tone(f, i*0.1, 0.7, 'triangle', 0.14)); };
+let scrapeAcc = 0;
+function scrape(speed){
+  if (!AU.ready) return;
+  noiseHit(0.07, clamp(500 + speed*160, 500, 1700), 'bandpass', 0.045);
+}
+
+// ---------- input: gptouch stick + buttons + keyboard ----------
+// defs order [{b},{a}]: gptouch lays defs out right-to-left, so A sits physically LEFT of B.
+const tc = new TouchController({ buttons: [ { id:'b', label:'B' }, { id:'a', label:'A' } ], zIndex: 1100 });
+const keys = {};
+addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (e.key.startsWith('Arrow') || e.key === ' ') e.preventDefault(); });
+addEventListener('keyup',   e => { keys[e.key.toLowerCase()] = false; });
+let kbDashPrev = false, kbSpinPrev = false;
+function readInput(){
+  let x = 0, y = 0, aP = false, bP = false;
+  const ti = tc.getInput();
+  if (ti) { x += ti.x; y += ti.y; aP = !!ti.aPressed; bP = !!ti.bPressed; }
+  if (keys['a'] || keys['arrowleft']) x -= 1;
+  if (keys['d'] || keys['arrowright']) x += 1;
+  if (keys['w'] || keys['arrowup']) y -= 1;
+  if (keys['s'] || keys['arrowdown']) y += 1;
+  const dashKb = !!(keys[' '] || keys['e']);
+  const spinKb = !!(keys['shift'] || keys['x']);
+  if (dashKb && !kbDashPrev) aP = true;
+  if (spinKb && !kbSpinPrev) bP = true;
+  kbDashPrev = dashKb; kbSpinPrev = spinKb;
+  const m = Math.hypot(x, y);
+  if (m > 1) { x/=m; y/=m; }
+  return { x, y, mag: Math.min(1, m), aP, bP };
+}
+
+// ---------- game state ----------
+const DUR = (() => { const q = new URLSearchParams(location.search).get('time'); const n = q ? parseFloat(q) : NaN; return Number.isFinite(n) && n > 3 ? n : 120; })();
+const game = {
+  t: 0, state: 'title',           // title | run | over
+  timeLeft: DUR, score: 0, kos: 0, iceKOs: 0, whooshes: 0,
+  combo: 0, comboT: 0, bestCombo: 0,
+  cam: { x: 0, y: 0, viewW: 23.8 }, shake: 0
+};
+function mkSkater(x, y, coat, hat, name, isPlayer){
+  return { x, y, vx: 0, vy: 0, r: SK_R, face: rng()*Math.PI*2, phase: rng()*7,
+    coat, hat, name, isPlayer: !!isPlayer,
+    state: 'skate', stateT: 0, outX: 0, outY: 0,          // skate | out (in the bank) | sunk (through the ice)
+    dashT: 0, dashCD: 0, spinT: 0, spinCD: 0, lastDashT: -99,
+    lastHitBy: null, lastHitT: -99, whooshCD: 0,
+    aiT: rng()*0.3, tx: 0, ty: 0, reckless: rng() < 0.4,
+    trail: [] };
+}
+const player = mkSkater(0, 6.4, PAL.charCoat, PAL.charHat, 'YOU', true);
+const rivals = [];
+for (let i=0;i<5;i++){
+  const a = i/5*Math.PI*2 - Math.PI/2;
+  rivals.push(mkSkater(Math.cos(a)*6.4, Math.sin(a)*6.4, COATS[i], COATS[(i+2)%5], RIVAL_NAMES[i], false));
+}
+const skaters = [player, ...rivals];
+const ice = { stress: 0, broken: false, refreezeT: 0, crackPingT: 0 };
+
+function resetDerby(){
+  game.score = 0; game.kos = 0; game.iceKOs = 0; game.whooshes = 0;
+  game.combo = 0; game.comboT = 0; game.bestCombo = 0; game.timeLeft = DUR; game.shake = 0;
+  ice.stress = 0; ice.broken = false; ice.refreezeT = 0;
+  const spots = [[0, 6.4]];
+  for (let i=0;i<5;i++){ const a = i/5*Math.PI*2 - Math.PI/2; spots.push([Math.cos(a)*6.4, Math.sin(a)*6.4]); }
+  skaters.forEach((s, i) => {
+    s.x = spots[i][0]; s.y = spots[i][1]; s.vx = 0; s.vy = 0;
+    s.state = 'skate'; s.stateT = 0; s.dashT = 0; s.dashCD = 0; s.spinT = 0; s.spinCD = 0;
+    s.lastHitBy = null; s.lastHitT = -99; s.trail.length = 0;
+  });
+  parts.length = 0; popups.length = 0;
+}
+
+// ---------- scoring / events ----------
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(text, ms){
+  toastEl.textContent = text; toastEl.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=> toastEl.style.opacity = 0, ms||1500);
+}
+function creditKO(victim, kind){
+  // kind: 'bank' | 'ice' — points only when the PLAYER set it up
+  const byPlayer = victim.lastHitBy === player && (game.t - victim.lastHitT) < 2.6;
+  if (victim.isPlayer){
+    game.combo = 0; game.comboT = 0;
+    toast(kind === 'ice' ? '🧊 THROUGH THE ICE!' : '💥 YOU\'RE IN THE BANK!', 1300);
+    game.shake = Math.max(game.shake, 0.55);
+    return;
+  }
+  if (!byPlayer || game.state !== 'run') return;
+  game.combo = game.comboT > 0 ? Math.min(game.combo + 1, 4) : 1;
+  game.comboT = 6;
+  game.bestCombo = Math.max(game.bestCombo, game.combo);
+  const pts = (kind === 'ice' ? 150 : 100) * game.combo;
+  game.score += pts;
+  if (kind === 'ice') game.iceKOs++; else game.kos++;
+  popup(victim.x, victim.y - 1.2, (kind === 'ice' ? 'THROUGH THE ICE! +' : 'BANKED! +') + pts, '#ffe9a8', true);
+  if (game.combo > 1) popup(victim.x, victim.y - 0.4, 'COMBO ×' + game.combo, '#ffd76a', false);
+  koChime();
+}
+function bankOut(s){
+  const d = Math.hypot(s.x, s.y) || 1;
+  s.outX = s.x/d*(POND_R + 0.55); s.outY = s.y/d*(POND_R + 0.55);
+  s.x = s.outX; s.y = s.outY; s.vx = 0; s.vy = 0;
+  s.state = 'out'; s.stateT = 2.6;
+  burst(s.outX, s.outY, 22, '#ffffff', 3); burst(s.outX, s.outY, 10, '#dfe6ff', 1.8);
+  popup(s.x, s.y - 0.8, s.isPlayer ? 'BURIED!' : s.name + ' IS OUT!', '#fff', false);
+  thudSnd();
+  creditKO(s, 'bank');
+}
+function sinkThrough(s){
+  s.x = WEAK.x + (s.x - WEAK.x)*0.4; s.y = WEAK.y + (s.y - WEAK.y)*0.4;
+  s.vx = 0; s.vy = 0; s.state = 'sunk'; s.stateT = 3.4;
+  ice.broken = true; ice.refreezeT = 7; ice.stress = 0;
+  burst(s.x, s.y, 26, '#bcd6ff', 2.6); burst(s.x, s.y, 12, '#ffffff', 1.6);
+  popup(s.x, s.y - 1, '💦 SPLASH!', '#bfe0ff', true);
+  splashSnd();
+  creditKO(s, 'ice');
+}
+function respawn(s){
+  if (s.state === 'out'){
+    const d = Math.hypot(s.x, s.y) || 1;
+    s.x = s.x/d*(POND_R - 0.7); s.y = s.y/d*(POND_R - 0.7);
+    s.vx = -s.x/d*2.2; s.vy = -s.y/d*2.2;
+  } else {  // sunk: climb out at the patch edge nearest the pond centre
+    const [nx, ny] = norm2(-WEAK.x, -WEAK.y);
+    s.x = WEAK.x + nx*(WEAK.r + 0.5); s.y = WEAK.y + ny*(WEAK.r + 0.5);
+    s.vx = nx*1.6; s.vy = ny*1.6;
+    burst(s.x, s.y, 10, '#bcd6ff', 1.6);
+  }
+  s.state = 'skate'; s.stateT = 0; s.lastHitBy = null;
+  popup(s.x, s.y - 0.8, '🥶 brrr…', '#cfe8ff', false);
+}
+
+// ---------- rival AI ----------
+function updateAI(s, dt){
+  s.aiT -= dt;
+  const demo = game.state !== 'run';
+  if (s.aiT <= 0){
+    s.aiT = 0.22 + rng()*0.12;
+    // pick a victim: nearest other skater, chasers bias to the player
+    let tgt = null, bd = 1e9;
+    for (const o of skaters){
+      if (o === s || o.state !== 'skate') continue;
+      const d = dist2(s.x, s.y, o.x, o.y) * (o.isPlayer ? 0.55 : 1);
+      if (d < bd){ bd = d; tgt = o; }
+    }
+    if (tgt){
+      const lead = 0.35;
+      s.tx = tgt.x + tgt.vx*lead; s.ty = tgt.y + tgt.vy*lead;
+      // dash at the victim when lined up and in range
+      const dd = Math.sqrt(bd);
+      if (!demo && dd > 1.6 && dd < 4.6 && s.dashCD <= 0 && rng() < 0.5) startDash(s, norm2(s.tx - s.x, s.ty - s.y));
+      if (s.spinCD <= 0 && dd < 1.5 && rng() < 0.18) startSpin(s, null);
+    } else { s.tx = (rng()-0.5)*10; s.ty = (rng()-0.5)*10; }
+  }
+  let [ax, ay] = norm2(s.tx - s.x, s.ty - s.y);
+  // bank sense: don't suicide into the bank — curve inward when close & heading out
+  const dc = Math.hypot(s.x, s.y);
+  if (dc > POND_R - 2.4){
+    const outV = (s.vx*s.x + s.vy*s.y) / (dc || 1);
+    if (outV > 1.2){ ax += -s.x/(dc||1)*1.6; ay += -s.y/(dc||1)*1.6; }
+  }
+  // weak-ice sense: the careful ones steer off a stressed patch
+  if (!s.reckless && !ice.broken && ice.stress > 0.5 && Math.hypot(s.x - WEAK.x, s.y - WEAK.y) < WEAK.r + 1.2){
+    const [px, py] = norm2(s.x - WEAK.x, s.y - WEAK.y); ax += px*1.8; ay += py*1.8;
+  }
+  const ACC = demo ? 5.5 : 11.5;
+  s.vx += ax*ACC*dt; s.vy += ay*ACC*dt;
+}
+function startDash(s, dir){
+  if (s.dashCD > 0 || s.state !== 'skate') return;
+  const d = dir || (Math.hypot(s.vx, s.vy) > 0.5 ? norm2(s.vx, s.vy) : [Math.cos(s.face), Math.sin(s.face)]);
+  const cur = Math.hypot(s.vx, s.vy);
+  const sp = Math.max(cur, 9.6);
+  s.vx = d[0]*sp; s.vy = d[1]*sp;
+  s.dashT = 0.30; s.dashCD = 1.7; s.lastDashT = game.t;
+  spray(s.x, s.y, -d[0], -d[1], 8);
+  if (s.isPlayer) dashSnd();
+}
+function startSpin(s, stickDir){
+  if (s.spinCD > 0 || s.state !== 'skate') return;
+  s.spinT = 0.45; s.spinCD = 2.4;
+  if (stickDir && (stickDir.x || stickDir.y)){
+    // redirect momentum toward the stick — the escape hatch
+    const sp = Math.max(3.2, Math.hypot(s.vx, s.vy)*0.9);
+    s.vx = lerp(s.vx, stickDir.x*sp, 0.65); s.vy = lerp(s.vy, stickDir.y*sp, 0.65);
+  }
+  spray(s.x, s.y, 0, 1, 10);
+  if (s.isPlayer) whooshSnd();
+}
+
+// ---------- physics ----------
+function collidePair(a, c){
+  const dx = c.x - a.x, dy = c.y - a.y;
+  const dd2 = dx*dx + dy*dy, min = a.r + c.r;
+  if (dd2 >= min*min || dd2 === 0) return;
+  const d = Math.sqrt(dd2), nx = dx/d, ny = dy/d;
+  const overlap = (min - d)/2 + 0.01;
+  a.x -= nx*overlap; a.y -= ny*overlap;
+  c.x += nx*overlap; c.y += ny*overlap;
+  const rvn = (c.vx - a.vx)*nx + (c.vy - a.vy)*ny;
+  if (rvn >= 0) return;                       // already separating
+  // attribution FIRST, from the INCOMING velocities: whoever arrived faster —
+  // or dashed within the last 0.6 s, or is spinning — "hit" the other one.
+  // (Post-impulse speeds would point the finger at the victim, who leaves faster.)
+  const sa0 = Math.hypot(a.vx, a.vy), sc0 = Math.hypot(c.vx, c.vy);
+  const aAggr = (game.t - a.lastDashT) < 0.6 || a.spinT > 0 || sa0 > sc0 + 1.2;
+  const cAggr = (game.t - c.lastDashT) < 0.6 || c.spinT > 0 || sc0 > sa0 + 1.2;
+  if (aAggr && !cAggr){ c.lastHitBy = a; c.lastHitT = game.t; }
+  if (cAggr && !aAggr){ a.lastHitBy = c; a.lastHitT = game.t; }
+  // the spinner sheds everyone; the dasher hits harder
+  const spinBoost = (a.spinT > 0 || c.spinT > 0) ? 1.5 : 1.0;
+  const dashBoost = (a.dashT > 0 || c.dashT > 0) ? 1.55 : 1.0;
+  const j = -(1 + 0.92) * rvn / 2 * spinBoost * dashBoost;
+  a.vx -= j*nx; a.vy -= j*ny;
+  c.vx += j*nx; c.vy += j*ny;
+  const impact = -rvn;
+  if (impact > 2.2){
+    burst((a.x + c.x)/2, (a.y + c.y)/2, Math.min(14, 4 + impact*1.6), '#ffffff', 1.8);
+    if (impact > 3.4){ boingSnd(); if (a.isPlayer || c.isPlayer) game.shake = Math.max(game.shake, 0.18); }
+    else noiseHit(0.08, 500, 'bandpass', 0.07);
+  }
+}
+function updateSkater(s, dt, inp){
+  if (s.state !== 'skate'){
+    s.stateT -= dt;
+    if (s.stateT <= 0) respawn(s);
+    return;
+  }
+  s.dashCD = Math.max(0, s.dashCD - dt); s.spinCD = Math.max(0, s.spinCD - dt);
+  s.dashT = Math.max(0, s.dashT - dt); s.spinT = Math.max(0, s.spinT - dt);
+  s.whooshCD = Math.max(0, s.whooshCD - dt);
+  if (s.isPlayer){
+    if (inp && game.state === 'run'){
+      s.vx += inp.x * 13.5 * dt; s.vy += inp.y * 13.5 * dt;
+      if (inp.aP) startDash(s, inp.mag > 0.25 ? [inp.x/inp.mag, inp.y/inp.mag] : null);
+      if (inp.bP) startSpin(s, inp.mag > 0.25 ? { x: inp.x/inp.mag, y: inp.y/inp.mag } : null);
+      const sp = Math.hypot(s.vx, s.vy);
+      if (inp.mag > 0.4 && sp > 2){ scrapeAcc += dt; if (scrapeAcc > 0.14){ scrapeAcc = 0; scrape(sp); } }
+    }
+  } else {
+    updateAI(s, dt);
+  }
+  // slippery! barely any friction — you glide, you drift, you overshoot
+  const damp = Math.exp(-(s.dashT > 0 ? 0.18 : 0.5) * dt);
+  s.vx *= damp; s.vy *= damp;
+  const sp = Math.hypot(s.vx, s.vy), MAXS = 11.5;
+  if (sp > MAXS){ s.vx *= MAXS/sp; s.vy *= MAXS/sp; }
+  s.x += s.vx*dt; s.y += s.vy*dt;
+  if (sp > 0.4) s.face = lerp(s.face, Math.atan2(s.vy, s.vx), 1 - Math.exp(-8*dt));
+  s.phase += dt * (2 + sp*1.6);
+  // skate trail
+  const tr = s.trail, last = tr[tr.length - 1];
+  if (!last || dist2(s.x, s.y, last.x, last.y) > 0.09) tr.push({ x: s.x, y: s.y, t: game.t });
+  while (tr.length && game.t - tr[0].t > 5) tr.shift();
+  if (tr.length > 90) tr.splice(0, tr.length - 90);
+  // carving spray at speed
+  if (sp > 5 && Math.random() < 0.4) spray(s.x, s.y, -s.vx/sp, -s.vy/sp, 1);
+  // ---- the bank ----
+  const dc = Math.hypot(s.x, s.y);
+  if (dc > POND_R - s.r){
+    const nx = s.x/(dc||1), ny = s.y/(dc||1);
+    const vn = s.vx*nx + s.vy*ny;
+    if (vn > 4.1){ bankOut(s); return; }
+    s.x = nx*(POND_R - s.r); s.y = ny*(POND_R - s.r);
+    if (vn > 0){
+      s.vx -= (1 + 0.55)*vn*nx; s.vy -= (1 + 0.55)*vn*ny;
+      burst(s.x + nx*0.3, s.y + ny*0.3, 6, '#ffffff', 1.5);
+      if (vn > 2.2) thudSnd();
+    }
+  }
+  // ---- weak ice ----
+  if (!ice.broken && Math.hypot(s.x - WEAK.x, s.y - WEAK.y) < WEAK.r*0.8){
+    if (ice.stress >= 1){ sinkThrough(s); return; }
+  }
+}
+function updateIce(dt){
+  if (ice.broken){
+    ice.refreezeT -= dt;
+    if (ice.refreezeT <= 0){ ice.broken = false; ice.stress = 0; popup(WEAK.x, WEAK.y - 1, 'ice refroze…', '#cfe8ff', false); }
+    return;
+  }
+  let onIt = 0;
+  for (const s of skaters) if (s.state === 'skate' && Math.hypot(s.x - WEAK.x, s.y - WEAK.y) < WEAK.r) onIt++;
+  const before = ice.stress;
+  ice.stress = clamp(ice.stress + (onIt > 0 ? onIt*0.16*dt : -0.07*dt), 0, 1);
+  ice.crackPingT -= dt;
+  if (onIt > 0 && ice.stress > 0.45 && ice.stress - before > 0 && ice.crackPingT <= 0){ ice.crackPingT = 0.5; crackSnd(); }
+}
+function updateWhoosh(dt){
+  // near-miss: player threads past a rival at speed without touching
+  if (game.state !== 'run' || player.state !== 'skate') return;
+  const pv = Math.hypot(player.vx, player.vy);
+  if (pv < 4.2) return;
+  for (const r of rivals){
+    if (r.state !== 'skate' || r.whooshCD > 0) continue;
+    const d = Math.hypot(r.x - player.x, r.y - player.y);
+    if (d > player.r + r.r + 0.15 && d < 1.5){
+      r.whooshCD = 1.4;
+      game.whooshes++; game.score += 10;
+      popup(player.x, player.y - 1, 'WHOOSH +10', '#aee3ff', false);
+      whooshSnd();
+    }
+  }
+}
+
+// ---------- update ----------
+function update(dt){
+  game.t += dt;
+  const inp = readInput();
+  if (game.state === 'run'){
+    game.timeLeft -= dt;
+    if (game.timeLeft <= 0){ game.timeLeft = 0; endDerby(); }
+    if (game.comboT > 0){ game.comboT -= dt; if (game.comboT <= 0) game.combo = 0; }
+  }
+  for (const s of skaters) updateSkater(s, dt, inp);
+  for (let i=0;i<skaters.length;i++) for (let j=i+1;j<skaters.length;j++){
+    const a = skaters[i], c = skaters[j];
+    if (a.state === 'skate' && c.state === 'skate') collidePair(a, c);
+  }
+  updateIce(dt);
+  updateWhoosh(dt);
+  for (let i=parts.length-1;i>=0;i--){ const p = parts[i]; p.life -= dt; if (p.life<=0){ parts.splice(i,1); continue; } p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 1.1*dt; }
+  for (let i=popups.length-1;i>=0;i--){ const p = popups[i]; p.t += dt; p.y -= dt*0.7; if (p.t > 1.6) popups.splice(i,1); }
+  game.shake = Math.max(0, game.shake - dt*1.8);
+  // camera: pond-centred, drifts a little toward the player
+  game.cam.x = lerp(game.cam.x, player.x*0.16, 1 - Math.exp(-2*dt));
+  game.cam.y = lerp(game.cam.y, player.y*0.16, 1 - Math.exp(-2*dt));
+}
+
+// ---------- flow ----------
+const titleCard = document.getElementById('titleCard'), endCard = document.getElementById('endCard');
+function startDerby(){
+  resetDerby();
+  game.state = 'run';
+  titleCard.classList.add('hidden'); endCard.classList.add('hidden');
+  toast('🏁 DERBY TIME — SLAM \'EM!', 1500);
+  fanfare();
+}
+function endDerby(){
+  game.state = 'over';
+  const s = game.score;
+  const rank = s >= 1200 ? '🏆 POND CHAMPION' : s >= 800 ? '🥇 BANK BULLY' : s >= 450 ? '⛸️ ICE MENACE' : s >= 200 ? '🧊 POND SKATER' : '🥶 POLITELY WIPED OUT';
+  document.getElementById('endRank').textContent = rank;
+  document.getElementById('endStats').innerHTML =
+    'SCORE <b>' + s + '</b><br>💥 banked: ' + game.kos + ' &nbsp;·&nbsp; 💦 through the ice: ' + game.iceKOs +
+    '<br>💨 whooshes: ' + game.whooshes + ' &nbsp;·&nbsp; 🔥 best combo ×' + Math.max(1, game.bestCombo);
+  endCard.classList.remove('hidden');
+  fanfare();
+}
+document.getElementById('startBtn').addEventListener('click', startDerby);
+document.getElementById('againBtn').addEventListener('click', startDerby);
+addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && game.state !== 'run'){ e.preventDefault(); startDerby(); } });
+
+// ---------- rendering ----------
+const SHDX = -1.05, SHDY = 2.3;
+function longShadow(sx, sy, hgtM, radM, ppm, alpha){
+  const ox = SHDX*hgtM*ppm, oy = SHDY*hgtM*ppm, len = Math.hypot(ox, oy);
+  b.save(); b.globalAlpha = alpha; b.fillStyle = PAL.shadow;
+  b.beginPath(); b.ellipse(sx + ox/2, sy + oy/2, len/2 + radM*ppm*0.8, Math.max(1.1, radM*ppm*0.55), Math.atan2(oy, ox), 0, 7); b.fill(); b.restore();
+}
+function drawSkaterFig(x, y, ppm, s){
+  const sc = ppm*1.52;                       // skaters drawn larger than life — readability in the pile-up
+  longShadow(x, y+1, 0.8, 0.3, ppm, 0.30);
+  b.save(); b.translate(x, y);
+  if (s.state === 'sunk'){
+    // just head + arms above the water, deeply embarrassed
+    b.fillStyle = PAL.water; b.beginPath(); b.ellipse(0, sc*0.06, sc*0.34, sc*0.12, 0, 0, 7); b.fill();
+    b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -sc*0.10, sc*0.15, 0, 7); b.fill();
+    b.fillStyle = s.hat; b.fillRect(-sc*0.16, -sc*0.29, sc*0.32, sc*0.12);
+    b.fillStyle = '#f2c49b';
+    const wave = Math.sin(game.t*7 + s.phase)*sc*0.05;
+    b.fillRect(-sc*0.34, -sc*0.16 + wave, sc*0.10, sc*0.16); b.fillRect(sc*0.24, -sc*0.16 - wave, sc*0.10, sc*0.16);
+    b.fillStyle = '#fff'; b.font = 'bold ' + Math.max(4, sc*0.30) + 'px monospace'; b.textAlign = 'center';
+    b.fillText('?!', 0, -sc*0.42);
+    b.restore(); return;
+  }
+  if (s.state === 'out'){
+    // buried in the bank: butt in the snow, legs kicking, stars circling
+    b.fillStyle = '#fff'; b.beginPath(); b.ellipse(0, sc*0.05, sc*0.36, sc*0.16, 0, 0, 7); b.fill();
+    const kick = Math.sin(game.t*10 + s.phase)*sc*0.10;
+    b.fillStyle = '#3c3f66';
+    b.fillRect(-sc*0.20, -sc*0.28 + kick, sc*0.11, sc*0.30); b.fillRect(sc*0.09, -sc*0.28 - kick, sc*0.11, sc*0.30);
+    b.fillStyle = '#dfe6ff'; b.fillRect(-sc*0.21, -sc*0.34 + kick, sc*0.13, sc*0.05); b.fillRect(sc*0.08, -sc*0.34 - kick, sc*0.13, sc*0.05); // skate blades
+    b.fillStyle = s.coat; b.fillRect(-sc*0.15, -sc*0.12, sc*0.30, sc*0.16);
+    b.fillStyle = '#ffd94e';
+    for (let i=0;i<3;i++){ const a = game.t*3.4 + i*2.1 + s.phase; b.fillRect(Math.cos(a)*sc*0.24 - 0.7, -sc*0.30 + Math.sin(a)*sc*0.07 - 0.7, 1.6, 1.6); }
+    b.restore(); return;
+  }
+  const sp = Math.hypot(s.vx, s.vy);
+  const lean = clamp(sp*0.05, 0, 0.35) * (s.spinT > 0 ? 0 : 1);
+  if (s.spinT > 0) b.rotate((0.45 - s.spinT)/0.45 * Math.PI*4);
+  else b.rotate(clamp((s.vx * Math.cos(s.face) + s.vy * Math.sin(s.face)) * 0.0 + Math.sin(s.phase*0.5)*0.02, -0.1, 0.1));
+  const stride = sp > 0.6 ? Math.sin(s.phase*2.2)*sc*0.085 : 0;
+  // skate blades + legs (scissoring stride)
+  b.fillStyle = '#3c3f66';
+  b.fillRect(-sc*0.16, -sc*0.26 + Math.max(0, stride), sc*0.12, sc*0.26 - Math.max(0, stride));
+  b.fillRect( sc*0.05, -sc*0.26 + Math.max(0,-stride), sc*0.12, sc*0.26 - Math.max(0,-stride));
+  b.fillStyle = '#e8ecff';
+  b.fillRect(-sc*0.19, -sc*0.015 + Math.max(0, stride), sc*0.17, sc*0.028);
+  b.fillRect( sc*0.03, -sc*0.015 + Math.max(0,-stride), sc*0.17, sc*0.028);
+  // coat (leans into the glide)
+  b.save(); b.translate(0, -sc*0.02); b.rotate(lean * Math.sin(s.face)*0 + lean*0.4);
+  b.fillStyle = s.coat; b.fillRect(-sc*0.23, -sc*0.72, sc*0.46, sc*0.48);
+  b.fillStyle = 'rgba(255,255,255,0.75)'; b.fillRect(-sc*0.23, -sc*0.34, sc*0.46, sc*0.05);   // belt of frost
+  b.restore();
+  // head + hat + pompom
+  b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -sc*0.86, sc*0.15, 0, 7); b.fill();
+  b.fillStyle = s.hat; b.fillRect(-sc*0.16, -sc*1.05, sc*0.32, sc*0.12);
+  b.fillStyle = '#fff'; b.beginPath(); b.arc(0, -sc*1.08, sc*0.055, 0, 7); b.fill();
+  if (s.dashT > 0){ b.fillStyle = 'rgba(255,255,255,0.85)'; b.fillRect(-sc*0.30, -sc*0.66, sc*0.07, sc*0.3); b.fillRect(sc*0.23, -sc*0.66, sc*0.07, sc*0.3); }
+  b.restore();
+  // the player's gold ring — always findable in the pile-up
+  if (s.isPlayer){
+    b.strokeStyle = 'rgba(255,217,110,0.9)'; b.lineWidth = 1.4;
+    b.beginPath(); b.ellipse(x, y + 1.5, sc*0.42, sc*0.17, 0, 0, 7); b.stroke();
+  }
+}
+const flakes = [];
+for (let i=0;i<90;i++) flakes.push({ x: Math.random(), y: Math.random(), s: 0.3+Math.random()*0.8, o: Math.random()*7 });
+function render(){
+  const ppm = BW / game.cam.viewW;
+  const shX = game.shake > 0 ? (rng()-0.5)*game.shake*4 : 0, shY = game.shake > 0 ? (rng()-0.5)*game.shake*4 : 0;
+  const camX = game.cam.x, camY = game.cam.y;
+  const W2 = (wx) => (wx - camX)*ppm + BW/2 + shX, H2 = (wy) => (wy - camY)*ppm + BH/2 + shY;
+  const viewH = game.cam.viewW * BH / BW;
+  // snow ground
+  const pat = b.createPattern(tile, 'repeat');
+  b.save(); b.translate(-((camX*ppm) % 128 + 128) % 128, -((camY*ppm) % 128 + 128) % 128);
+  b.fillStyle = pat; b.fillRect(-128, -128, BW+256, BH+256); b.restore();
+  for (const d of drifts){
+    if (Math.abs(d.x-camX) > game.cam.viewW*0.75 || Math.abs(d.y-camY) > viewH*0.75) continue;
+    b.fillStyle = PAL.drift; b.globalAlpha = d.a;
+    b.beginPath(); b.ellipse(W2(d.x), H2(d.y), d.rx*ppm, d.ry*ppm, 0, 0, 7); b.fill();
+  }
+  b.globalAlpha = 1;
+  // ---- the pond ----
+  const pcx = W2(0), pcy = H2(0), prad = POND_R*ppm;
+  b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(pcx + 2, pcy + 3, prad*1.01, prad*0.99, 0, 0, 7); b.fill();
+  b.save();
+  b.beginPath(); b.arc(pcx, pcy, prad, 0, 7); b.clip();
+  const ipat = b.createPattern(iceTile, 'repeat');
+  b.save(); b.translate(-((camX*ppm) % 128 + 128) % 128, -((camY*ppm) % 128 + 128) % 128);
+  b.fillStyle = ipat; b.fillRect(-128, -128, BW+256, BH+256); b.restore();
+  // centre sheen
+  const sheen = b.createRadialGradient(pcx, pcy, prad*0.1, pcx, pcy, prad);
+  sheen.addColorStop(0, 'rgba(255,255,255,0.20)'); sheen.addColorStop(0.75, 'rgba(255,255,255,0)'); sheen.addColorStop(1, 'rgba(70,90,160,0.25)');
+  b.fillStyle = sheen; b.fillRect(pcx - prad, pcy - prad, prad*2, prad*2);
+  // skate trails
+  for (const s of skaters){
+    if (s.trail.length < 2) continue;
+    b.strokeStyle = s.isPlayer ? 'rgba(255,240,200,0.55)' : 'rgba(240,246,255,0.4)'; b.lineWidth = 1;
+    b.beginPath();
+    s.trail.forEach((p, i) => { const X = W2(p.x), Y = H2(p.y); i ? b.lineTo(X, Y) : b.moveTo(X, Y); });
+    b.stroke();
+  }
+  // ---- weak ice ----
+  const wx = W2(WEAK.x), wy = H2(WEAK.y), wr = WEAK.r*ppm;
+  if (ice.broken){
+    b.fillStyle = PAL.water; b.beginPath(); b.ellipse(wx, wy, wr*0.92, wr*0.86, 0, 0, 7); b.fill();
+    b.fillStyle = 'rgba(190,215,255,0.8)';
+    for (let i=0;i<7;i++){ const a = i*0.95 + 0.4; b.fillRect(wx + Math.cos(a)*wr*0.82 - 1, wy + Math.sin(a)*wr*0.78 - 1, 2.4, 1.6); }
+    b.strokeStyle = 'rgba(230,240,255,0.9)'; b.lineWidth = 1.4;
+    b.beginPath(); b.ellipse(wx, wy, wr*0.92, wr*0.86, 0, 0, 7); b.stroke();
+  } else {
+    b.fillStyle = PAL.weakIce; b.globalAlpha = 0.35 + ice.stress*0.3;
+    b.beginPath(); b.ellipse(wx, wy, wr, wr*0.94, 0, 0, 7); b.fill();
+    b.globalAlpha = 1;
+    const shown = Math.floor(ice.stress * (cracks.length + 0.99));
+    b.strokeStyle = 'rgba(240,248,255,0.85)'; b.lineWidth = 1;
+    for (let i=0;i<shown;i++){
+      b.beginPath();
+      cracks[i].forEach((p, j) => { const X = wx + p[0]*ppm, Y = wy + p[1]*ppm; j ? b.lineTo(X, Y) : b.moveTo(X, Y); });
+      b.stroke();
+    }
+    if (ice.stress > 0.55){ b.fillStyle = 'rgba(255,255,255,0.9)'; b.font = 'bold 5px monospace'; b.textAlign = 'center'; b.fillText('THIN ICE!', wx, wy - wr - 2); }
+  }
+  b.restore();
+  // pond rim + snowbank ring
+  b.strokeStyle = PAL.iceEdge; b.lineWidth = 2; b.beginPath(); b.arc(pcx, pcy, prad, 0, 7); b.stroke();
+  b.fillStyle = '#e6eaff';
+  for (let i=0;i<44;i++){
+    const a = i/44*Math.PI*2, rr = POND_R + 0.55 + Math.sin(i*7.3)*0.22;
+    b.beginPath(); b.ellipse(W2(Math.cos(a)*rr), H2(Math.sin(a)*rr), 0.62*ppm, 0.34*ppm, 0, 0, 7); b.fill();
+  }
+  b.fillStyle = 'rgba(160,168,214,0.5)';
+  for (let i=0;i<44;i+=2){
+    const a = i/44*Math.PI*2, rr = POND_R + 0.55 + Math.sin(i*7.3)*0.22;
+    b.beginPath(); b.ellipse(W2(Math.cos(a)*rr), H2(Math.sin(a)*rr) + 0.16*ppm, 0.5*ppm, 0.14*ppm, 0, 0, 7); b.fill();
+  }
+  // ---- y-sorted drawables: dressing, out/sunk skaters sit in place, skaters ----
+  const drawables = [];
+  for (const o of dressing) drawables.push({ y: o.y, o });
+  for (const s of skaters) drawables.push({ y: s.y, s });
+  drawables.sort((p,q)=> p.y - q.y);
+  for (const d of drawables){
+    if (d.o){
+      const o = d.o, x = W2(o.x), y = H2(o.y);
+      if (Math.abs(o.x-camX) > game.cam.viewW*0.7 || Math.abs(o.y-camY) > viewH*0.7) continue;
+      if (o.type === 'lamp'){
+        const gl = b.createRadialGradient(x, y - 2.2*ppm, 0.5, x, y - 2.2*ppm, 3.4*ppm);
+        gl.addColorStop(0, PAL.lampGlow + '0.5)'); gl.addColorStop(1, PAL.lampGlow + '0)');
+        b.fillStyle = gl; b.fillRect(x - 3.4*ppm, y - 5.6*ppm, 6.8*ppm, 6.8*ppm);
+        const w = 0.8*ppm; b.drawImage(SPR.lamp, x - w/2, y - w*(SPR.lamp.height/SPR.lamp.width), w, w*(SPR.lamp.height/SPR.lamp.width));
+      } else if (o.type === 'pine'){
+        const spr = SPR.pine[o.var % SPR.pine.length], w = (o.var === 1 ? 5.2 : 3.6)*ppm, h = w*spr.height/spr.width;
+        longShadow(x, y, h/ppm*0.55, w/ppm*0.30, ppm, 0.38);
+        b.drawImage(spr, x - w/2, y - h, w, h);
+      } else {
+        const w = 1.3*ppm; b.drawImage(SPR.rock, x - w/2, y - w*(SPR.rock.height/SPR.rock.width), w, w*(SPR.rock.height/SPR.rock.width));
+      }
+    } else {
+      drawSkaterFig(W2(d.s.x), H2(d.s.y), ppm, d.s);
+    }
+  }
+  // particles
+  for (const p of parts){
+    b.globalAlpha = clamp(p.life*1.8, 0, 1); b.fillStyle = p.col;
+    b.fillRect(W2(p.x) - p.r*ppm/2, H2(p.y) - p.r*ppm/2, Math.max(1, p.r*ppm), Math.max(1, p.r*ppm));
+  }
+  b.globalAlpha = 1;
+  // popups
+  b.textAlign = 'center';
+  for (const p of popups){
+    b.globalAlpha = clamp(1.6 - p.t, 0, 1);
+    b.font = 'bold ' + (p.big ? 8.5 : 5.5) + 'px monospace';
+    b.fillStyle = '#3a3f78'; b.fillText(p.text, W2(p.x)+1, H2(p.y)+1);
+    b.fillStyle = p.col; b.fillText(p.text, W2(p.x), H2(p.y));
+  }
+  b.globalAlpha = 1;
+  // snowfall
+  b.fillStyle = 'rgba(255,255,255,0.85)';
+  for (const f of flakes){
+    const fx = ((f.x + game.t*0.008*f.s) % 1) * BW, fy = ((f.y + game.t*0.03*f.s) % 1) * BH;
+    b.fillRect(fx, fy, f.s*1.6, f.s*1.6);
+  }
+  // blit, chunky
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, VW, VH);
+  ctx.drawImage(buf, 0, 0, VW, VH);
+}
+
+// ---------- HUD ----------
+const hudScore = document.getElementById('hudScore'), hudTime = document.getElementById('hudTime');
+const meterLabel = document.getElementById('meterLabel'), meterBar = document.getElementById('meterBar');
+const hintEl = document.getElementById('hint');
+let hintShown = true;
+function updateHUD(){
+  hudScore.textContent = game.score;
+  const t = Math.max(0, Math.ceil(game.timeLeft));
+  hudTime.textContent = (t/60|0) + ':' + String(t%60).padStart(2, '0');
+  hudTime.parentElement.style.color = game.state === 'run' && game.timeLeft < 15 ? '#ff9d8a' : '';
+  if (game.state === 'run' && game.combo > 1 && game.comboT > 0){
+    meterLabel.textContent = '🔥 COMBO ×' + game.combo + ' — KEEP SLAMMING!  (banked ' + game.kos + ' · splashed ' + game.iceKOs + ')';
+    meterBar.style.width = clamp(game.comboT/6*100, 0, 100) + '%';
+  } else if (game.state === 'run'){
+    meterLabel.textContent = 'BANKED ' + game.kos + ' · SPLASHED ' + game.iceKOs + ' · WHOOSHES ' + game.whooshes;
+    meterBar.style.width = '0%';
+  } else {
+    meterLabel.textContent = 'SLAM RIVALS INTO THE BANK!';
+    meterBar.style.width = '0%';
+  }
+  if (hintShown && game.t > 16){ hintShown = false; hintEl.style.opacity = 0; }
+}
+
+// ---------- main loop ----------
+let lastTs = 0;
+function frame(ts){
+  const dt = clamp((ts - lastTs)/1000 || 0.016, 0.001, 0.033);
+  lastTs = ts;
+  update(dt); render(); updateHUD();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- debug / QA hook ----------
+window.__DERBY__ = {
+  game, player, rivals, skaters, ice, WEAK, POND_R,
+  state(){ return { state: game.state, score: game.score, kos: game.kos, iceKOs: game.iceKOs, whooshes: game.whooshes,
+    combo: game.combo, timeLeft: +game.timeLeft.toFixed(1), stress: +ice.stress.toFixed(2), broken: ice.broken,
+    player: { x: +player.x.toFixed(2), y: +player.y.toFixed(2), vx: +player.vx.toFixed(2), vy: +player.vy.toFixed(2), state: player.state },
+    rivals: rivals.map(r => ({ name: r.name, x: +r.x.toFixed(2), y: +r.y.toFixed(2), vx: +r.vx.toFixed(2), vy: +r.vy.toFixed(2), state: r.state })) }; },
+  start(){ startDerby(); },
+  setTime(s){ game.timeLeft = s; },
+  // QA scaffolding: line rival 0 up just inside the bank with the player behind it, both aimed out
+  setupSlam(){
+    const r = rivals[0];
+    const a = -0.7, nx = Math.cos(a), ny = Math.sin(a);
+    r.x = nx*(POND_R - 2.6); r.y = ny*(POND_R - 2.6); r.vx = nx*0.3; r.vy = ny*0.3; r.state = 'skate';
+    player.x = nx*(POND_R - 4.8); player.y = ny*(POND_R - 4.8); player.vx = nx*1.0; player.vy = ny*1.0; player.state = 'skate';
+    return { nx, ny };
+  },
+  // QA scaffolding: park rival 1 on the weak ice with the patch fully stressed
+  setupSink(){
+    const r = rivals[1];
+    r.x = WEAK.x; r.y = WEAK.y; r.vx = 0; r.vy = 0; r.state = 'skate';
+    ice.stress = 1; ice.broken = false;
+    return { x: r.x, y: r.y };
+  },
+  // QA scaffolding: send the player flying at the bank, unassisted
+  setupPlayerBank(){
+    const a = 2.2, nx = Math.cos(a), ny = Math.sin(a);
+    player.x = nx*(POND_R - 2.2); player.y = ny*(POND_R - 2.2);
+    player.vx = nx*7.5; player.vy = ny*7.5; player.state = 'skate';
+    return { nx, ny };
+  }
+};
+</script>
+</body>
+</html>
