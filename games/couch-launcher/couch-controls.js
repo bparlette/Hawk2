@@ -44,6 +44,13 @@
         if (action === 'b') return { key: 's', code: 'KeyS', keyCode: 83, btn: 1 };
       }
     }
+    if (window.EJS_core === 'segaMD') {
+      const name = String(window.EJS_gameName || '').toLowerCase();
+      if (name.includes('castlevania')) {
+        if (action === 'a') return { key: 'z', code: 'KeyZ', keyCode: 90, btn: 8 };
+        if (action === 'b') return { key: 's', code: 'KeyS', keyCode: 83, btn: 1 };
+      }
+    }
     const base = BASE_KEY_MAP[action];
     if (!base) return null;
     const btnMap = { up: 4, down: 5, left: 6, right: 7, a: 8, b: 0, select: 2, start: 3 };
