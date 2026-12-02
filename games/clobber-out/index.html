@@ -291,8 +291,9 @@
     <canvas id="game"></canvas>
     <div id="scanlines"></div>
 
-    <!-- TITLE OVERLAY -->
-    <div id="ov-title" class="overlay">
+    <!-- TITLE OVERLAY (retired: the game auto-starts the circuit on load —
+         kept in the DOM only because the head-swap reset syncs roster buttons) -->
+    <div id="ov-title" class="overlay hidden">
       <div class="card">
         <div class="select-head-bar">
           <h1 class="title-logo">CHOOSE OPPONENT</h1>
@@ -373,6 +374,21 @@
       </div>
     </div>
 
+    <!-- NEXT BOUT CARD (circuit auto-advance, no menus) -->
+    <div id="ov-next" class="overlay hidden">
+      <div class="card">
+        <h2 id="next-title" class="title-logo" style="font-size:26px;">BOUT 2 OF 10</h2>
+        <div class="subtitle">NEXT CHALLENGER</div>
+        <div style="display:flex; justify-content:center; margin:4px 0 6px;">
+          <img id="next-portrait" alt="" style="width:92px; height:98px; image-rendering:pixelated; border:3px solid #6888d8; background:#1c3e94;">
+          <canvas id="next-portrait-canvas" width="42" height="45" style="display:none; width:92px; height:98px; image-rendering:pixelated; border:3px solid #6888d8; background:#1c3e94;"></canvas>
+        </div>
+        <div id="next-name" class="selected-name-tag" style="font-size:18px;">VS "BUZZCUT"</div>
+        <div id="next-meta" class="subtitle" style="margin:4px 0 8px;">6'2 - 204 LBS — 11-3 (8 KO)</div>
+        <div id="next-score" class="coach-tip" style="text-align:center; margin:0;">CIRCUIT SCORE: 0</div>
+      </div>
+    </div>
+
     <!-- GAME OVER / VICTORY OVERLAY -->
     <div id="ov-end" class="overlay hidden">
       <div class="card">
@@ -386,7 +402,7 @@
         <div id="end-msg" class="coach-tip"></div>
         <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
           <button id="btn-rematch" class="btn-primary" style="max-width:190px;" type="button">REMATCH</button>
-          <button id="btn-menu" class="btn-sm" style="padding:10px 16px; font-size:12px;" type="button">TITLE SCREEN</button>
+          <button id="btn-menu" class="btn-sm" style="padding:10px 16px; font-size:12px;" type="button">RESTART CIRCUIT</button>
         </div>
       </div>
     </div>
@@ -909,11 +925,11 @@
   }
   const sfx = new SoundEngine();
 
-  // ==================== TRUE NES 256x224 VIRTUAL BUFFER ====================
+  // ==================== NES 256-WIDE VIRTUAL BUFFER (TALL FRAME) ====================
   const canvas = document.getElementById('game');
   const ctx = canvas.getContext('2d');
   const stageWrap = document.getElementById('stage-wrap');
-  const V_W = 256, V_H = 224;
+  const V_W = 256, V_H = 400;
 
   const buf = document.createElement('canvas');
   buf.width = V_W;
@@ -1250,7 +1266,7 @@
   // ==================== DIFFICULTY PROFILES ====================
   const DIFFS = {
     rookie: { name: 'ROOKIE', oppHp: 115, speedMul: 0.85, dmgMul: 0.78, aggro: 0.85 },
-    pro:    { name: 'PRO',    oppHp: 145, speedMul: 1.0,  dmgMul: 1.0,  aggro: 1.0 },
+    pro:    { name: 'PRO',    oppHp: 145, speedMul: 1.0,  dmgMul: 1.0,  aggro: 1.0,  cadence: 2.1 },
     champ:  { name: 'CHAMP',  oppHp: 180, speedMul: 1.18, dmgMul: 1.25, aggro: 1.24 }
   };
 
@@ -1259,6 +1275,9 @@
     mode: 'title',
     prevModeBeforeHead: 'title',
     diff: 'pro',
+    circuitIndex: 0,
+    circuitDone: false,
+    advance: null,
     round: 1,
     clock: 180,
     totalElapsed: 0,
@@ -1367,17 +1386,20 @@
 
   // ==================== FLOW MANAGEMENT ====================
   function showOverlay(id) {
-    ['ov-title', 'ov-head', 'ov-round', 'ov-pause', 'ov-end'].forEach(oid => {
+    ['ov-title', 'ov-head', 'ov-round', 'ov-pause', 'ov-end', 'ov-next'].forEach(oid => {
       document.getElementById(oid).classList.toggle('hidden', oid !== id);
     });
   }
 
-  function startNewBout() {
+  function startNewBout(keepScore = false) {
     sfx.unlock();
     const d = DIFFS[state.diff];
     state.round = 1;
-    state.score = 0;
-    state.totalElapsed = 0;
+    state.advance = null;
+    if (!keepScore) {
+      state.score = 0;
+      state.totalElapsed = 0;
+    }
     state.stats = { landed: 0, dodges: 0, oppKdsTotal: 0, playerKdsTotal: 0, oppKdsRound: 0, playerKdsRound: 0 };
     state.player.maxHp = 100;
     state.player.hp = 100;
@@ -1847,26 +1869,99 @@
     updateStarButtonUI();
   }
 
+  function drawBrunoPortrait(cnv) {
+    const cctx = cnv.getContext('2d');
+    cctx.fillStyle = '#1c3e94';
+    cctx.fillRect(0, 0, cnv.width, cnv.height);
+    drawSpriteOn(cctx, DEFAULT_HEAD_SPRITES.normal, DEFAULT_HEAD_PALETTE, cnv.width / 2, cnv.height / 2, 2);
+  }
+
   function finishBout(playerWon, method) {
     state.mode = 'gameOver';
     sfx.stopBgm();
-    if (playerWon) sfx.winFanfare(); else sfx.loseJingle();
     const oppFull = OPPONENT_HEAD_CONFIG.fullName;
+    const total = ROSTER_PRESETS.length;
+    const isFinal = state.circuitIndex >= total - 1;
+    state.advance = null;
 
-    document.getElementById('end-title').textContent = playerWon ? 'VICTORY!!' : 'DEFEAT';
-    document.getElementById('end-title').style.color = playerWon ? 'var(--gold)' : 'var(--red)';
-    document.getElementById('end-sub').textContent = playerWon
-      ? `KID SPARK WINS BY ${method}!`
-      : `${oppFull} WINS BY ${method}`;
+    // Circuit win, more fighters to go: brief next-up card (portrait +
+    // record), then the next bout starts on its own — no menus.
+    if (playerWon && !isFinal) {
+      sfx.winFanfare();
+      const next = ROSTER_PRESETS[state.circuitIndex + 1];
+      document.getElementById('next-title').textContent = `BOUT ${state.circuitIndex + 2} OF ${total}`;
+      document.getElementById('next-name').textContent = 'VS ' + next.fullName;
+      document.getElementById('next-meta').textContent = `${next.size} — ${next.rec}`;
+      document.getElementById('next-score').textContent =
+        `${oppFull} IS DOWN! CIRCUIT SCORE: ${state.score.toLocaleString()} — NEXT BOUT STARTS IN 3…`;
+      const img = document.getElementById('next-portrait');
+      const cnv = document.getElementById('next-portrait-canvas');
+      if (next.img) {
+        img.src = next.img;
+        img.style.display = 'block';
+        cnv.style.display = 'none';
+      } else {
+        img.style.display = 'none';
+        cnv.style.display = 'block';
+        drawBrunoPortrait(cnv);
+      }
+      showOverlay('ov-next');
+      state.advance = { kind: 'next', timer: 3.0 };
+      updateStarButtonUI();
+      return;
+    }
+
+    if (playerWon) sfx.winFanfare(); else sfx.loseJingle();
+
     document.getElementById('end-score').textContent = state.score.toLocaleString();
     document.getElementById('end-kds').textContent = `${state.stats.oppKdsTotal} - ${state.stats.playerKdsTotal}`;
     const m = Math.floor(state.totalElapsed / 60);
     const s = Math.floor(state.totalElapsed % 60);
     document.getElementById('end-time').textContent = `${m}:${String(s).padStart(2, '0')}`;
-    document.getElementById('end-msg').textContent = playerWon
-      ? `YOU DETHRONED ${oppFull} ON ${DIFFS[state.diff].name} MODE! TRY CHAMP MODE OR SWAP IN A NEW CHALLENGER HEAD.`
-      : `${oppFull} KEPT THE BELT! BREAK HIS HIGH GUARD WITH 2 BODY SHOTS AND PUNISH HIS WINK FOR STARS.`;
+    const rematchBtn = document.getElementById('btn-rematch');
+    const menuBtn = document.getElementById('btn-menu');
+
+    if (playerWon) {
+      // Bruno beaten: circuit cleared.
+      state.circuitDone = true;
+      document.getElementById('end-title').textContent = 'CHAMPION!!';
+      document.getElementById('end-title').style.color = 'var(--gold)';
+      document.getElementById('end-sub').textContent = `KID SPARK WINS BY ${method} — ALL ${total} FIGHTERS DOWN!`;
+      document.getElementById('end-msg').textContent =
+        `YOU RAN THE WHOLE CIRCUIT ON ${DIFFS[state.diff].name} MODE AND TOOK THE BELT FROM ${oppFull}! TAP NEW CIRCUIT TO DEFEND IT.`;
+      rematchBtn.textContent = 'NEW CIRCUIT';
+      rematchBtn.style.display = '';
+      menuBtn.style.display = 'none';
+    } else {
+      document.getElementById('end-title').textContent = 'DEFEAT';
+      document.getElementById('end-title').style.color = 'var(--red)';
+      document.getElementById('end-sub').textContent = `${oppFull} WINS BY ${method}`;
+      document.getElementById('end-msg').textContent =
+        `${oppFull} KEPT THE BELT — REMATCH IN 3… SAME FIGHTER, STAY READY! BREAK HIS HIGH GUARD WITH 2 BODY SHOTS AND PUNISH HIS WINK FOR STARS.`;
+      rematchBtn.textContent = 'REMATCH NOW';
+      rematchBtn.style.display = '';
+      menuBtn.style.display = 'none';
+      state.advance = { kind: 'rematch', timer: 3.2 };
+    }
     showOverlay('ov-end');
+    updateStarButtonUI();
+  }
+
+  // Circuit auto-advance: next fighter / rematch / next round, driven from
+  // update() so it runs while the end / next-up / round cards are showing.
+  function doAdvance() {
+    const adv = state.advance;
+    state.advance = null;
+    if (!adv) return;
+    if (adv.kind === 'next') {
+      state.circuitIndex = Math.min(ROSTER_PRESETS.length - 1, state.circuitIndex + 1);
+      selectRosterOpponent(ROSTER_PRESETS[state.circuitIndex].id);
+      startNewBout(true);
+    } else if (adv.kind === 'rematch') {
+      startNewBout(true);
+    } else if (adv.kind === 'round') {
+      startRound(state.round + 1);
+    }
   }
 
   // ==================== UPDATE LOOP ====================
@@ -1905,6 +2000,12 @@
     if (state.bannerTimer > 0) state.bannerTimer = Math.max(0, state.bannerTimer - dt);
     state.opp.breathe += dt * 4.5;
 
+    // Circuit flow runs even while its cards are up (gameOver / roundEnd).
+    if (state.advance) {
+      state.advance.timer -= dt;
+      if (state.advance.timer <= 0) doAdvance();
+    }
+
     if (state.mode === 'title' || state.mode === 'paused' || state.mode === 'roundEnd' || state.mode === 'gameOver') {
       return;
     }
@@ -1942,6 +2043,9 @@
         document.getElementById('coach-tip').textContent = 'COACH: "' + COACH_TIPS[state.round % COACH_TIPS.length] + '"';
         document.getElementById('btn-next-round').textContent = `FIGHT ROUND ${state.round + 1}`;
         showOverlay('ov-round');
+        // Corner break, then the next round starts on its own (the button
+        // still starts it instantly).
+        state.advance = { kind: 'round', timer: 4.0 };
       }
       return;
     }
@@ -1985,25 +2089,31 @@
   function updateOpponent(dt) {
     const o = state.opp;
     const d = DIFFS[state.diff];
+    // Cadence: the opponent's whole state machine runs on its own clock.
+    // PRO carries cadence 2.1 — windups, gaps and recoveries all shrink
+    // proportionally, which measures out to exactly twice as many punches
+    // per 30 s of fight time (the unscaled hit-stop pauses eat the rest)
+    // while the tells themselves stay proportionally identical.
+    const odt = dt * (d.cadence || 1);
 
     if (o.speechTimer > 0) {
-      o.speechTimer -= dt;
+      o.speechTimer -= odt;
       if (o.speechTimer <= 0) o.speech = '';
     }
 
     if (o.state === 'idle') {
-      o.guardTimer -= dt;
+      o.guardTimer -= odt;
       if (o.guardTimer <= 0) {
         o.guard = (o.guard === 'high') ? 'low' : 'high';
         o.bodyHitsWhileHigh = 0;
         o.guardTimer = (0.9 + Math.random() * 1.1) / d.aggro;
       }
-      o.attackTimer -= dt;
+      o.attackTimer -= odt;
       if (o.attackTimer <= 0) chooseNextOppAttack();
       return;
     }
 
-    o.stateTimer -= dt;
+    o.stateTimer -= odt;
 
     if (o.state === 'windup') {
       if ((o.attackType === 'rightHaymaker' || o.attackType === 'spin3') && o.stateTimer < 0.26 && o.stateTimer > 0.04) {
@@ -2239,7 +2349,7 @@
     g.fillStyle = '#1e46a8';
     g.fillRect(0, 96, V_W, 18);
     g.fillStyle = '#2858c8';
-    g.fillRect(0, 114, V_W, 110);
+    g.fillRect(0, 114, V_W, V_H - 114);
 
     g.fillStyle = '#2450bc';
     for (let my = 118; my < V_H; my += 6) {
@@ -2287,6 +2397,17 @@
       pxRect(15, r.y - 1, 4, 4, '#f8d830', '#000000');
       pxRect(V_W - 19, r.y - 1, 4, 4, '#f8d830', '#000000');
     });
+
+    // Ring apron: the near edge of the ring fills the taller phone frame —
+    // the fight scene above keeps its exact NES proportions, undistorted.
+    g.fillStyle = '#101f4a';
+    g.fillRect(0, V_H - 46, V_W, 46);
+    g.fillStyle = '#fcfcfc';
+    g.fillRect(0, V_H - 46, V_W, 2);
+    g.fillStyle = '#0a1430';
+    g.fillRect(0, V_H - 44, V_W, 2);
+    drawPxText('CLOBBER-OUT!!', 128, V_H - 35, '#f8d830', 2, 'center', false);
+    drawPxText('8-BIT TITLE BOUT', 128, V_H - 15, '#3cbcfc', 1, 'center', false);
   }
 
   function drawNESOpponent() {
@@ -2976,20 +3097,31 @@
     reader.readAsDataURL(file);
   });
 
-  document.getElementById('btn-start').addEventListener('click', startNewBout);
-  document.getElementById('btn-next-round').addEventListener('click', () => startRound(state.round + 1));
+  function restartCircuit() {
+    state.advance = null;
+    state.circuitDone = false;
+    state.circuitIndex = 0;
+    sfx.stopBgm();
+    selectRosterOpponent(ROSTER_PRESETS[0].id);
+    startNewBout(false);
+  }
+
+  document.getElementById('btn-start').addEventListener('click', restartCircuit);
+  document.getElementById('btn-next-round').addEventListener('click', () => {
+    state.advance = null;
+    startRound(state.round + 1);
+  });
   document.getElementById('btn-resume').addEventListener('click', () => {
     if (state.mode === 'paused') togglePause(false);
-    else showOverlay('ov-title');
+    else showOverlay(null);
   });
-  document.getElementById('btn-restart-pause').addEventListener('click', startNewBout);
-  document.getElementById('btn-rematch').addEventListener('click', startNewBout);
-  document.getElementById('btn-menu').addEventListener('click', () => {
-    sfx.stopBgm();
-    state.mode = 'title';
-    resetFightersToNeutral();
-    showOverlay('ov-title');
+  document.getElementById('btn-restart-pause').addEventListener('click', () => startNewBout(true));
+  document.getElementById('btn-rematch').addEventListener('click', () => {
+    state.advance = null;
+    if (state.circuitDone) restartCircuit();
+    else startNewBout(true);
   });
+  document.getElementById('btn-menu').addEventListener('click', restartCircuit);
   document.getElementById('btn-pause').addEventListener('click', () => togglePause(false));
   document.getElementById('btn-help').addEventListener('click', () => togglePause(true));
   document.getElementById('btn-mute').addEventListener('click', () => {
@@ -3044,7 +3176,12 @@
     resizeCanvas();
     renderHeadPreview();
     buildRosterGridUI();
-    selectRosterOpponent('smirk');
+    // AUTO-START CIRCUIT: no selection screen — the bout boots straight
+    // into fighter 1 of 10 on PRO, and the circuit flows on its own.
+    state.diff = 'pro';
+    state.circuitIndex = 0;
+    selectRosterOpponent(ROSTER_PRESETS[0].id);
+    startNewBout(false);
     if (rafId) cancelAnimationFrame(rafId);
     lastTime = performance.now();
     rafId = requestAnimationFrame(loop);
