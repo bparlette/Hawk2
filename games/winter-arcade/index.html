@@ -1,0 +1,1416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>WINTER ARCADE 8-IN-1 — 8-Bit Snow Multicart</title>
+<style>
+  :root {
+    --bg: #081224;
+    --panel: #0e1e3a;
+    --border: #e8f4ff;
+    --border-dim: #486898;
+    --ice: #58d8ff;
+    --gold: #f8d830;
+    --red: #f83828;
+    --green: #38e078;
+    --text: #f4faff;
+    --muted: #98b8dc;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; touch-action: none; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: 'Courier New', Courier, ui-monospace, monospace;
+    overflow: hidden;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+  }
+  #app {
+    width: 100%; max-width: 920px; height: 100%; max-height: 830px;
+    display: flex; flex-direction: column; padding: 8px; gap: 7px;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    background: var(--panel); border: 3px solid var(--border);
+    padding: 5px 10px; flex-shrink: 0; gap: 8px;
+  }
+  .brand {
+    display: flex; align-items: center; gap: 8px; font-weight: 900; letter-spacing: 1.5px;
+    font-size: clamp(12px, 2.2vw, 16px); color: var(--ice); text-shadow: 2px 2px 0 #103068;
+  }
+  .brand span.sub { color: var(--gold); font-size: 10.5px; text-shadow: none; display: none; }
+  @media (min-width: 620px) { .brand span.sub { display: inline; } }
+  .toolbar { display: flex; align-items: center; gap: 5px; }
+  .btn-sm {
+    background: #162c52; color: var(--text); border: 2px solid var(--border-dim);
+    padding: 4px 8px; font-family: inherit; font-size: 11px; font-weight: 900;
+    cursor: pointer; text-transform: uppercase; white-space: nowrap;
+  }
+  .btn-sm:hover { border-color: var(--ice); color: var(--ice); }
+  .btn-sm.active { background: #1c3c6e; border-color: var(--gold); color: var(--gold); }
+  .btn-sm.cart-btn { border-color: var(--gold); color: var(--gold); background: #261e0c; }
+
+  #stage-wrap {
+    position: relative; flex: 1 1 auto; min-height: 260px;
+    background: #0a1830; border: 4px solid var(--border);
+    overflow: hidden; display: flex; align-items: center; justify-content: center;
+  }
+  canvas#game {
+    width: 100%; height: 100%; display: block;
+    image-rendering: -moz-crisp-edges;
+    image-rendering: -webkit-crisp-edges;
+    image-rendering: pixelated;
+    image-rendering: crisp-edges;
+  }
+  #scanlines {
+    position: absolute; inset: 0; pointer-events: none;
+    background: repeating-linear-gradient(
+      to bottom, rgba(0,0,0,0) 0px, rgba(0,0,0,0) 2px,
+      rgba(0,0,0,0.18) 3px, rgba(0,0,0,0.18) 4px
+    );
+    opacity: 0.42; transition: opacity 0.15s;
+  }
+  #scanlines.off { opacity: 0; }
+
+  /* Multicart Menu Overlay */
+  .overlay {
+    position: absolute; inset: 0; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; padding: 10px;
+    background: rgba(6, 14, 28, 0.90); z-index: 10; text-align: center; overflow-y: auto;
+  }
+  .overlay.hidden { display: none; }
+  .card {
+    background: #0b1830; border: 4px solid #e8f4ff;
+    box-shadow: inset 0 0 0 3px #0b1830, inset 0 0 0 5px #58d8ff;
+    padding: 12px 14px; max-width: 780px; width: 100%;
+  }
+  .menu-head {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    margin-bottom: 8px; flex-wrap: wrap;
+  }
+  .title-logo {
+    font-size: clamp(17px, 3vw, 24px); font-weight: 900; letter-spacing: 2px;
+    color: var(--ice); text-shadow: 2px 2px 0 #103068; margin: 0; text-transform: uppercase;
+  }
+  .pick-tag { font-size: 11.5px; font-weight: 900; color: var(--gold); letter-spacing: 1px; }
+
+  /* Compact 9-face selector strip */
+  .face-strip {
+    display: grid; grid-template-columns: repeat(9, 1fr); gap: 5px;
+    margin-bottom: 10px;
+  }
+  @media (max-width: 560px) { .face-strip { grid-template-columns: repeat(5, 1fr); } }
+  .face-btn {
+    background: #142c54; border: 2px solid #486898; padding: 3px 2px 2px 2px;
+    cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 2px;
+    color: var(--muted); font-family: inherit; font-size: 8px; font-weight: 900;
+    text-transform: uppercase;
+  }
+  .face-btn:hover { border-color: var(--ice); color: #fff; }
+  .face-btn.selected {
+    border-color: var(--gold); background: #1e447c; color: var(--gold);
+    box-shadow: 0 0 0 1px var(--gold);
+  }
+  .face-btn img { width: 42px; height: 45px; image-rendering: pixelated; display: block; }
+
+  /* 4x2 Multicart Game Grid */
+  .games-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 7px;
+  }
+  @media (max-width: 640px) { .games-grid { grid-template-columns: repeat(2, 1fr); } }
+  .game-tile {
+    background: linear-gradient(180deg, #16305c 0%, #0e2040 100%);
+    border: 2.5px solid #5880b8; padding: 8px 6px;
+    cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 3px;
+    color: #fff; font-family: inherit; text-align: center;
+    transition: transform 0.08s, border-color 0.08s;
+  }
+  .game-tile:hover { border-color: var(--gold); background: #1e4078; transform: translateY(-1px); }
+  .game-tile .ico { font-size: 20px; line-height: 1; }
+  .game-tile .gname { font-size: 11px; font-weight: 900; color: var(--gold); letter-spacing: 0.5px; }
+  .game-tile .gdesc { font-size: 9px; color: var(--muted); line-height: 1.25; }
+
+  .btn-primary {
+    background: var(--red); color: #fff; border: 3px solid #fff;
+    padding: 9px 20px; font-family: inherit; font-size: 13px; font-weight: 900;
+    letter-spacing: 1.5px; cursor: pointer; text-transform: uppercase;
+    box-shadow: 3px 3px 0 #5c0c08; min-width: 150px;
+  }
+  .btn-primary:hover { background: #ff5442; }
+  .stats-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+  .stat-box { background: #102446; border: 2px solid #486898; padding: 8px 6px; }
+  .stat-val { font-size: 18px; font-weight: 900; color: var(--gold); }
+  .stat-lbl { font-size: 9.5px; color: var(--muted); text-transform: uppercase; margin-top: 2px; }
+
+  #controls-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
+    background: var(--panel); border: 3px solid var(--border); padding: 6px 10px; flex-shrink: 0;
+    font-size: 11px; color: var(--muted);
+  }
+  #controls-bar b { color: var(--gold); }
+  .touch-pad { display: flex; gap: 6px; }
+  .pad-btn {
+    background: #1a3460; color: #fff; border: 2px solid #78a0d0;
+    padding: 5px 10px; font-family: inherit; font-size: 11px; font-weight: 900;
+    cursor: pointer; touch-action: manipulation;
+  }
+  .pad-btn:active { background: #2c5490; border-color: var(--gold); }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="brand">
+      ❄️ WINTER ARCADE 8-IN-1 <span id="hdr-sub" class="sub">8-BIT SNOW MULTICART</span>
+    </div>
+    <div class="toolbar">
+      <button id="btn-games" class="btn-sm cart-btn" type="button">🎮 8 GAMES</button>
+      <button id="btn-crt" class="btn-sm active" type="button">CRT</button>
+      <button id="btn-mute" class="btn-sm" type="button">🔊 SFX</button>
+      <button id="btn-pause" class="btn-sm" type="button">⏸ PAUSE</button>
+    </div>
+  </header>
+
+  <div id="stage-wrap">
+    <canvas id="game"></canvas>
+    <div id="scanlines"></div>
+
+    <!-- MULTICART MENU OVERLAY -->
+    <div id="ov-menu" class="overlay">
+      <div class="card">
+        <div class="menu-head">
+          <h1 class="title-logo">WINTER ARCADE 8-IN-1</h1>
+          <div id="pick-tag" class="pick-tag">PLAYER: SMIRK</div>
+        </div>
+        <div id="face-strip" class="face-strip" role="group" aria-label="Pick Character"></div>
+        <div id="games-grid" class="games-grid"></div>
+      </div>
+    </div>
+
+    <!-- PAUSE OVERLAY -->
+    <div id="ov-pause" class="overlay hidden">
+      <div class="card" style="max-width:420px;">
+        <h2 class="title-logo" style="font-size:24px; margin-bottom:10px;">PAUSED</h2>
+        <div id="pause-hint" style="font-size:12px; color:var(--muted); margin-bottom:14px; line-height:1.5;"></div>
+        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+          <button id="btn-resume" class="btn-primary" type="button">RESUME</button>
+          <button id="btn-back-menu" class="btn-sm" style="padding:10px 14px;" type="button">8 GAMES MENU</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- GAME OVER / RESULTS OVERLAY -->
+    <div id="ov-end" class="overlay hidden">
+      <div class="card" style="max-width:440px;">
+        <h2 id="end-title" class="title-logo" style="font-size:26px; margin-bottom:4px;">FINISHED!</h2>
+        <div id="end-sub" style="font-size:11px; color:var(--gold); font-weight:900; letter-spacing:1.2px; margin-bottom:10px;"></div>
+        <div class="stats-row">
+          <div class="stat-box"><div id="end-v1" class="stat-val">0</div><div id="end-l1" class="stat-lbl">Score</div></div>
+          <div class="stat-box"><div id="end-v2" class="stat-val">0</div><div id="end-l2" class="stat-lbl">Stat</div></div>
+          <div class="stat-box"><div id="end-v3" class="stat-val">0</div><div id="end-l3" class="stat-lbl">Best</div></div>
+        </div>
+        <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap;">
+          <button id="btn-replay" class="btn-primary" type="button">PLAY AGAIN</button>
+          <button id="btn-end-menu" class="btn-sm" style="padding:10px 14px;" type="button">8 GAMES MENU</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="controls-bar">
+    <div id="ctrl-hint"><b>WASD / ARROWS</b> Move • <b>SPACE / CLICK</b> Action</div>
+    <div class="touch-pad">
+      <button class="pad-btn" id="btn-act-pad" type="button">⚡ ACTION (SPACE)</button>
+      <button class="pad-btn" id="btn-alt-pad" type="button">💨 DASH (SHIFT)</button>
+    </div>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  const ROSTER = [{"id": "smirk", "name": "SMIRK", "coat": "#d82820", "trim": "#f8d830", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAC4AAAAyCAYAAAAjrenXAAAEU0lEQVR4nO2ZL2hbURTGv4QwKkooE9FlhKhHGCEionIyIqJiopSIysnJyqlROTkRxuQYERETFRMREaUiPBVKia4oIVSEUZaJ5Nx33nnnvnvvSykM+kF5TfL+/O53zz333PuAF73IS6Unus/6uZ+76w3WAHCwfxB00eJhsfPzdwFfhwJLbRtQiKHIRYVctqmo+6HgO7tMatfK5v+ru7/B7pfdpxg9GTSwgaVju1amHvQe5L4t3BmaHO41qgCAo+ah+W08nQMAhrMlLm/vvbh8wIOh27WycZKr16ii3+9iL+qkvl/Fk9Tn/fdfnGxPDt6uldFrVFOOAkC9FQFAAt3oZi+ejQAAlejEyeYCLwxNoClYUqO7geTHQPg8cBVadj9JAmdgObRLHvAhWSUXGlDCgUSw5HCeZA9YFOQ4hcJwtjSwJIrp6PRMv5uP06QdHLfGNkEPZ0v1d5khAPg5TWKOP/5ZAJbcbnPcGt82p0nOcPERG7g21zXHczOJdJomDy8YX7Ex8Rh/BxTXgwYnAKfjuTAh4TIbIT7v6aGHbBfkui2nbRLB54aJK1vMRljFE9xcxxhP56me7TWq+PBrnuLl4M7JhqdDrebg8CSfmXIVTzAYjHA+XphnXBw3zf1urmPUW1GqFCBwrxlSA5cxT1UfP//iuIl6K0r3xLYXKBQGg00jaBLTJrD421e8/fwbAEre4NrkwyFd52fgqQdYiHz8MTXnkzG8KFvFE+N6JRTaBtuulQ0cANxcxwCSrEPHOrJjgM7tNaomXLRBvxd18Bh3UIlO1hV6aJ57ElCGA7kzns4zAystBg8Y16mx9VaEfj+BlFrFE/N9xYvWAk/Hq7tF5pxPRwcAsjMtOR9FHTM4cwsylkL5eSUA63dvXgPQw0BbDBAEXyzILEPZgMNyZRYUeaUuidUwZQCl7XJJFW8MwdGRQx81D9Hvd1FvRSloKWp05ncJLScrUXg5Q8VVysrJhyQHqbzOiENyp6XjojFEVbq8vQ9OeTboPJHjqWs8CzBecHFSJ7yWLfg0T3950BnHPeErrw4MtAQvBE+hwIshDV5CDwbbWXNbUK1+niefAfO9Bg3o6bB0eXuvrn40aYUVNYIaxaGHs2WSjQYj9PvJtXtRJ+O8Bg0ElLW2WJeOS2ggSaHUW5TjuUzDPUvfwqt8uXciB6iWDimfq7sBSv62uQ0UmDmpmzfuJSA26PF0jqPmoTkC0CtFCe9wPthxIFveeq+CoECTBCyvBLX7FNrJ0soAgnetQX3CKzo9c+5kuUKltHhYZOC1GoVLW1yYwmw2NQ2llQ0dqTFPsXcIWDaGuOT0z0tbbUXk2q7zAfcZnBnX5RayNiMmn5fq97YywQca8M8qXvCUZWyyLbANjCc0ELavUmIvmtSZVMa23GLQZFY0AdBBJzJl3rrlLTbk9zK2t8DBLDu/57S9NpHKgX6295xcKfd9Fx3bvZGdnv/fvst/0XPrHyx/SsN9VcJrAAAAAElFTkSuQmCC"}, {"id": "buzzcut", "name": "BUZZCUT", "coat": "#1858d8", "trim": "#fcfcfc", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAC4AAAAyCAYAAAAjrenXAAAEfElEQVR4nO1ZMYsaQRT+PCwsghwprpYgVouFXGFhkSJFCgu5KoQjWKQKliFFuPLIL7gyhYQjXBGChUWKK1JYWIgcspXIYW1xiFhYHG6K3Te+nZ2ZnVnlIHAfLOvuzs5+75s3770ZgWc8wwq5A/UTPPV39+0gAIDjF8dOLy3Xy72/vw/xwJWwjMiATByyvJRJZR2yqu9KfG+VdXBV/8ih7+DNq5cAgNOTI3HQtersgkgQ60lua2Gwvumg2+0DABrVktVLg8kcjWoJg8kcANCbrgAAo8VW+46t8jbEg0f/Wlxs/CEKXj31pY0/BADMxr7y+edfEwBqI2zIOxNPoNJM72Haj13KRg0mc/SmK2HEIYibSRMykCdwI8gAALi9fzDyyxs+FaxvOvqnNmTl9tP+7hyh4NWx8Yco17zozlw8u71/CKAhb5z+Rl/WKJjaXuM2rjASN3YqKZcKxQipJjpFrFalaOxORzxY33T0imuG3QhFO3ITID5RCVHeUMZ2d8U5abq2gUZxAvm4bY5QEQ/uvrzWxl9npTkk8nxEZcUpuuhU1ypernlqV3FVmoOPlAFE2gSZeHD1thS7kXCXaX93uMBxpCgZjRZbpeqcuCiiaLiItEx+4w/D4/eFnSGctMZddnE8hFywyUUYBXehNE0O3pHKZbgxieecXErG5ODZc7TY4vTkKFHLUDkgiD/614nO0oopY8GlcAveP5Hk1SOBV5EyeU58F7MrzXD4JeIbf6gsiE5PjtCqFNFuN+OGSorT+7I7cCN430Rah+V6Gfo4kca0Lz6uU5JIytem0SFi/Dwb++h2++JeueahUS0lMqa8KKHrXZFlmFwFrw6Pqd/79j7xHEDSPSK1gVDNdrsplJ+NfVwMlsDgLmp8J0aQQ6f8jnhaqKIRObtUt9NEDSJNk9778BEAUAbw95PKPcLf5Nv8TEbd3j8gDyCX987TFwtySOPk+bVklDYDI3SPcs1DG8l6XCZPpDt/5gCQM9XjO1Kms4p8BB5FBpO5NsTK9bhugnKjyPNzee888TEnaNyMh7rZ2M/U/2ixRW+6iq2K+JTN5b1zq4VwAoa5YVPt8eypay8v5eRaRSifSkrj0wCUE9SmcAJ2I6RKOrydqjrMvXh3pSaZQi52v9IUShJpOUMS+GKCFKd4rVvx2285pVR1wndZ0bXxhzGyvenKGGUAteIq6IgnXcZQR8tV5MYfwv/xHa2vP3ExWAoSrUoR5ZqXOkFt9lfcFVf4duHsEgWvnpjYrUpR7DG2KkU0qiXMxn4iFALqOG6CaUMoTEqqZMONUY1E1J6TojSvKrSy7GgdbidLNkIiryJLxhBpAGH9kkLahjigIG/yUdWWgwyuOrkIAKG2zd5hesrXkCPIiwnZKNlvaYLy51lgvT8eU51cwmJZxhUF4vV8VrVdiAOW/i4rzn24US0JteUo4kLauhFDkryhjjcZASAzaaeGDAEAuKqvIx0VT85c3P9lCj+gz6yKuJ5COocMAh7kn2WV+rpdWFZX7/X9//a//Gc8Nf4BrA0tgHxqvtEAAAAASUVORK5CYII="}, {"id": "flattop", "name": "FLAT-TOP", "coat": "#188830", "trim": "#f8d830", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAC4AAAAyCAYAAAAjrenXAAAEfklEQVR4nO2ZPUhbURTH/5EgGSQ8OjhLCZkeIQQHhwwdOjqE0qGUDs7FsaOjdJCOpZNDkA4ORTI4dHBwcOggUuRNQcTZQULIICK+DnnnvXPvO/crCdLBPzw07+Pe3z333HPOfQ940Yu8VFlQO+lz9ztvAykARCsRAGB9dQnnt09YX10CAJzfPpXOn98+YTQZzd3/POApAetwJAI3KRvATAzVGZ5RrKzLBcsVrUQYTUbkZkEDWHLfoiiNViIjNIlb3SXWXtA6CRll6gKeVyGu42ua9O3rV7PyeCvE8j7g6eRwG71mPcgFZpUvvM+0pJPDbQDA1UWiXPjy6xIAStGk16xjMBznv0MWLODnMi7wHLoWbygX7pM/AIrBnF3eoNtaAwA0OrFynmswHCsD4/E9BN4Gnj4mPy2XVfhGJ1au1eKN/Lquq4sEZ5c3yqwA5Zmxwfs5bXOzfACovdtVYLiSg/38HJ8tOsctTgeXaz25LZ5BWjU8Lv5vbua/75M/JRej82R1Ure1prgbALT3To2MJvACenjsB+8StcMGKbmSPnMmePN8EOwioKkdPjMG6WvFJMnixaJcFDRQgrYtXKCIRoPhGCfXd4DG6rb4IiRYWvJ93U2AaU6QpIMX1vaYVi8Z2jEtXECN/YPhGFm5oWRTDq7G7UX6tiBbnCfxkKmXAuQ3ObTUGHVSspAEJUQPm6QMzKFJFOcpKZXAk4P9PJ5KjfSadWxtbRaD4CHTAG2L5xI0SSoLOHg6OdzOG6ZOTI12W2tKyHIlmJ2zUek6ZUWqWUwLkOD53hUATq7vUIHk25nFyPp656ef22h0Yic0txh1rBdYuna7EYAikxI4PdttraG9d6rtObXpbnRiNDoxuq0Eb378zRsuJQk2WAmapnl6jHKIXrOwKhd3U25poCilC4ubFhqzJCC7Bj17f7Qj1iCNTox+/1h0G7Iwv58krbFv71to751qUYXDh0SH7D5yExLNDK0Zfk0fHN1viy69Zh3bv28AJao8jNyA0mBosAycA0tyxW8OT+CDrx8BACsfvgNAhXy8Ul2O3PC88Jojs4aGxl6zjquLRKkUeeasVJcj/94NGVFcuLa/FnE30ctbvVbxh+d1euYmgFAoScnJMGOSiwDI/ZrfK1WHbnhhc1GLN/KOpSrP5mY2n5dKWiDkFRx1ZrEYuQlFBwWIPy9AUxjV075JJnDV6hK0h4/nlrfUMMp9mchNTNY2nsxUfj0hhUK2Me73j5Xag5JPSBThvm0D93/NLPjo/dFO3jmlYhIvxnh1KPmzHvpo8Bm4KOebLN+XQiQpc0qSLM0LMJu1rReYlLI3l6P+JjjbGy6Tm7igvcH13ZEY7jL5bD543RLq2yQfH69U40/p48MItexEA2ra5gOiktRngUrygfYFn8IvR7nldQj63dAekootGqS+k+fbMh+gkI9XU8uzxWrLeHpJK/n2rNBBNzKlAGB7K2CSVIuwkBfEMtd3TuXFKJNpMP3+9L6Q6GHSQr4sS7Gew/N96P/wZZnr2b/lv+i59Q+6jHIj4i8rzAAAAABJRU5ErkJggg=="}, {"id": "fringe", "name": "FRINGE", "coat": "#8820c8", "trim": "#f898f8", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAC4AAAAyCAYAAAAjrenXAAAEkklEQVR4nO1ZLWwbSRT+bAUEVFYVEGxF1qKVdYoCAgwCAg4EGAScDlQBhYFVUHBBFVhYYFUFBdXJICCg4IBBQGRF1qLIqhYHVFFUYHDKFuy+2Tdv3+zM2m6lk/JJ1mjXszPfvPnez+wCz3hGEFprGif73fOuOkAGAC9fvGz00MOPh5XnX4V41pSwRLGApTgs89BSVnZhWes3Jb6ylV1oav12g7F/GWnA7GCwk4cSr5De226r1/K+q7+GJuRDtiY73NnCzf1TyHhrQYhsNkIGujjuAwAmsxQAMOh3zX+93RjzaaI+R/3lM3R/fPe4tEF8Fs9+fD7FZryfX0VHwN1l3krQfd4qWCTXAGAW61qEz+p1xLP/kk86yVA4FiHJA/kCmpD3e4zDct7+HtKrwk+8qcU9cjGyQ+4fvd0YQOkDIdEHcBPPZQI0tzhQq3HAJs/lMow6AErydeFx/RaXz8m2AJEnixMkeRc04ZfWliSWgSe6EObTxDgogRxVc1I/8TWSdkUTCU4eAL5++w54iJu4vUiu1daCFtcF2eTjh8YJR5OJJM+JZ+//7Brv5paQFhhGHZyc5GQryQm2Zd98malkidww6pjxeT9J/ub+yZIMEc8Od7asQSTk5HvbbbMAuROL5Bqj0aVzLCKsgS+Ck5d6N7XK+O3fGI0uzYBkUaDU5Jsvs8pE82mCHlAhn+9cat07nzxgb7uNm/sn3Nw/AAivJuk5QhuFRMrJynY+TTAaXWIySw3pfNJyAMu5IiEflBYc3z1ib7uNi+O+aklNTtquHO5sAUBmLE5W5Zam8DSMOrg47lsWp4pRxmFER1j8c17pN8gb9HZjjHdjI6WSXCkrTpjLly/YEJ/MUsvhFsm12e5Bv2tNSNcESyaFg/KdqCwO+a7SYnKkVunLeWm+Z9Xj82mC+NVrQyaO99ETiaISTRwY9LsWedk/LoxD0BYnywHaoa/fvmMDQOv0Ks1y7aToiXjtI+gCkaZWc+BNQd5FGoAhfXqVAkDLiIZ0NZ8mYaUnSzpaf23btX6b8b75cciqUcqFiLeKlagpWCUdUDXyZOY63nFoVSPPujx78mBpyDvJctKu41sBqdmm5KXFZcqX0b91euWYoOZkY6V9Mbk8JPtkqJ1JSde8n5a2Wn+8+7d6Nzoqf3Vg5DUHC7E6wUUaqHk9kXz8YEIjgKCDb/yqvEcFlkaGQqxW44Si9pRvvZqoAZWuFLJkocQLJlfG5aGRdqXYeZVjLfHbswMzgWYdfo+szKOAqwKUoZIvwqdtQu2bLCttF60raWzG++gxEoMGWiaydOoP8QPvm6zbswNzUZeWtf/4/wS+I4Rh1LHqn/k0qZVJCHFD3qXJapVXhe9AIYu2F3+993ILeukJoFIVklwG/S5OTqoaBcoXolQFyqxMWtc07kPoF4Ds9uwAk1mqTuZyXN5qpOQuhkikKXGLPIF2oC4euyy4CungTgwrk3c5cYiuOZb+6kbn1PHdIy6O+854LyFDaUG4MZeVvnNSqKQd0F5VaCDyTa3MsZYvy1w+PPLIzEqOuqyVOf633/Kf8bvxE8//7bbvFX4CAAAAAElFTkSuQmCC"}, {"id": "specs", "name": "SPECS", "coat": "#088898", "trim": "#f8d830", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAC4AAAAyCAYAAAAjrenXAAAEJElEQVR4nO2ZoW8bMRTGv1bRFBBVUUFxVFVBp2iqCgICCwYCqqmgoKoCCgYKh6bCoqkwcCCaqqlgqgbyBwwUFFQF1aFooHgomgoCqt1A7jnP7559vrs2I/2k6JKzY//8/Oz3zge86lVBWnmmdpJl91u1gQQAmo1moT9NH6eV+68CnhQFlkoHUIqhzJ9KWdmlstYvCl7Zyi4Vtf5qgbZfDBowMxi8yEPBXxSaVAS+FlCnNPTOxtwue+01AMCPyZ9MHVl2iyamj9MEOW4T4lPJ7uY69tprzo7l/b32GnqdlnVvazsy33/dxWoZ3X/7+WcuWx54sru5jvP9Dra2I9Mwh+AwVEeW16MuZvGNdSVpvwGgcTD08vnALWgOsSzVokPAwej1cYJeJmyocneVXOh2P+zqql9SLlex3CQIfjJeXOX9CnK5i9PitE05oX0Wpg8Nhj5a/ZLSwJPhuxaA+e5Bq9wL7RIv5zNSYCYeL08AJSg5LU77sLF4VUsVXQupXDMuwZPdzXW9Y7KQtFRZH5aWZ+3M4hvr8xRfAMLq3OktaOfC5NNdVSnsLL5Ro6kMZjwoEbiVj5z1mhgM+uo0cZ/3RUQjOUABe33/YFKG8/2OgZaiQRB8JgDtbKyi12llwjB1wnOQ6xFN7+JK5dR5XYHn7RGwBis1Gi3cqYZ0Fzm9nmYaJ0tSJ4PBHIAGFQGZXUfLVaTqURe4iy0jcChSr9My7rqFuTEGA6BxMExqADAY9NHrxPj4/V7tZAtAdHRsDYogNWXgxQKm/1OdvU/fcPv7L3Y2Vo27UDkZyXbHIVYAJOleaY2cj1bC0hT3Oi3LRymd5dCj0dhqi2aQ/5aDzVtbjQMGLhvhkrk0+Trd54PlM0Md1qOu5eezq9NSiRu1VYsOF7sKh5cWIatFR8eW70tpMPHXL4vBpPCzq9N5/fdnwXFA5ulmV/HBfDhflHGfMzBaOG/3Mbs6xfX9AyIGbQHLeOAZhOSjyLmSZmEA9H3UKd45v07GqEfdxc7hgpLZpJD0bYgAREqe4otMkLGkpa4OGZcQPq5C50imt1o+njxenqirPBMdQ6ED6hsp2aOWkzsfJGiL9K5+RzgHlEHy/wTOGCZj54NE7rmKE8AH2u7PQz0rA1IjhLpHTiLnfcrngUn19VAAql8wq6y9aToZg88OM1tlXl6u/S7yDJpTz2txvsOUsrjc30Pqs/Z9Fs89ySrsLhWf6km+wyBvAZMOr1mSPSTI5MwlzRg+S5NCTmv1TvizouK7oblMRoEzFrI4V9JQG3xUUY+6mZwmc1qgqd3PdREDlc9t5A5KAbuFllXKdkKhgysxmfTXyJMdegcjLB/i11yl37qlZx1h0gaVKgUuzFLpPacX3rd/p/eLWpnrWd4sB1s/HQzL/f/Lm2Wupb/Lf9Wy9Q8b/FcDB03u3wAAAABJRU5ErkJggg=="}, {"id": "biggrin", "name": "BIG GRIN", "coat": "#e86010", "trim": "#fcfcfc", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAC4AAAAyCAYAAAAjrenXAAAEzElEQVR4nO2Zv2sjRxTHv2tEUGGMSOHaBKFqEYdxoUJFipQqREhxhMNs4dKlyF9gUhwur3RhTIorVKhQccUVV6hQIcSxTLWIoFrFsQgVKoI2xe4bv/m1P6SzksJfEMbamdnPfOfNm7cr4FWvKiXvO42THPu+hw6QAEDjtFGpU7yJD77/IeBJVWBd2QT2Ytin014uu7Sv+1XBD3bZparun1QY+8WgAbmCpTd5WfAXhSZVgS8DfhRoUln4KqHyv1IR+FHdJpVxPW8Xl4K+OrfPvd86wyhaK9/NVjul/Wy1yx07L9McBH7XTa932xeYhEt02xcAgOalDwCo+x1sxRR1v2P03YopFnOBSbjEKFork7g6P8FstXsZ8KvzE/RbZxKWq3npm7CtnvtO0RhbMQXwPNnFXODN+y+VwQvdJnAABjx33ICPxoWT4Kr576yc3z2rHARN7UrIBl7KbZcWc2G/QNCao9Z2TP+IvwBLhrGFihOcA1OYkPjGVNwu6aCiEuGiW2eFvjo/MVzmqU7PJlL7QFv62VznNMkvP/1YaXyCHwxDTMIlHh9TpyhDFIZFnjT4zcdbgMGT/cnXP3625lQgP6bzROlSCZ+qqxA9m8FTZI2uE3QVKJKeDifhEkC6IqMoRD9cotsW6QRc8Gx15Iplsm34GjK3U5WD5/l7MAwxikLrdT65wTDEPYAmkMLTBDJg8fQAQDWQrxjBbz7e4vTth8SIgX7rTAkNPUxoMDrmuWarHWarHUbRGt32hWJCv3WmtmfQ5LALGkg3Pt/8NWhKbxhKaF4YkYNq9niuUQis276Af32DezzIGoauLeYCPo/3DJ7vr7tuQ/aZhEsEQRpaVA5IcF4gkQiWOz6K1rj/rS0HaWaTWMyFdITncP/6Br7mqE11v4MgAALtuyaLdf0krgHwbj8tk6/a8pPTuuN0vckG83OqwFJq9WTc83Fs452+/QAAnhHj5LwOXaT6r3eFbWhsI89TOdDqla4qicrL8iOA1FnK5UXFvpTjsOF1d5n2Cqy2gfnRz+303rz/IjeJK8Z1KOvN6MNky0JWN/k47C+FCDXT48C7/ZQOXuS4cSjoJWvmFLk9GIZKejPEw0b73lZkFT5I2PI4ACVFAbCWrOLpQXGZgzs3srYKtR8aVs7Cnac7TuFCjusbbSum2IqphKb2PN3m1i0u5zUZB1AmL97ESeO04XSc4JuXvlFb6O1T+HQS/XCJIMjgORxfseyvy23gAMcn4VKpIRZzIT8kKg3o0KL+i7kwJ6sd/0UqfMp3OU7HOqDGsuuhgh/Xdb9jbmQt9dX9jvNBuQhcgddPUA6+FVM8Po6NdKm/BbC9tqA8D0COB7if7uX1AnAv3sTJDKbzdFMCCYIeuixMeBgRsB4G9P9gGGL05+/pl61ebmxLsAJwwJEa9bKTtNDgjbDgisYQTw9qO0fe1lWmEPHiTSzDhUs/CW1PKlsxNVNcNJZvr/zrm+fwKQldqgGT4Tx/BUfOEzyVytbXcQ6VhQaqvckynB9Fa+UBgYsfOHQo5akKNFD9FZz3+e9viDexAs/linnK3foEav67ytCVG2tS8rxrs+a9at4HWPbdp1MmL97EyecN/YKQHuuA6roCrWYN4D/6ZZnr6L/lv+rY+hd66bnrLsY/nwAAAABJRU5ErkJggg=="}, {"id": "theprof", "name": "THE PROF", "coat": "#203898", "trim": "#f8d830", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAC4AAAAyCAYAAAAjrenXAAAFKklEQVR4nO2ZMWgiWxSGf4M8pliCbJFaFrG6SAgpLCy32EIesqR4PBZJYfEKy62CZdhisUyxRQpJISkeDwuLFK9IYWERUshUEh5Tp3iIWFjFVzjnzrnHe8c7urvwID+E0cydme+ce+45547Aq17lpdx3us/qZz933xusAKDwppDpotlitvfz9wFfZQWWig3YiWGXi3bysku7ej8r+N5edimr9w8y3PuHQQN6Br0XuS/4D4UmZYH3mZq9oU+PTP88PL+kjvcJm/xeRCki2Eb5EABQqxQxmkT6SBpM51sNsWmbx3fyNoeuVYoonSgAQKCqWIZjY+zTY4jRJMJgOgeQzMY2r6eBZ4Lm4dAoH+L8vK5hDZXrwHSYHGORQWRIrVLE8dd7J2MmcBmrFAbAOhQAaO9aobfASyPe/Ha1P7iMWYLloN6wUhZ4AMirT05GVzrc8LbPAnJCE5zNw9wYYdTitg040qN3AZJhQqFBSvW07Wg775oRi2zTYF2UcvGRZNawQvnIES7LcGyN9Z3Aedikpb6t8CKrUEYBTIf4gDuhsxSJ06MDnRIDVTXhY9hlOEavNzTyty1rkQESnoN7520CA8w0yIsJP6+arfWFsQHLvzoamsZpI8U4Pgvtu0gzE7gXNAHLhUngvDL2ekkYyLTZuOgb93GuEQDhzTU+/zkBAHTPKroo6V7lslZAZzRLBR5M5/HURgAgpnkCoI/uWUXDSqOAdYjwyvr0GKJx0Y9H9o2ZKp2otVExOFcewOr9u7caUMYyxR1B0mcaR+d5jPIFNppEibfLdQQAgGQ2yJt0PQE3LvpoxPchp40mEd6/e4u///l3lSNwslR6XS4YKVtq5HFJ/1eXA/3926/HOvbDm2sAm+FCWYbuRw6hHia1rZXQ3bOKAcTBSPQwkvY4q5zn53X0ekMoAKrZMiCX4RiBqiJQVajYiFJ832St3CMHYHX1oQguWyjIRSl7FBJfYOHNtRHfADS8Pvfx0l58KIWy9Pn0GEI1W8irT0lWoTgn2YpM96zi1/0h6fB4pjHS3XSovetTpGTHqGOBxyqHtXWFNJU+0E4jyyxvO8o9l7yeYjzXvotWVx+Kuii4KtrTY4gSzEWU9hDbeQ3LwyGlP6f/8+rJF+cG/MPzbOMeOmbjhwayq7PsajYg+JGPDcfrmLdI9uYy1+Xad5EuIjKrjCaRTk0akHsqXnT0B2wPKzKCxoSdxobX878UDGjAvsvPHX+9Xy1u20BvCGC+MUAvKg6PxMM8ZZbiIxlcOhk7F2wQj19nnPU41y7ImccDVcUf3SrwuaNLfaN8mECJfM3F0ybvWaQxWiy2A1XVeXtjHFPqnnNx29Z9hMw6siukz9uU2qc7Ul9mcLlZdsHz3gSwG2ArQjbx1xTf5fWEBKfyG6iqbj0pdbpaX2mUXuiA0cdTb562y0/rVXKzxUzDPzy/oFG2D1TNFrpI4IE5ahUkGwipOEzURyRZqdPAYDpBrVLcCg1s3+Xn2It3o7UFTI+pZguDL7/jslbAw/MLRpMoyePluvknNR1iNFmnYepF0qC3noxlfaPF94M8vcl3gUDS49A4OR4wNxs+4D5va42QAaDDgXZC1AIswzGL4fU5HuvUEeo6AEAxY3yhfcG94UmlE6WbfvoOwNw0s4qbFdp7EFPmsOHGAO5WOAs0kP3Ffm62mBm/urnChj5L8caLZQ8goxN3+UUiBwAyVdrgrd5lYWJrnjJB7KGN3zxPjw50d2mNaehub6/n/29/y3/Vz9Z/5aPwWkm/b4EAAAAASUVORK5CYII="}, {"id": "stoneface", "name": "STONEFACE", "coat": "#585870", "trim": "#f84838", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAC4AAAAyCAYAAAAjrenXAAAE70lEQVR4nO2ZIYgjSRSG/4QRLcIQRkSHIUQV4QgRLSJGjBgREbFiGZYj4sSIlcuolcOIJTJyRBiO48RyhCPi5IkWK0IITashIjqqWSJGHNMnul+lqrqqujoZFhbmhyGZSqfre69fvfeqArzpTU6qvNJ9kh8977E3SABgdXuBINyg32lKrwAwe/qOxfYFANBrVLHYviDexUfPfwx4MrlqSpAAcv8DKTwAbgApM+AghuoB30mgQPc7TQDloAGgXqvz+5WFKAueTK6aUKHVVwD8ddg+1UKL8IIBzirzmJLJ1R7KBK0zAgCCcCPFu05lQscVPLk8P8OwfcoHXOFvxnd4jr4BANbLqNAIV3gX8KReq6PXqHLwMh5nv/4m3YyMIK2XETcEgJh1rGzO4Hf9ujTo7PG/V+Y7P821BtXeTwrZTlyge40qZk/fD/K4Ve0Bf+sJw/9FPk7Yh8QGb8sqSbbapVgsA62mRlcjUvjfAUumsT0ODt5rpPaJHgewj9/2IH3syuSSTJ/TuBA2pBP2wcjolMdVjwNAq8v20CK8SSajXIzWyATOvQ3sPQ4g//hFWHFy1QiTUTSu+dwWLqVLfr/TRKvL4DE/BbV50va/Ov4KHpe8TVpsX3iu9ZifDtpCw+Rx3bglzHZ/fgQ0Xi9Kh7wVpXAJwg3w+MBj3AP23rKFjS6WC6ABctIkN66uWGNsA8D4XQeAsDC1k8CcPQ4QFSa1KIngOWhKf2rxUUV5m8e+I/xz9G1/fQH8ehnhly//cmYKFW1cU0yL72dPodRskVGUbVrIPK8LCwWErgdgNIA8HoQb1Gt1xLs4AVDhMa6GhSrV460uw3oZYTRiHAJImyYOLyqLZRH609cQQ3paBniP+bnGDEg9zr09bJ9KXZquYorhwLLXFiDBA1kYWPJ6EG6w2L5gsY2BYAVghV7jD8zuryUDyFDiIq9zj4uPH5DLPAGTB7gHySsCfO46UuZxj/logRb4HJ+DOG3i7q8xnc4xnc5xM95/12M+sIxyvfsJQeo8TZIWnehBTSoT4XPXKxqNBuh3It7z3Iz1YUGM43cdtLoMtfeTFJxgddDG1tS1R9FAi05gikN0cd7qMswy55FhVQCVeBcb94JBuMF6GcmeEGGzV3FbllNRWXco+2QQ5fNDjidyk4gpiz8hXYXUQYoV1fLk1BAi8AqdLtl24TaRp4NwY1yYkhFq72KAJuDpdC7156LHK/Eu1sZ4bnFmkzz/9RnR4wOm07l0vVY6+AIRtMd8fPxnw6GlN4KSy/MzvlCH7VOMRgN+A1HR44MU07y63l/z613Lug1ct3k2bd2Sy/MzAHIeVwuD6GmS6vFPX9MW4WZ8dxC4acdvbGt1qVG84XoZ5SDV/O0xH7OuIRs5QNtkAq/EuzhB48z4RV2R4bsigmsP5LKfjRXB20KEdFA69JjP/7Qq2u073L9IhTsgsU+hhaY7C+QdngpZcsdD8xSp6AiOn4Ori1PNKGK862LdVS5hYv1AULK6vZB39pTHNZ6xQdKi1jZtJaABh1ABIO9ulEn4TsYAI8pjPphhY1BWzufjq9sLAHIYmFpYrVcdehJb3j4U3AgP5CukWKpdVQba+SJBHF49sD9GZaFLXSgoAdITJmMX6BgWAF+IpVmO+p3TCK/KAG87Ri7Sq/yynJ2q5mU/9z5q/p/2t/w3/Wj9DzSMI+IyQvJzAAAAAElFTkSuQmCC"}, {"id": "quiff", "name": "THE QUIFF", "coat": "#089868", "trim": "#f85898", "img": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAC4AAAAyCAYAAAAjrenXAAAETUlEQVR4nO2ZL0wjQRTGvzbNBUEIOVHdXEjVpiGkAlGBOIFAkMsJxOVScRJ5QZw+RZDNKUSDuCBOICpOIioqSEOaVU1FNYoQRBV7gn3Dm5k3/yjhDF9CGrY7M795++bNN1vgTW+KUuWF+ilee9xlOygAYH11PanR7f3t0uMvA16kApsqJ/Ashuc0elaUXXpu9FPBg1Fu16u4unlI7DY9+ingXuh2vYr95ho6rQYAYDiZAwAupnfRE0mBjwUXodv1KgBowBtbGQBgJdvGIh8BAGbjHIA+GUlXNw/R8DHgFjQHBoBOq6GACTokmhTXbJxjOJnj8O88yJYETulAsIAeYa+ae8B08PhJmg7EW2vZlyBbNQa6Xa++HDTB8knwyQC4Pz8EApuab1YKGkA6tBThkNgTWOQjrB70nIzeiIegaQAvNI9wJHSMQqmioF2yIm5G2pEOlozvQ+nnAi8+fngPwF26nJ2nRporIdejI+5LE/PTt/CCYvf7oi4lvoo2yYQHnjYTLufC9cGbTwj2upEWaRBcynGePvvNNVxM77TJDSdztSlpUTMnUMIu8pHafMxx9ptr4oZkglvQ1NiE7Xb1RypWF/a9BS5AS+no2k05uFW3TWgC9uUeTcBb30twPtlQFcnPTrF5fKmYCVzzIxI8ABVlKcJkpLi8uc4iLvVjtl3kI/T7AxV5C5ygCRywTRQNMJzMLdv6s7OupRFJgzdKJKXLzq9rdY04Tj631FrhUa8AKK6PdvD9z0QBmDsmB+HA5sLlC3KRj6wnE0ox3wIlhtk4x+bxJSoAirLQo98fWIvQhImB4DCmYtr52gOP5bFG/0g5anaSMigQrjYx7U0G4qwCEB+RmQap0DRQdB8R3mYl21ZrTS1OSpf9H781aL4wl4WPbi+5y1J0yFAlhDo9+dyy+gmlkRqMfzLo2TjXqwr9udpzaIddIPBKORNRZikU5TFWG1tZONfN9oK75Ee6GmtaWT3oFffnh1a+z8a5Glz03wHRGup2gRV2PT87ffIzridQwpvnUNPWVlYPeui0Gk4fbkXO9NvTgbrGJ0k+hFtgzYS5fLsAbf3DVPR2G9qAzgUqRTzm8GAuPEc/rhN/zb7blnl40OATz4paO9dJSagmplwnoEppZgDYVWWZTUWTq2qU0L73K8GIc5/MZUael76NrUxzeabjIz1ePxWrVqjmB8ElaKljcm9UkXi1yD7JfWfZoyenTa/TaiD7+i2EBCD8Cq7o7TZEW2sdyQx/zdPLOsKVIo8N4OmAUqZO7d26ly/q3eH10Y4f3AHvvR8OO9DcC0IDEa8nSMEFyqqAlEaS6LrvkOFS9PtxMmF80JDV5d9LTlFqH/OmNgUcEFImBj5FsdDRNzHFRz7mbS3bhFKgk25kKgD1Xk+U81QvTKZciMksS/3OKcF7vYyxrcdUD5de5Jfl+/NDtWMCEbvek/f/L78sc736b/lvem39A+PodvmRPjr2AAAAAElFTkSuQmCC"}];
+
+  const FACES = {};
+  ROSTER.forEach(r => { const im = new Image(); im.src = r.img; FACES[r.id] = im; });
+
+  const GAMES = [
+    { id: 'sleigh',   ico: '🛷', name: 'SLEIGH RUN',      desc: 'Race downhill, jump ramps & dodge rivals',  hint: '<b>A/D</b> Steer • <b>SPACE</b> Jump Ramps' },
+    { id: 'avalanche',ico: '🏔️', name: 'AVALANCHE BOWL',  desc: 'Pack a snowball then roll over kids & houses', hint: '<b>WASD</b> Pack Snow → <b>A/D</b> Slow-Turn Downhill' },
+    { id: 'snowball', ico: '❄️', name: 'SNOWBALL BRAWL',  desc: '1 vs 8 snowy yard fight with snow forts',   hint: '<b>WASD</b> Move • <b>CLICK/SPACE</b> Throw • <b>SHIFT</b> Roll' },
+    { id: 'lights',   ico: '🎄', name: 'XMAS LIGHTS',     desc: 'Hold SPACE while walking to lay lights',    hint: '<b>WASD</b> Walk • <b>HOLD SPACE/CLICK</b> Lay Lights' },
+    { id: 'plow',     ico: '🚜', name: 'SNOW PLOW',       desc: 'Drive the plow to clear snow off streets',  hint: '<b>WASD / ARROWS</b> Drive & Clear 85% Snow' },
+    { id: 'fishing',  ico: '🎣', name: 'ICE FISHING',     desc: 'Drop line & reel in trophy 8-bit fish',     hint: '<b>A/D</b> Walk • <b>SPACE/CLICK</b> Cast & Reel' },
+    { id: 'snowman',  ico: '⛄', name: 'SNOWMAN BUILD',   desc: 'Roll 3 snowballs to exact sizes & stack',   hint: '<b>WASD</b> Push Snowballs onto the Gold Pad' },
+    { id: 'hockey',   ico: '🏒', name: 'POND SLAPSHOT',   desc: 'Slippery 8-bit pond hockey shootout',       hint: '<b>WASD</b> Skate • <b>SPACE/CLICK</b> Slapshot' }
+  ];
+
+  // ==================== 8-BIT AUDIO ====================
+  class Sound {
+    constructor() { this.ctx = null; this.muted = false; this.bgm = null; this.step = 0; }
+    unlock() {
+      if (!this.ctx) { const AC = window.AudioContext || window.webkitAudioContext; if (AC) this.ctx = new AC(); }
+      if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+    }
+    toggleMute() { this.muted = !this.muted; if (this.muted) this.stopBgm(); return this.muted; }
+    tone(f, d, type = 'square', v = 0.07, slide = null, delay = 0) {
+      if (this.muted || !this.ctx) return;
+      const t = this.ctx.currentTime + delay;
+      const o = this.ctx.createOscillator(), g = this.ctx.createGain();
+      o.type = type; o.frequency.setValueAtTime(f, t);
+      if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, slide), t + d);
+      g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + d);
+      o.connect(g); g.connect(this.ctx.destination); o.start(t); o.stop(t + d + 0.01);
+    }
+    noise(d, v = 0.09, hp = 500, lp = 3200) {
+      if (this.muted || !this.ctx) return;
+      const t = this.ctx.currentTime, len = Math.max(1, Math.floor(this.ctx.sampleRate * d));
+      const b = this.ctx.createBuffer(1, len, this.ctx.sampleRate), ch = b.getChannelData(0);
+      for (let i = 0; i < len; i++) ch[i] = (i % 3 === 0 ? (Math.random() > 0.5 ? 1 : -1) : ch[i - 1] || 0);
+      const s = this.ctx.createBufferSource(); s.buffer = b;
+      const f1 = this.ctx.createBiquadFilter(); f1.type = 'highpass'; f1.frequency.setValueAtTime(hp, t);
+      const f2 = this.ctx.createBiquadFilter(); f2.type = 'lowpass'; f2.frequency.setValueAtTime(lp, t);
+      const g = this.ctx.createGain(); g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(0.001, t + d);
+      s.connect(f1); f1.connect(f2); f2.connect(g); g.connect(this.ctx.destination); s.start(t);
+    }
+    pop()   { this.tone(520, 0.06, 'square', 0.07, 880); }
+    splat() { this.noise(0.10, 0.13, 200, 1800); this.tone(180, 0.09, 'square', 0.08, 65); }
+    jump()  { this.tone(280, 0.12, 'square', 0.07, 680); }
+    crash() { this.noise(0.22, 0.18, 80, 1400); this.tone(140, 0.22, 'sawtooth', 0.11, 40); }
+    chime() { this.tone(659, 0.07, 'square', 0.08, null, 0); this.tone(987, 0.14, 'square', 0.08, null, 0.07); }
+    win()   { [523, 659, 784, 1046].forEach((n, i) => this.tone(n, 0.16, 'square', 0.09, null, i * 0.1)); }
+    startBgm() {
+      if (this.muted || this.bgm) return;
+      const mel = [523, 659, 784, 659, 587, 698, 880, 698, 523, 659, 784, 1046, 880, 784, 659, 587];
+      const bas = [130, 196, 130, 196, 146, 220, 146, 220, 130, 196, 164, 196, 174, 220, 196, 146];
+      this.bgm = setInterval(() => {
+        if (this.muted || !this.ctx || app.screen !== 'play') return;
+        const i = this.step % mel.length;
+        this.tone(bas[i], 0.11, 'triangle', 0.05);
+        if (i % 2 === 0) this.tone(mel[i], 0.08, 'square', 0.022);
+        this.step++;
+      }, 155);
+    }
+    stopBgm() { if (this.bgm) { clearInterval(this.bgm); this.bgm = null; } }
+  }
+  const sfx = new Sound();
+
+  // ==================== 8-BIT 320x224 PIXEL BUFFER ====================
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const stageWrap = document.getElementById('stage-wrap');
+  const V_W = 320, V_H = 224;
+  const buf = document.createElement('canvas');
+  buf.width = V_W; buf.height = V_H;
+  const g = buf.getContext('2d');
+  g.imageSmoothingEnabled = false;
+
+  function resizeCanvas() {
+    const r = stageWrap.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.max(320, Math.floor(r.width * dpr));
+    canvas.height = Math.max(224, Math.floor(r.height * dpr));
+    ctx.imageSmoothingEnabled = false;
+  }
+  window.addEventListener('resize', resizeCanvas);
+
+  // ==================== SHARED APP STATE ====================
+  const app = {
+    screen: 'menu', // menu | play | paused | end
+    gameId: 'sleigh',
+    pickedId: 'smirk',
+    keys: {},
+    mouse: { x: 160, y: 112, down: false },
+    actionHeld: false,
+    shake: 0,
+    particles: [],
+    flakes: [],
+    best: {},
+    st: null // active minigame state
+  };
+  for (let i = 0; i < 38; i++) {
+    app.flakes.push({ x: Math.random() * V_W, y: Math.random() * V_H, vy: 14 + Math.random() * 18, vx: -5 + Math.random() * 10 });
+  }
+
+  function getPlayerProfile() { return ROSTER.find(r => r.id === app.pickedId) || ROSTER[0]; }
+  function getRivals() { return ROSTER.filter(r => r.id !== app.pickedId); }
+
+  function spawnParticles(x, y, col = '#ffffff', count = 10, spd = 75) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 20 + Math.random() * spd;
+      app.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 15, life: 0.25 + Math.random() * 0.22, size: Math.random() < 0.5 ? 2 : 3, col });
+    }
+  }
+
+  // Shared 8-bit small winter character renderer (exact same style across ALL 8 games!)
+  function drawKid(x, y, profile, step = 0, scale = 1, isPlayer = false) {
+    g.save();
+    g.translate(Math.round(x), Math.round(y));
+    g.scale(scale, scale);
+    // Shadow
+    g.fillStyle = isPlayer ? 'rgba(56,224,120,0.45)' : 'rgba(16,40,76,0.28)';
+    g.fillRect(-6, 6, 12, 3);
+    // Boots
+    const s = Math.round(Math.sin(step) * 2);
+    g.fillStyle = '#101420';
+    g.fillRect(-5, 3 + s, 4, 4);
+    g.fillRect(1, 3 - s, 4, 4);
+    // Parka
+    g.fillStyle = '#101420'; g.fillRect(-7, -6, 14, 10);
+    g.fillStyle = profile.coat; g.fillRect(-6, -5, 12, 8);
+    g.fillStyle = profile.trim; g.fillRect(-6, -5, 12, 2); g.fillRect(-2, -3, 4, 6);
+    // Face
+    const im = FACES[profile.id];
+    if (im && im.complete && im.naturalWidth > 0) g.drawImage(im, -9, -22, 18, 20);
+    if (isPlayer) {
+      g.fillStyle = '#f8d830';
+      g.fillRect(-3, -27, 6, 1); g.fillRect(-2, -26, 4, 1); g.fillRect(-1, -25, 2, 1);
+    }
+    g.restore();
+  }
+
+  function drawPine(x, y) {
+    x = Math.round(x); y = Math.round(y);
+    g.fillStyle = '#583018'; g.fillRect(x - 3, y + 2, 6, 7);
+    g.fillStyle = '#104828';
+    g.fillRect(x - 10, y - 4, 20, 7); g.fillRect(x - 8, y - 10, 16, 7); g.fillRect(x - 5, y - 15, 10, 6);
+    g.fillStyle = '#ffffff';
+    g.fillRect(x - 9, y - 4, 18, 2); g.fillRect(x - 7, y - 10, 14, 2); g.fillRect(x - 4, y - 15, 8, 2);
+  }
+
+  function drawHouse(x, y, col = '#a83828') {
+    x = Math.round(x); y = Math.round(y);
+    g.fillStyle = '#101828'; g.fillRect(x - 16, y - 12, 32, 22);
+    g.fillStyle = col; g.fillRect(x - 15, y - 6, 30, 15);
+    g.fillStyle = '#683018';
+    g.beginPath(); g.moveTo(x - 18, y - 5); g.lineTo(x, y - 18); g.lineTo(x + 18, y - 5); g.closePath(); g.fill();
+    g.fillStyle = '#ffffff'; g.fillRect(x - 14, y - 7, 28, 3);
+    g.fillStyle = '#f8d850'; g.fillRect(x - 10, y - 2, 6, 6); g.fillRect(x + 4, y - 2, 6, 6);
+    g.fillStyle = '#482414'; g.fillRect(x - 2, y + 1, 5, 8);
+  }
+
+  function drawHUDTop(leftText, centerText, rightText) {
+    g.fillStyle = '#081224'; g.fillRect(0, 0, V_W, 22);
+    g.fillStyle = '#e8f4ff'; g.fillRect(0, 21, V_W, 1);
+    g.font = '900 9px monospace';
+    g.textAlign = 'left'; g.fillStyle = '#58d8ff'; g.fillText(leftText, 6, 14);
+    g.textAlign = 'center'; g.fillStyle = '#f8d830'; g.fillText(centerText, 160, 14);
+    g.textAlign = 'right'; g.fillStyle = '#fcfcfc'; g.fillText(rightText, V_W - 6, 14);
+  }
+
+  function finishGame(title, sub, score, statVal, statLbl) {
+    app.screen = 'end';
+    sfx.stopBgm(); sfx.win();
+    const prevBest = app.best[app.gameId] || 0;
+    const best = Math.max(prevBest, score);
+    app.best[app.gameId] = best;
+    document.getElementById('end-title').textContent = title;
+    document.getElementById('end-sub').textContent = sub;
+    document.getElementById('end-v1').textContent = score;
+    document.getElementById('end-l1').textContent = 'SCORE';
+    document.getElementById('end-v2').textContent = statVal;
+    document.getElementById('end-l2').textContent = statLbl;
+    document.getElementById('end-v3').textContent = best;
+    document.getElementById('end-l3').textContent = 'BEST';
+    showOverlay('ov-end');
+  }
+
+  // ==================== GRID SNOW-CLEANING HELPER (AVALANCHE, PLOW, SNOWMAN) ====================
+  function makeSnowGrid(cols, rows, fillVal = 1) {
+    const arr = new Uint8Array(cols * rows);
+    arr.fill(fillVal);
+    return { cols, rows, data: arr, total: cols * rows, cleared: 0 };
+  }
+  function clearSnowCircle(grid, x, y, r, ox, oy, cellW, cellH) {
+    let newly = 0;
+    const c0 = Math.max(0, Math.floor((x - r - ox) / cellW));
+    const c1 = Math.min(grid.cols - 1, Math.floor((x + r - ox) / cellW));
+    const r0 = Math.max(0, Math.floor((y - r - oy) / cellH));
+    const r1 = Math.min(grid.rows - 1, Math.floor((y + r - oy) / cellH));
+    for (let rr = r0; rr <= r1; rr++) {
+      for (let cc = c0; cc <= c1; cc++) {
+        const cx = ox + (cc + 0.5) * cellW, cy = oy + (rr + 0.5) * cellH;
+        if (Math.hypot(cx - x, cy - y) <= r) {
+          const idx = rr * grid.cols + cc;
+          if (grid.data[idx] === 1) { grid.data[idx] = 0; grid.cleared++; newly++; }
+        }
+      }
+    }
+    return newly;
+  }
+
+  // ============================================================================
+  // 8 COMPLETE MINIGAMES — INIT / UPDATE / RENDER
+  // ============================================================================
+  const MINI = {
+    // --------------------------------------------------------------------------
+    // 1. SLEIGH RUN (Downhill Sledding!)
+    // --------------------------------------------------------------------------
+    sleigh: {
+      init() {
+        return { x: 160, vx: 0, z: 0, vz: 0, speed: 120, dist: 0, goal: 2200, score: 0, hp: 3, inv: 0, objs: [], spawnT: 0.2 };
+      },
+      action(st) {
+        if (st.z === 0) { st.vz = 175; sfx.jump(); spawnParticles(st.x, 178, '#ffffff', 6, 45); }
+      },
+      update(st, dt) {
+        if (app.keys.KeyA || app.keys.ArrowLeft) st.vx -= 340 * dt;
+        if (app.keys.KeyD || app.keys.ArrowRight) st.vx += 340 * dt;
+        st.vx *= 0.88; st.x = Math.max(22, Math.min(V_W - 22, st.x + st.vx * dt));
+        if (st.z > 0 || st.vz > 0) { st.z += st.vz * dt; st.vz -= 440 * dt; if (st.z <= 0) { st.z = 0; st.vz = 0; } }
+        if (st.inv > 0) st.inv -= dt;
+        st.speed = Math.min(205, st.speed + dt * 3.5);
+        st.dist += st.speed * dt;
+        st.score += Math.round(st.speed * dt * 0.25);
+
+        st.spawnT -= dt;
+        if (st.spawnT <= 0) {
+          st.spawnT = 0.28 + Math.random() * 0.25;
+          const r = Math.random();
+          const rivals = getRivals();
+          const type = r < 0.36 ? 'tree' : (r < 0.56 ? 'ramp' : (r < 0.78 ? 'cocoa' : 'kid'));
+          st.objs.push({ type, x: 24 + Math.random() * (V_W - 48), y: V_H + 20, prof: rivals[Math.floor(Math.random() * rivals.length)], hit: false });
+        }
+        for (let i = st.objs.length - 1; i >= 0; i--) {
+          const o = st.objs[i]; o.y -= st.speed * dt;
+          if (!o.hit && Math.abs(o.x - st.x) < 14 && Math.abs(o.y - 76) < 12) {
+            if (o.type === 'ramp' && st.z < 6) {
+              o.hit = true; st.vz = 230; st.score += 150; sfx.jump(); spawnParticles(st.x, 78, '#58d8ff', 10, 65);
+            } else if (o.type === 'cocoa') {
+              o.hit = true; st.score += 200; sfx.chime(); spawnParticles(o.x, o.y, '#f8d830', 10, 60); st.objs.splice(i, 1); continue;
+            } else if ((o.type === 'tree' || o.type === 'kid') && st.z < 12 && st.inv <= 0) {
+              o.hit = true; st.hp--; st.inv = 1.1; app.shake = 7; sfx.crash();
+              spawnParticles(st.x, 76, '#ffffff', 16, 90);
+              if (st.hp <= 0) { finishGame('WIPED OUT!', 'HIT TOO MANY OBSTACLES', st.score, Math.round(st.dist) + 'M', 'DISTANCE'); return; }
+            }
+          }
+          if (o.y < -25) st.objs.splice(i, 1);
+        }
+        if (st.dist >= st.goal) {
+          finishGame('BOTTOM OF HILL!', 'SLEIGH CHAMPION!', st.score + 500, st.hp + ' ♥', 'HEARTS LEFT');
+        }
+      },
+      render(st) {
+        g.fillStyle = '#e4f2ff'; g.fillRect(0, 22, V_W, V_H - 22);
+        // Scrolling downhill snow lines
+        const off = Math.floor(st.dist) % 28;
+        g.fillStyle = '#c4dff8';
+        for (let y = 24 - off; y < V_H; y += 28) { g.fillRect(14, y, 12, 2); g.fillRect(V_W - 26, y, 12, 2); }
+        st.objs.forEach(o => {
+          if (o.type === 'tree') drawPine(o.x, o.y);
+          else if (o.type === 'ramp') {
+            g.fillStyle = '#58b8f8'; g.fillRect(o.x - 12, o.y - 4, 24, 8);
+            g.fillStyle = '#ffffff'; g.fillRect(o.x - 12, o.y - 4, 24, 3);
+          } else if (o.type === 'cocoa') {
+            g.fillStyle = '#f83828'; g.fillRect(o.x - 4, o.y - 4, 8, 8);
+            g.fillStyle = '#f8d830'; g.fillRect(o.x - 3, o.y - 5, 6, 2);
+          } else if (o.type === 'kid') {
+            drawKid(o.x, o.y, o.prof, st.dist * 0.1, 0.9);
+          }
+        });
+        // Player sleigh + character
+        const blink = st.inv > 0 && Math.floor(performance.now() / 60) % 2 === 0;
+        if (!blink) {
+          g.fillStyle = 'rgba(16,40,76,0.28)'; g.fillRect(st.x - 10, 82, 20, 4);
+          const sy = Math.round(76 - st.z);
+          g.fillStyle = '#783018'; g.fillRect(st.x - 11, sy + 2, 22, 6);
+          g.fillStyle = '#f83828'; g.fillRect(st.x - 9, sy - 1, 18, 5);
+          drawKid(st.x, sy - 2, getPlayerProfile(), 0, 0.95, true);
+        }
+        drawHUDTop(`♥ ${st.hp}`, `SCORE ${st.score}`, `${Math.min(100, Math.round((st.dist / st.goal) * 100))}%`);
+      }
+    },
+
+    // --------------------------------------------------------------------------
+    // 2. AVALANCHE BOWLING (Pack Snowball → Slow-Turn Katamari Roll Down Hill!)
+    // --------------------------------------------------------------------------
+    avalanche: {
+      init() {
+        const grid = makeSnowGrid(40, 25, 1);
+        return {
+          phase: 'pack', timer: 10.0,
+          px: 140, py: 124,
+          bx: 165, by: 124, bvx: 0, br: 7, rot: 0,
+          dist: 0, goal: 2600, speed: 95,
+          score: 0, rolled: 0, kidsRolled: 0, stuck: [],
+          objs: [], spawnT: 0.25, grid
+        };
+      },
+      action(st) {
+        if (st.phase === 'pack') { st.timer = 0; }
+      },
+      update(st, dt) {
+        if (st.phase === 'pack') {
+          st.timer -= dt;
+          let mx = 0, my = 0;
+          if (app.keys.KeyA || app.keys.ArrowLeft) mx -= 1;
+          if (app.keys.KeyD || app.keys.ArrowRight) mx += 1;
+          if (app.keys.KeyW || app.keys.ArrowUp) my -= 1;
+          if (app.keys.KeyS || app.keys.ArrowDown) my += 1;
+          if (mx || my) {
+            const l = Math.hypot(mx, my); mx /= l; my /= l;
+            st.px = Math.max(16, Math.min(V_W - 16, st.px + mx * 74 * dt));
+            st.py = Math.max(40, Math.min(V_H - 16, st.py + my * 74 * dt));
+            st.bx = Math.max(18, Math.min(V_W - 18, st.px + mx * (st.br + 8)));
+            st.by = Math.max(40, Math.min(V_H - 18, st.py + my * (st.br + 8)));
+            const newly = clearSnowCircle(st.grid, st.bx, st.by, st.br + 2, 0, 22, 8, 8);
+            if (newly > 0) { st.br = Math.min(20, st.br + newly * 0.085); st.score += newly * 5; }
+          }
+          if (st.timer <= 0) {
+            st.phase = 'roll'; st.bx = 160; st.by = 76; st.bvx = 0; sfx.chime();
+          }
+          return;
+        }
+
+        // Phase 2: Slow heavy turns rolling downhill collecting EVERYTHING!
+        const steerForce = Math.max(70, 175 - st.br * 2.2); // heavier = slower turns!
+        if (app.keys.KeyA || app.keys.ArrowLeft) st.bvx -= steerForce * dt;
+        if (app.keys.KeyD || app.keys.ArrowRight) st.bvx += steerForce * dt;
+        st.bvx *= 0.965; // heavy momentum!
+        st.bx = Math.max(st.br + 4, Math.min(V_W - st.br - 4, st.bx + st.bvx * dt));
+        st.speed = Math.min(185, 90 + st.br * 2.4);
+        st.dist += st.speed * dt;
+        st.rot += st.speed * dt * 0.06;
+
+        st.spawnT -= dt;
+        if (st.spawnT <= 0) {
+          st.spawnT = 0.22 + Math.random() * 0.18;
+          const rivals = getRivals();
+          const r = Math.random();
+          let type = 'kid';
+          if (r < 0.45) type = 'kid';
+          else if (r < 0.65) type = 'bench';
+          else if (r < 0.84) type = 'tree';
+          else type = 'house';
+          st.objs.push({ type, x: 24 + Math.random() * (V_W - 48), y: V_H + 26, prof: rivals[Math.floor(Math.random() * rivals.length)] });
+        }
+
+        for (let i = st.objs.length - 1; i >= 0; i--) {
+          const o = st.objs[i]; o.y -= st.speed * dt;
+          const hitR = o.type === 'house' ? 16 : (o.type === 'tree' ? 11 : 9);
+          if (Math.hypot(o.x - st.bx, o.y - st.by) < st.br + hitR) {
+            // Collect & stick onto the giant rolling avalanche ball!
+            st.rolled++;
+            if (o.type === 'kid') { st.kidsRolled++; st.score += 250; }
+            else if (o.type === 'house') st.score += 500;
+            else if (o.type === 'bench') st.score += 150;
+            else st.score += 100;
+            st.br = Math.min(48, st.br + (o.type === 'house' ? 2.8 : (o.type === 'kid' ? 1.5 : 1.1)));
+            st.stuck.push({ type: o.type, prof: o.prof, ang: Math.random() * Math.PI * 2, dist: 0.45 + Math.random() * 0.45 });
+            if (st.stuck.length > 26) st.stuck.shift();
+            sfx.pop(); app.shake = Math.max(app.shake, o.type === 'house' ? 6 : 3);
+            spawnParticles(o.x, o.y, '#ffffff', 10, 70);
+            st.objs.splice(i, 1); continue;
+          }
+          if (o.y < -30) st.objs.splice(i, 1);
+        }
+
+        if (st.dist >= st.goal) {
+          finishGame('AVALANCHE COMPLETE!', `ROLLED OVER ${st.kidsRolled} KIDS & ${st.rolled} OBJECTS!`, st.score, st.rolled + ' ITEMS', 'COLLECTED');
+        }
+      },
+      render(st) {
+        if (st.phase === 'pack') {
+          g.fillStyle = '#387838'; g.fillRect(0, 22, V_W, V_H - 22); // clean grass underneath!
+          g.fillStyle = '#e4f2ff';
+          for (let r = 0; r < st.grid.rows; r++) {
+            for (let c = 0; c < st.grid.cols; c++) {
+              if (st.grid.data[r * st.grid.cols + c]) g.fillRect(c * 8, 22 + r * 8, 8, 8);
+            }
+          }
+          // Snowball being packed
+          g.fillStyle = '#102038'; g.beginPath(); g.arc(st.bx, st.by, st.br + 1, 0, Math.PI * 2); g.fill();
+          g.fillStyle = '#ffffff'; g.beginPath(); g.arc(st.bx, st.by, st.br, 0, Math.PI * 2); g.fill();
+          drawKid(st.px, st.py, getPlayerProfile(), performance.now() * 0.01, 1, true);
+          drawHUDTop(`PACK SNOW! ${Math.ceil(st.timer)}S`, `SIZE: ${Math.round(st.br)}`, 'SPACE = LAUNCH');
+          return;
+        }
+
+        // Downhill snow slope
+        g.fillStyle = '#e4f2ff'; g.fillRect(0, 22, V_W, V_H - 22);
+        const off = Math.floor(st.dist) % 24;
+        g.fillStyle = '#c4dff8';
+        for (let y = 24 - off; y < V_H; y += 24) { g.fillRect(10, y, 16, 2); g.fillRect(V_W - 26, y, 16, 2); }
+        // Carved clean trail behind the giant snowball!
+        g.fillStyle = '#689868';
+        g.fillRect(Math.round(st.bx - st.br * 0.7), 22, Math.round(st.br * 1.4), Math.round(st.by - 22));
+
+        st.objs.forEach(o => {
+          if (o.type === 'kid') drawKid(o.x, o.y, o.prof, st.dist * 0.12, 0.9);
+          else if (o.type === 'tree') drawPine(o.x, o.y);
+          else if (o.type === 'house') drawHouse(o.x, o.y);
+          else if (o.type === 'bench') {
+            g.fillStyle = '#683818'; g.fillRect(o.x - 10, o.y - 3, 20, 6);
+            g.fillStyle = '#381c0c'; g.fillRect(o.x - 9, o.y + 3, 3, 3); g.fillRect(o.x + 6, o.y + 3, 3, 3);
+          }
+        });
+
+        // Giant spinning Katamari avalanche snowball with stuck kids, benches, trees & houses!
+        g.save();
+        g.translate(Math.round(st.bx), Math.round(st.by));
+        g.fillStyle = '#102038'; g.beginPath(); g.arc(0, 0, st.br + 2, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#f4faff'; g.beginPath(); g.arc(0, 0, st.br, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#c4dff8'; g.beginPath(); g.arc(3, 3, st.br * 0.85, 0, Math.PI * 2); g.fill();
+        g.rotate(st.rot);
+        st.stuck.forEach(s => {
+          const sx = Math.cos(s.ang) * st.br * s.dist, sy = Math.sin(s.ang) * st.br * s.dist;
+          if (s.type === 'kid' && FACES[s.prof.id]) g.drawImage(FACES[s.prof.id], sx - 6, sy - 6, 12, 13);
+          else if (s.type === 'house') { g.fillStyle = '#a83828'; g.fillRect(sx - 5, sy - 4, 10, 8); }
+          else if (s.type === 'tree') { g.fillStyle = '#105828'; g.fillRect(sx - 4, sy - 4, 8, 8); }
+          else { g.fillStyle = '#784020'; g.fillRect(sx - 5, sy - 2, 10, 4); }
+        });
+        g.restore();
+
+        drawHUDTop(`KIDS:${st.kidsRolled} ALL:${st.rolled}`, `SCORE ${st.score}`, `${Math.min(100, Math.round((st.dist / st.goal) * 100))}%`);
+      }
+    },
+
+    // --------------------------------------------------------------------------
+    // 3. SNOWBALL BRAWL (1 vs 8 Snowball Fight!)
+    // --------------------------------------------------------------------------
+    snowball: {
+      init() {
+        const me = getPlayerProfile(), rivals = getRivals();
+        const fighters = [{ prof: me, team: 'blue', isPlayer: true, x: 52, y: 122, hp: 10, maxHp: 10, cd: 0, dash: 0, step: 0, alive: true }];
+        rivals.forEach((r, i) => {
+          fighters.push({ prof: r, team: 'red', isPlayer: false, x: 205 + (i % 2) * 65, y: 54 + Math.floor(i / 2) * 42, hp: 3, maxHp: 3, cd: 0.7 + Math.random(), step: 0, alive: true, tx: 220, ty: 120, think: 0 });
+        });
+        return {
+          fighters, balls: [], score: 0, kos: 0,
+          forts: [{ x: 100, y: 84, hp: 5 }, { x: 100, y: 162, hp: 5 }, { x: 218, y: 84, hp: 5 }, { x: 218, y: 162, hp: 5 }]
+        };
+      },
+      action(st) {
+        const pl = st.fighters[0];
+        if (!pl.alive || pl.cd > 0) return;
+        pl.cd = 0.24;
+        const foes = st.fighters.filter(f => f.alive && f.team === 'red');
+        let tx = app.mouse.x, ty = app.mouse.y;
+        if (!app.mouse.down && foes.length) {
+          foes.sort((a, b) => Math.hypot(a.x - pl.x, a.y - pl.y) - Math.hypot(b.x - pl.x, b.y - pl.y));
+          tx = foes[0].x; ty = foes[0].y;
+        }
+        const dx = tx - pl.x, dy = ty - pl.y, l = Math.hypot(dx, dy) || 1;
+        st.balls.push({ x: pl.x, y: pl.y - 4, vx: (dx / l) * 185, vy: (dy / l) * 185, team: 'blue', life: 1.6 });
+        sfx.pop();
+      },
+      dash(st) { const pl = st.fighters[0]; if (pl.dash <= 0) { pl.dash = 0.28; sfx.jump(); } },
+      update(st, dt) {
+        const pl = st.fighters[0];
+        let mx = 0, my = 0;
+        if (app.keys.KeyA || app.keys.ArrowLeft) mx -= 1;
+        if (app.keys.KeyD || app.keys.ArrowRight) mx += 1;
+        if (app.keys.KeyW || app.keys.ArrowUp) my -= 1;
+        if (app.keys.KeyS || app.keys.ArrowDown) my += 1;
+        if (mx || my) {
+          const l = Math.hypot(mx, my);
+          const sp = pl.dash > 0 ? 145 : 80;
+          pl.x = Math.max(16, Math.min(V_W - 16, pl.x + (mx / l) * sp * dt));
+          pl.y = Math.max(40, Math.min(V_H - 14, pl.y + (my / l) * sp * dt));
+          pl.step += dt * 14;
+        }
+        if (pl.cd > 0) pl.cd -= dt;
+        if (pl.dash > 0) pl.dash -= dt;
+
+        st.fighters.slice(1).forEach(f => {
+          if (!f.alive) return;
+          f.think -= dt; f.cd -= dt;
+          if (f.think <= 0) { f.think = 0.7 + Math.random(); f.tx = 150 + Math.random() * 145; f.ty = 48 + Math.random() * 150; }
+          const dx = f.tx - f.x, dy = f.ty - f.y, d = Math.hypot(dx, dy);
+          if (d > 6) { f.x += (dx / d) * 42 * dt; f.y += (dy / d) * 42 * dt; f.step += dt * 10; }
+          if (f.cd <= 0) {
+            f.cd = 1.2 + Math.random() * 1.1;
+            const bdx = pl.x - f.x + (Math.random() - 0.5) * 26, bdy = pl.y - f.y + (Math.random() - 0.5) * 26, bl = Math.hypot(bdx, bdy) || 1;
+            st.balls.push({ x: f.x, y: f.y - 4, vx: (bdx / bl) * 145, vy: (bdy / bl) * 145, team: 'red', life: 1.7 });
+          }
+        });
+
+        for (let i = st.balls.length - 1; i >= 0; i--) {
+          const b = st.balls[i]; b.x += b.vx * dt; b.y += b.vy * dt; b.life -= dt;
+          if (b.life <= 0 || b.x < 0 || b.x > V_W || b.y < 24 || b.y > V_H) { st.balls.splice(i, 1); continue; }
+          let hit = false;
+          for (let j = st.forts.length - 1; j >= 0; j--) {
+            if (Math.abs(b.x - st.forts[j].x) < 12 && Math.abs(b.y - st.forts[j].y) < 8) {
+              st.forts[j].hp--; sfx.splat(); spawnParticles(b.x, b.y, '#e8f6ff', 6, 55);
+              if (st.forts[j].hp <= 0) st.forts.splice(j, 1);
+              hit = true; break;
+            }
+          }
+          if (hit) { st.balls.splice(i, 1); continue; }
+          for (const f of st.fighters) {
+            if (!f.alive || f.team === b.team) continue;
+            if (f.isPlayer && f.dash > 0) continue;
+            if (Math.hypot(b.x - f.x, b.y - (f.y - 6)) < 12) {
+              f.hp--; sfx.splat(); spawnParticles(b.x, b.y, '#ffffff', 10, 75);
+              if (b.team === 'blue') st.score += 100;
+              if (f.hp <= 0) {
+                f.alive = false; spawnParticles(f.x, f.y - 6, '#d8f4ff', 18, 95);
+                if (b.team === 'blue') { st.kos++; st.score += 400; sfx.chime(); }
+              }
+              hit = true; break;
+            }
+          }
+          if (hit) st.balls.splice(i, 1);
+        }
+
+        const left = st.fighters.filter(f => f.alive && f.team === 'red').length;
+        if (left === 0) finishGame('SNOWYARD CHAMP!', 'BURIED ALL 8 RIVALS!', st.score, st.kos + ' KOs', 'KNOCKOUTS');
+        else if (!pl.alive) finishGame('SNOWED OUT!', 'TRY DODGING BEHIND FORTS!', st.score, st.kos + ' KOs', 'KNOCKOUTS');
+      },
+      render(st) {
+        g.fillStyle = '#dceeff'; g.fillRect(0, 22, V_W, V_H - 22);
+        st.forts.forEach(ft => {
+          g.fillStyle = '#183458'; g.fillRect(ft.x - 12, ft.y - 6, 24, 12);
+          g.fillStyle = '#f0f8ff'; g.fillRect(ft.x - 11, ft.y - 5, 22, 10);
+        });
+        [...st.fighters].sort((a, b) => a.y - b.y).forEach(f => {
+          if (f.alive) drawKid(f.x, f.y, f.prof, f.step, 1, f.isPlayer);
+        });
+        st.balls.forEach(b => {
+          g.fillStyle = '#102038'; g.beginPath(); g.arc(b.x, b.y, 4, 0, Math.PI * 2); g.fill();
+          g.fillStyle = '#ffffff'; g.beginPath(); g.arc(b.x, b.y, 3, 0, Math.PI * 2); g.fill();
+        });
+        const left = st.fighters.filter(f => f.alive && f.team === 'red').length;
+        drawHUDTop(`♥ ${st.fighters[0].hp}`, `SCORE ${st.score}`, `RIVALS: ${left}`);
+      }
+    },
+
+    // --------------------------------------------------------------------------
+    // 4. HANGING CHRISTMAS LIGHTS (Hold SPACE/CLICK while walking to lay lights!)
+    // --------------------------------------------------------------------------
+    lights: {
+      init() {
+        return {
+          x: 160, y: 124, step: 0, timer: 45, score: 0, spool: 100,
+          bulbs: [], lastX: 160, lastY: 124,
+          houses: [{ x: 64, y: 74 }, { x: 256, y: 74 }, { x: 64, y: 176 }, { x: 256, y: 176 }],
+          trees: [{ x: 160, y: 76 }, { x: 160, y: 174 }],
+          outlets: [{ x: 34, y: 124 }, { x: 286, y: 124 }]
+        };
+      },
+      update(st, dt) {
+        st.timer -= dt;
+        let mx = 0, my = 0;
+        if (app.keys.KeyA || app.keys.ArrowLeft) mx -= 1;
+        if (app.keys.KeyD || app.keys.ArrowRight) mx += 1;
+        if (app.keys.KeyW || app.keys.ArrowUp) my -= 1;
+        if (app.keys.KeyS || app.keys.ArrowDown) my += 1;
+        if (mx || my) {
+          const l = Math.hypot(mx, my);
+          st.x = Math.max(16, Math.min(V_W - 16, st.x + (mx / l) * 84 * dt));
+          st.y = Math.max(36, Math.min(V_H - 14, st.y + (my / l) * 84 * dt));
+          st.step += dt * 14;
+        }
+        // Refill spool at glowing power outlets
+        st.outlets.forEach(o => {
+          if (Math.hypot(st.x - o.x, st.y - o.y) < 18 && st.spool < 100) {
+            st.spool = Math.min(100, st.spool + 95 * dt);
+          }
+        });
+        // Hold SPACE or Mouse to lay glowing Christmas lights everywhere you walk!
+        const laying = app.keys.Space || app.mouse.down || app.actionHeld;
+        if (laying && st.spool > 0 && Math.hypot(st.x - st.lastX, st.y - st.lastY) >= 9) {
+          const cols = ['#ff3838', '#38f068', '#ffd838', '#38c8ff', '#ff58e8'];
+          const bCol = cols[st.bulbs.length % cols.length];
+          const nearDecor = st.houses.some(h => Math.hypot(st.x - h.x, st.y - h.y) < 32) ||
+                            st.trees.some(t => Math.hypot(st.x - t.x, st.y - t.y) < 24);
+          st.bulbs.push({ x: Math.round(st.x), y: Math.round(st.y), col: bCol, px: st.lastX, py: st.lastY });
+          st.lastX = st.x; st.lastY = st.y;
+          st.spool = Math.max(0, st.spool - 1.6);
+          st.score += nearDecor ? 45 : 20;
+          sfx.pop();
+        } else if (!laying) {
+          st.lastX = st.x; st.lastY = st.y;
+        }
+        if (st.timer <= 0) {
+          finishGame('NEIGHBORHOOD LIT!', `HUNG ${st.bulbs.length} CHRISTMAS LIGHTS!`, st.score, st.bulbs.length + ' BULBS', 'LIGHTS HUNG');
+        }
+      },
+      render(st) {
+        // Cozy snowy twilight yard
+        g.fillStyle = '#182c4c'; g.fillRect(0, 22, V_W, V_H - 22);
+        g.fillStyle = '#203860';
+        for (let y = 36; y < V_H; y += 20) g.fillRect(0, y, V_W, 10);
+
+        st.houses.forEach(h => drawHouse(h.x, h.y, '#8c2c24'));
+        st.trees.forEach(t => drawPine(t.x, t.y));
+        // Power outlets
+        st.outlets.forEach(o => {
+          g.fillStyle = '#f8d830'; g.fillRect(o.x - 6, o.y - 6, 12, 12);
+          g.fillStyle = '#101828'; g.fillRect(o.x - 4, o.y - 4, 8, 8);
+          g.fillStyle = '#38f068'; g.fillRect(o.x - 2, o.y - 2, 4, 4);
+        });
+
+        // Glowing blinking Christmas light strands!
+        const blink = Math.floor(performance.now() / 220) % 2;
+        g.strokeStyle = '#102018'; g.lineWidth = 1.5;
+        st.bulbs.forEach((b, i) => {
+          if (Math.hypot(b.x - b.px, b.y - b.py) < 22) {
+            g.beginPath(); g.moveTo(b.px, b.py); g.lineTo(b.x, b.y); g.stroke();
+          }
+          const lit = (i + blink) % 2 === 0;
+          if (lit) {
+            g.fillStyle = b.col; g.globalAlpha = 0.35;
+            g.beginPath(); g.arc(b.x, b.y, 5, 0, Math.PI * 2); g.fill();
+            g.globalAlpha = 1;
+          }
+          g.fillStyle = lit ? b.col : '#fcfcfc';
+          g.fillRect(b.x - 2, b.y - 2, 4, 4);
+        });
+
+        drawKid(st.x, st.y, getPlayerProfile(), st.step, 1, true);
+        drawHUDTop(`SPOOL:${Math.round(st.spool)}%`, `LIGHTS:${st.bulbs.length} (${st.score})`, `${Math.ceil(st.timer)}S`);
+      }
+    },
+
+    // --------------------------------------------------------------------------
+    // 5. SNOW PLOW (Clear Snow Off Streets Just Like the Snowball!)
+    // --------------------------------------------------------------------------
+    plow: {
+      init() {
+        const grid = makeSnowGrid(40, 25, 1);
+        return {
+          x: 42, y: 124, ang: 0, spd: 0, timer: 50, score: 0, grid,
+          obstacles: [{ x: 110, y: 74 }, { x: 210, y: 74 }, { x: 110, y: 174 }, { x: 210, y: 174 }]
+        };
+      },
+      update(st, dt) {
+        st.timer -= dt;
+        let mx = 0, my = 0;
+        if (app.keys.KeyA || app.keys.ArrowLeft) mx -= 1;
+        if (app.keys.KeyD || app.keys.ArrowRight) mx += 1;
+        if (app.keys.KeyW || app.keys.ArrowUp) my -= 1;
+        if (app.keys.KeyS || app.keys.ArrowDown) my += 1;
+        if (mx || my) {
+          const l = Math.hypot(mx, my); mx /= l; my /= l;
+          st.ang = Math.atan2(my, mx);
+          const nx = Math.max(16, Math.min(V_W - 16, st.x + mx * 88 * dt));
+          const ny = Math.max(36, Math.min(V_H - 16, st.y + my * 88 * dt));
+          const blocked = st.obstacles.some(o => Math.hypot(nx - o.x, ny - o.y) < 16);
+          if (!blocked) { st.x = nx; st.y = ny; }
+          else { app.shake = 3; sfx.splat(); }
+
+          // Front plow blade clears a wide crisp path of snow!
+          const bx = st.x + Math.cos(st.ang) * 11, by = st.y + Math.sin(st.ang) * 11;
+          const newly = clearSnowCircle(st.grid, bx, by, 14, 0, 22, 8, 8);
+          if (newly > 0) {
+            st.score += newly * 12;
+            spawnParticles(bx, by, '#ffffff', Math.min(4, newly), 45);
+          }
+        }
+        const pct = Math.round((st.grid.cleared / st.grid.total) * 100);
+        if (pct >= 85) {
+          finishGame('STREETS CLEARED!', `PLOWED ${pct}% WITH ${Math.ceil(st.timer)}S LEFT!`, st.score + Math.ceil(st.timer) * 50, pct + '%', 'CLEARED');
+        } else if (st.timer <= 0) {
+          finishGame('TIME UP!', `CLEARED ${pct}% OF THE NEIGHBORHOOD`, st.score, pct + '%', 'CLEARED');
+        }
+      },
+      render(st) {
+        // Dark paved neighborhood asphalt underneath the snow!
+        g.fillStyle = '#2c3444'; g.fillRect(0, 22, V_W, V_H - 22);
+        // Dashed yellow street centerlines
+        g.fillStyle = '#d8b030';
+        for (let x = 8; x < V_W; x += 22) g.fillRect(x, 122, 12, 2);
+        for (let y = 30; y < V_H; y += 22) g.fillRect(159, y, 2, 12);
+
+        // Unplowed snow grid
+        g.fillStyle = '#e8f4ff';
+        for (let r = 0; r < st.grid.rows; r++) {
+          for (let c = 0; c < st.grid.cols; c++) {
+            if (st.grid.data[r * st.grid.cols + c]) g.fillRect(c * 8, 22 + r * 8, 8, 8);
+          }
+        }
+
+        // Parked snow-covered cars / hydrants to steer around
+        st.obstacles.forEach(o => {
+          g.fillStyle = '#101420'; g.fillRect(o.x - 10, o.y - 7, 20, 14);
+          g.fillStyle = '#c83028'; g.fillRect(o.x - 9, o.y - 6, 18, 12);
+          g.fillStyle = '#ffffff'; g.fillRect(o.x - 7, o.y - 4, 14, 6);
+        });
+
+        // 8-Bit Yellow Snow Plow Truck with chosen face in cab!
+        g.save();
+        g.translate(Math.round(st.x), Math.round(st.y));
+        g.rotate(st.ang);
+        g.fillStyle = '#101420'; g.fillRect(-13, -9, 24, 18);
+        g.fillStyle = '#f8b818'; g.fillRect(-12, -8, 22, 16);
+        // Metal plow blade in front!
+        g.fillStyle = '#98b0c8'; g.fillRect(10, -13, 5, 26);
+        g.fillStyle = '#101420'; g.strokeRect(10, -13, 5, 26);
+        g.restore();
+
+        // Player face peeking out of cab roof
+        const im = FACES[app.pickedId];
+        if (im && im.complete) g.drawImage(im, Math.round(st.x - 7), Math.round(st.y - 12), 14, 15);
+
+        const pct = Math.round((st.grid.cleared / st.grid.total) * 100);
+        drawHUDTop(`CLEARED:${pct}%/85%`, `SCORE ${st.score}`, `${Math.ceil(st.timer)}S`);
+      }
+    },
+
+    // --------------------------------------------------------------------------
+    // 6. ICE FISHING DERBY (Bonus Snow Game #1)
+    // --------------------------------------------------------------------------
+    fishing: {
+      init() {
+        return {
+          x: 160, phase: 'idle', timer: 45, score: 0, caught: 0,
+          waitT: 0, biteT: 0, reel: 0, fishType: null,
+          holes: [70, 160, 250], holeIdx: 1
+        };
+      },
+      action(st) {
+        if (st.phase === 'idle') {
+          st.phase = 'wait'; st.waitT = 0.9 + Math.random() * 1.6; sfx.pop();
+        } else if (st.phase === 'bite') {
+          st.reel += 28; sfx.pop();
+          spawnParticles(st.holes[st.holeIdx], 150, '#58d8ff', 6, 55);
+          if (st.reel >= 100) {
+            st.caught++; st.score += st.fishType.pts; sfx.chime();
+            spawnParticles(st.holes[st.holeIdx], 144, '#f8d830', 14, 80);
+            st.phase = 'idle'; st.reel = 0;
+          }
+        }
+      },
+      update(st, dt) {
+        st.timer -= dt;
+        if (st.phase === 'idle') {
+          if (app.keys.KeyA || app.keys.ArrowLeft) { st.holeIdx = Math.max(0, st.holeIdx - 1); app.keys.KeyA = app.keys.ArrowLeft = false; }
+          if (app.keys.KeyD || app.keys.ArrowRight) { st.holeIdx = Math.min(2, st.holeIdx + 1); app.keys.KeyD = app.keys.ArrowRight = false; }
+          st.x += (st.holes[st.holeIdx] - st.x) * Math.min(1, dt * 14);
+        } else if (st.phase === 'wait') {
+          st.waitT -= dt;
+          if (st.waitT <= 0) {
+            st.phase = 'bite'; st.biteT = 2.4; st.reel = 15;
+            const pool = [{ name: 'TROUT', pts: 150 }, { name: 'PIKE', pts: 300 }, { name: 'GOLD STURGEON', pts: 500 }];
+            st.fishType = pool[Math.floor(Math.random() * pool.length)];
+            sfx.chime();
+          }
+        } else if (st.phase === 'bite') {
+          st.biteT -= dt; st.reel = Math.max(0, st.reel - 22 * dt);
+          if (st.biteT <= 0) { st.phase = 'idle'; st.reel = 0; sfx.splat(); }
+        }
+        if (st.timer <= 0) finishGame('DERBY OVER!', `CAUGHT ${st.caught} TROPHY FISH!`, st.score, st.caught + ' FISH', 'CAUGHT');
+      },
+      render(st) {
+        // Frozen lake & snowy shoreline
+        g.fillStyle = '#dceeff'; g.fillRect(0, 22, V_W, 74);
+        g.fillStyle = '#88ccf4'; g.fillRect(0, 96, V_W, V_H - 96);
+        g.fillStyle = '#c8ecff'; g.fillRect(0, 96, V_W, 4);
+        drawPine(28, 72); drawPine(292, 72);
+        // Rival fishers on shore
+        const rivals = getRivals();
+        drawKid(46, 82, rivals[0], 0, 0.85);
+        drawKid(274, 82, rivals[1], 0, 0.85);
+
+        // 3 Ice fishing holes
+        st.holes.forEach((hx, i) => {
+          g.fillStyle = '#183868'; g.beginPath(); g.ellipse(hx, 154, 18, 8, 0, 0, Math.PI * 2); g.fill();
+          g.fillStyle = '#081838'; g.beginPath(); g.ellipse(hx, 155, 14, 6, 0, 0, Math.PI * 2); g.fill();
+        });
+
+        drawKid(st.x, 128, getPlayerProfile(), 0, 1, true);
+        // Fishing rod & line
+        g.strokeStyle = '#784018'; g.lineWidth = 2;
+        g.beginPath(); g.moveTo(st.x + 6, 124); g.lineTo(st.x + 18, 114); g.stroke();
+        if (st.phase !== 'idle') {
+          const hx = st.holes[st.holeIdx];
+          const bobY = st.phase === 'bite' ? 154 + Math.sin(performance.now() * 0.04) * 4 : 154;
+          g.strokeStyle = '#ffffff'; g.lineWidth = 1;
+          g.beginPath(); g.moveTo(st.x + 18, 114); g.lineTo(hx, bobY); g.stroke();
+          g.fillStyle = st.phase === 'bite' ? '#f8d830' : '#f83828';
+          g.fillRect(hx - 2, bobY - 2, 4, 4);
+        }
+        // Reel meter on bite!
+        if (st.phase === 'bite') {
+          g.fillStyle = '#081224'; g.fillRect(100, 184, 120, 14);
+          g.fillStyle = '#38e078'; g.fillRect(102, 186, Math.round(116 * (st.reel / 100)), 10);
+          g.fillStyle = '#fff'; g.font = '900 9px monospace'; g.textAlign = 'center';
+          g.fillText('MASH SPACE / CLICK!', 160, 180);
+        }
+        drawHUDTop(`FISH:${st.caught}`, `SCORE ${st.score}`, `${Math.ceil(st.timer)}S`);
+      }
+    },
+
+    // --------------------------------------------------------------------------
+    // 7. SNOWMAN BUILDER (Bonus Snow Game #2 — Roll 3 Balls & Stack on Gold Pad!)
+    // --------------------------------------------------------------------------
+    snowman: {
+      init() {
+        return {
+          px: 60, py: 124, step: 0, timer: 60, score: 0, built: 0,
+          grid: makeSnowGrid(40, 25, 1),
+          pad: { x: 256, y: 124 },
+          targets: [15, 11, 8], // Base, Belly, Head!
+          cur: 0,
+          ball: { x: 96, y: 124, r: 5 }
+        };
+      },
+      update(st, dt) {
+        st.timer -= dt;
+        let mx = 0, my = 0;
+        if (app.keys.KeyA || app.keys.ArrowLeft) mx -= 1;
+        if (app.keys.KeyD || app.keys.ArrowRight) mx += 1;
+        if (app.keys.KeyW || app.keys.ArrowUp) my -= 1;
+        if (app.keys.KeyS || app.keys.ArrowDown) my += 1;
+        if (mx || my) {
+          const l = Math.hypot(mx, my); mx /= l; my /= l;
+          st.px = Math.max(14, Math.min(V_W - 14, st.px + mx * 76 * dt));
+          st.py = Math.max(36, Math.min(V_H - 14, st.py + my * 76 * dt));
+          st.step += dt * 13;
+          // Push snowball if close!
+          const dx = st.ball.x - st.px, dy = st.ball.y - st.py, d = Math.hypot(dx, dy) || 1;
+          if (d < st.ball.r + 12) {
+            st.ball.x = Math.max(18, Math.min(V_W - 18, st.ball.x + (dx / d) * 82 * dt));
+            st.ball.y = Math.max(38, Math.min(V_H - 18, st.ball.y + (dy / d) * 82 * dt));
+            const newly = clearSnowCircle(st.grid, st.ball.x, st.ball.y, st.ball.r, 0, 22, 8, 8);
+            if (newly > 0) st.ball.r = Math.min(18, st.ball.r + newly * 0.12);
+          }
+        }
+        // Check if snowball rolled onto the Gold Build Pad at >= target size!
+        const need = st.targets[st.cur];
+        if (Math.hypot(st.ball.x - st.pad.x, st.ball.y - st.pad.y) < 20 && st.ball.r >= need - 1.5) {
+          st.cur++; st.score += 350; sfx.chime();
+          spawnParticles(st.pad.x, st.pad.y, '#f8d830', 14, 75);
+          if (st.cur >= 3) {
+            st.built++; st.cur = 0; st.score += 500;
+            st.grid = makeSnowGrid(40, 25, 1);
+          }
+          st.ball = { x: 80 + Math.random() * 90, y: 66 + Math.random() * 110, r: 5 };
+        }
+        if (st.timer <= 0) finishGame('SNOWMAN MASTER!', `BUILT ${st.built} GIANT SNOWMEN!`, st.score, st.built + ' BUILT', 'SNOWMEN');
+      },
+      render(st) {
+        g.fillStyle = '#387838'; g.fillRect(0, 22, V_W, V_H - 22);
+        g.fillStyle = '#e8f4ff';
+        for (let r = 0; r < st.grid.rows; r++) {
+          for (let c = 0; c < st.grid.cols; c++) {
+            if (st.grid.data[r * st.grid.cols + c]) g.fillRect(c * 8, 22 + r * 8, 8, 8);
+          }
+        }
+        // Gold build pad + stacked snowman progress
+        g.fillStyle = '#f8d830'; g.beginPath(); g.ellipse(st.pad.x, st.pad.y + 8, 22, 10, 0, 0, Math.PI * 2); g.fill();
+        if (st.cur >= 1) { g.fillStyle = '#fff'; g.beginPath(); g.arc(st.pad.x, st.pad.y + 2, 14, 0, Math.PI * 2); g.fill(); }
+        if (st.cur >= 2) { g.fillStyle = '#fff'; g.beginPath(); g.arc(st.pad.x, st.pad.y - 14, 10, 0, Math.PI * 2); g.fill(); }
+
+        // Active snowball
+        const need = st.targets[st.cur];
+        const ready = st.ball.r >= need - 1.5;
+        g.fillStyle = ready ? '#f8d830' : '#102038';
+        g.beginPath(); g.arc(st.ball.x, st.ball.y, st.ball.r + 2, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#ffffff';
+        g.beginPath(); g.arc(st.ball.x, st.ball.y, st.ball.r, 0, Math.PI * 2); g.fill();
+
+        drawKid(st.px, st.py, getPlayerProfile(), st.step, 1, true);
+        drawHUDTop(`PART ${st.cur + 1}/3 (${Math.round(st.ball.r)}/${need})`, `SNOWMEN:${st.built} (${st.score})`, `${Math.ceil(st.timer)}S`);
+      }
+    },
+
+    // --------------------------------------------------------------------------
+    // 8. POND SLAPSHOT (Bonus Snow Game #3 — 8-Bit Frozen Pond Hockey!)
+    // --------------------------------------------------------------------------
+    hockey: {
+      init() {
+        const rivals = getRivals();
+        return {
+          px: 90, py: 124, pvx: 0, pvy: 0, step: 0,
+          puck: { x: 130, y: 124, vx: 0, vy: 0, owner: null },
+          goalie: { x: 282, y: 124, vy: 58, prof: rivals[0] },
+          defender: { x: 205, y: 124, prof: rivals[1], step: 0 },
+          goals: 0, score: 0, timer: 45
+        };
+      },
+      action(st) {
+        if (st.puck.owner === 'player') {
+          st.puck.owner = null;
+          const dx = 298 - st.px, dy = (app.mouse.y || 124) - st.py, l = Math.hypot(dx, dy) || 1;
+          st.puck.vx = (dx / l) * 240; st.puck.vy = (dy / l) * 240;
+          sfx.pop();
+        }
+      },
+      update(st, dt) {
+        st.timer -= dt;
+        // Slippery ice physics!
+        if (app.keys.KeyA || app.keys.ArrowLeft) st.pvx -= 260 * dt;
+        if (app.keys.KeyD || app.keys.ArrowRight) st.pvx += 260 * dt;
+        if (app.keys.KeyW || app.keys.ArrowUp) st.pvy -= 260 * dt;
+        if (app.keys.KeyS || app.keys.ArrowDown) st.pvy += 260 * dt;
+        st.pvx *= 0.94; st.pvy *= 0.94;
+        st.px = Math.max(18, Math.min(V_W - 26, st.px + st.pvx * dt));
+        st.py = Math.max(42, Math.min(V_H - 18, st.py + st.pvy * dt));
+        if (Math.hypot(st.pvx, st.pvy) > 15) st.step += dt * 12;
+
+        // Goalie patrols crease
+        st.goalie.y += st.goalie.vy * dt;
+        if (st.goalie.y < 96 || st.goalie.y > 152) st.goalie.vy *= -1;
+
+        // Defender chases player
+        const ddx = st.px - st.defender.x, ddy = st.py - st.defender.y, dd = Math.hypot(ddx, ddy) || 1;
+        st.defender.x += (ddx / dd) * 46 * dt; st.defender.y += (ddy / dd) * 46 * dt; st.defender.step += dt * 10;
+
+        // Puck logic
+        const pk = st.puck;
+        if (pk.owner === 'player') {
+          pk.x = st.px + 10; pk.y = st.py + 2;
+          if (dd < 14) { pk.owner = null; pk.vx = -120; pk.vy = (Math.random() - 0.5) * 90; sfx.splat(); }
+        } else {
+          pk.x += pk.vx * dt; pk.y += pk.vy * dt; pk.vx *= 0.985; pk.vy *= 0.985;
+          if (pk.x < 16 || pk.x > V_W - 16) pk.vx *= -0.8;
+          if (pk.y < 36 || pk.y > V_H - 14) pk.vy *= -0.8;
+          if (Math.hypot(pk.x - st.px, pk.y - st.py) < 15) pk.owner = 'player';
+          // Goalie block
+          if (Math.hypot(pk.x - st.goalie.x, pk.y - st.goalie.y) < 14 && pk.vx > 0) {
+            pk.vx = -Math.abs(pk.vx) * 0.7; sfx.splat(); spawnParticles(pk.x, pk.y, '#ffffff', 8, 60);
+          }
+          // GOAL!!
+          if (pk.x > 292 && pk.y > 96 && pk.y < 152) {
+            st.goals++; st.score += 300; sfx.chime(); app.shake = 6;
+            spawnParticles(296, pk.y, '#f8d830', 18, 95);
+            pk.x = 130; pk.y = 124; pk.vx = 0; pk.vy = 0; st.px = 86; st.py = 124;
+          }
+        }
+        if (st.timer <= 0) finishGame('BUZZER!', `SCORED ${st.goals} POND GOALS!`, st.score, st.goals + ' GOALS', 'GOALS');
+      },
+      render(st) {
+        g.fillStyle = '#b4e4ff'; g.fillRect(0, 22, V_W, V_H - 22);
+        // Rink lines
+        g.fillStyle = '#f83828'; g.fillRect(159, 22, 2, V_H - 22);
+        g.strokeStyle = '#3878e8'; g.lineWidth = 2;
+        g.beginPath(); g.arc(160, 124, 24, 0, Math.PI * 2); g.stroke();
+        // Hockey net on right
+        g.fillStyle = '#f83828'; g.fillRect(292, 94, 14, 60);
+        g.fillStyle = '#e8f4ff'; g.fillRect(294, 96, 10, 56);
+
+        drawKid(st.defender.x, st.defender.y, st.defender.prof, st.defender.step, 1);
+        drawKid(st.goalie.x, st.goalie.y, st.goalie.prof, 0, 1.05);
+        drawKid(st.px, st.py, getPlayerProfile(), st.step, 1, true);
+        // Puck
+        g.fillStyle = '#101420'; g.beginPath(); g.arc(st.puck.x, st.puck.y, 4, 0, Math.PI * 2); g.fill();
+        drawHUDTop(`GOALS:${st.goals}`, `SCORE ${st.score}`, `${Math.ceil(st.timer)}S`);
+      }
+    }
+  };
+
+  // ==================== MULTICART UI & NAVIGATION ====================
+  function showOverlay(id) {
+    ['ov-menu', 'ov-pause', 'ov-end'].forEach(oid => {
+      document.getElementById(oid).classList.toggle('hidden', oid !== id);
+    });
+  }
+
+  function launchGame(id) {
+    sfx.unlock();
+    app.gameId = id;
+    app.particles = []; app.shake = 0;
+    app.st = MINI[id].init();
+    const meta = GAMES.find(m => m.id === id);
+    document.getElementById('hdr-sub').textContent = meta.name;
+    document.getElementById('ctrl-hint').innerHTML = meta.hint;
+    document.getElementById('pause-hint').innerHTML = meta.hint;
+    showOverlay(null);
+    app.screen = 'play';
+    sfx.startBgm();
+  }
+
+  function buildMulticartUI() {
+    const strip = document.getElementById('face-strip');
+    strip.innerHTML = '';
+    ROSTER.forEach(r => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'face-btn' + (r.id === app.pickedId ? ' selected' : '');
+      btn.setAttribute('data-id', r.id);
+      const im = document.createElement('img'); im.src = r.img; im.alt = r.name;
+      const sp = document.createElement('span'); sp.textContent = r.name;
+      btn.appendChild(im); btn.appendChild(sp);
+      btn.addEventListener('click', () => {
+        app.pickedId = r.id;
+        document.getElementById('pick-tag').textContent = 'PLAYER: ' + r.name;
+        document.querySelectorAll('.face-btn').forEach(b => b.classList.toggle('selected', b.getAttribute('data-id') === r.id));
+      });
+      strip.appendChild(btn);
+    });
+
+    const grid = document.getElementById('games-grid');
+    grid.innerHTML = '';
+    GAMES.forEach(gm => {
+      const btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'game-tile';
+      btn.innerHTML = `<div class="ico">${gm.ico}</div><div class="gname">${gm.name}</div><div class="gdesc">${gm.desc}</div>`;
+      btn.addEventListener('click', () => launchGame(gm.id));
+      grid.appendChild(btn);
+    });
+  }
+
+  // ==================== INPUT ====================
+  function canvasPos(ev) {
+    const r = canvas.getBoundingClientRect();
+    const sc = Math.min(r.width / V_W, r.height / V_H);
+    const ox = (r.width - V_W * sc) / 2, oy = (r.height - V_H * sc) / 2;
+    return { x: Math.max(0, Math.min(V_W, (ev.clientX - r.left - ox) / sc)), y: Math.max(0, Math.min(V_H, (ev.clientY - r.top - oy) / sc)) };
+  }
+  canvas.addEventListener('pointermove', e => { const p = canvasPos(e); app.mouse.x = p.x; app.mouse.y = p.y; });
+  canvas.addEventListener('pointerdown', e => {
+    if (app.screen !== 'play') return;
+    sfx.unlock(); const p = canvasPos(e); app.mouse.x = p.x; app.mouse.y = p.y; app.mouse.down = true;
+    const mod = MINI[app.gameId]; if (mod && mod.action) mod.action(app.st);
+  });
+  window.addEventListener('pointerup', () => { app.mouse.down = false; app.actionHeld = false; });
+
+  window.addEventListener('keydown', e => {
+    if (e.code === 'KeyP' || e.code === 'Escape') {
+      if (app.screen === 'play') { app.screen = 'paused'; showOverlay('ov-pause'); }
+      else if (app.screen === 'paused') { app.screen = 'play'; showOverlay(null); }
+      return;
+    }
+    if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+    if (!e.repeat && app.screen === 'play') {
+      const mod = MINI[app.gameId];
+      if (e.code === 'Space' && mod && mod.action) mod.action(app.st);
+      if ((e.code === 'ShiftLeft' || e.code === 'ShiftRight') && mod && mod.dash) mod.dash(app.st);
+    }
+    app.keys[e.code] = true;
+  });
+  window.addEventListener('keyup', e => { app.keys[e.code] = false; });
+
+  document.getElementById('btn-act-pad').addEventListener('pointerdown', e => {
+    e.preventDefault(); app.actionHeld = true;
+    if (app.screen === 'play' && MINI[app.gameId].action) MINI[app.gameId].action(app.st);
+  });
+  document.getElementById('btn-alt-pad').addEventListener('pointerdown', e => {
+    e.preventDefault();
+    if (app.screen === 'play' && MINI[app.gameId].dash) MINI[app.gameId].dash(app.st);
+  });
+
+  const openMenu = () => { sfx.stopBgm(); app.screen = 'menu'; showOverlay('ov-menu'); };
+  document.getElementById('btn-games').addEventListener('click', openMenu);
+  document.getElementById('btn-back-menu').addEventListener('click', openMenu);
+  document.getElementById('btn-end-menu').addEventListener('click', openMenu);
+  document.getElementById('btn-replay').addEventListener('click', () => launchGame(app.gameId));
+  document.getElementById('btn-resume').addEventListener('click', () => { app.screen = 'play'; showOverlay(null); });
+  document.getElementById('btn-pause').addEventListener('click', () => {
+    if (app.screen === 'play') { app.screen = 'paused'; showOverlay('ov-pause'); }
+    else if (app.screen === 'paused') { app.screen = 'play'; showOverlay(null); }
+  });
+  document.getElementById('btn-mute').addEventListener('click', () => {
+    sfx.unlock(); const m = sfx.toggleMute();
+    const b = document.getElementById('btn-mute');
+    b.textContent = m ? '🔇 MUTED' : '🔊 SFX'; b.classList.toggle('active', !m);
+    if (!m && app.screen === 'play') sfx.startBgm();
+  });
+  document.getElementById('btn-crt').addEventListener('click', () => {
+    const el = document.getElementById('scanlines'); el.classList.toggle('off');
+    document.getElementById('btn-crt').classList.toggle('active', !el.classList.contains('off'));
+  });
+
+  // ==================== MAIN LOOP ====================
+  let rafId = null, lastT = 0;
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - lastT) / 1000 || 0.016);
+    lastT = ts;
+
+    app.shake = Math.max(0, app.shake - dt * 24);
+    app.flakes.forEach(f => { f.x += f.vx * dt; f.y += f.vy * dt; if (f.y > V_H) { f.y = 22; f.x = Math.random() * V_W; } if (f.x < 0) f.x = V_W; if (f.x > V_W) f.x = 0; });
+    for (let i = app.particles.length - 1; i >= 0; i--) {
+      const p = app.particles[i]; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 170 * dt; p.life -= dt;
+      if (p.life <= 0) app.particles.splice(i, 1);
+    }
+
+    if (app.screen === 'play' && app.st && MINI[app.gameId]) {
+      MINI[app.gameId].update(app.st, dt);
+    }
+
+    // Render active game (or snowy backdrop behind menu)
+    g.save();
+    if (app.shake > 0.3) g.translate(Math.round((Math.random() - 0.5) * app.shake * 2), Math.round((Math.random() - 0.5) * app.shake * 2));
+    if (app.st && MINI[app.gameId]) {
+      MINI[app.gameId].render(app.st);
+    } else {
+      g.fillStyle = '#dceeff'; g.fillRect(0, 0, V_W, V_H);
+      drawPine(44, 90); drawPine(276, 90); drawHouse(160, 86);
+    }
+    app.particles.forEach(p => { g.fillStyle = p.col; g.fillRect(Math.round(p.x), Math.round(p.y), p.size, p.size); });
+    g.fillStyle = '#ffffff';
+    app.flakes.forEach(f => g.fillRect(Math.round(f.x), Math.round(f.y), 2, 2));
+    g.restore();
+
+    const cw = canvas.width, ch = canvas.height;
+    ctx.imageSmoothingEnabled = false;
+    ctx.fillStyle = '#081224'; ctx.fillRect(0, 0, cw, ch);
+    const sc = Math.min(cw / V_W, ch / V_H);
+    const dw = Math.floor(V_W * sc), dh = Math.floor(V_H * sc);
+    ctx.drawImage(buf, 0, 0, V_W, V_H, Math.floor((cw - dw) / 2), Math.floor((ch - dh) / 2), dw, dh);
+
+    rafId = requestAnimationFrame(loop);
+  }
+
+  window.onload = () => {
+    resizeCanvas();
+    buildMulticartUI();
+    if (rafId) cancelAnimationFrame(rafId);
+    lastT = performance.now();
+    rafId = requestAnimationFrame(loop);
+  };
+
+  // House gptouch bridge hooks (used by the module script below).
+  window.__WA = { app, MINI, sfx };
+})();
+</script>
+<script>
+  // House no-zoom guard (same form as the other house builds).
+  document.addEventListener('gesturestart', e => e.preventDefault());
+  document.addEventListener('gesturechange', e => e.preventDefault());
+  document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
+  document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+</script>
+<script type="module">
+  // House gptouch standard: floating stick (left half) + round A/B buttons,
+  // bridged into the multicart's existing key-state input model.
+  import { TouchController, isTouchDevice } from './gptouch.js';
+  const WA = window.__WA;
+  if (WA && isTouchDevice()) {
+    const { app, MINI, sfx } = WA;
+    // defs are laid out right-to-left: [{b},{a}] puts A physically LEFT of B.
+    const tc = new TouchController({ buttons: [{ id: 'b', label: 'B' }, { id: 'a', label: 'A' }], zIndex: 1100 });
+    const ov = tc._els && tc._els.overlay;
+    if (ov) {
+      // Start the touch layer below the header so the toolbar stays tappable.
+      const fitTop = () => { const h = document.querySelector('header'); if (h) { const t = Math.ceil(h.getBoundingClientRect().bottom); ov.style.top = t + 'px'; ov.style.height = (window.innerHeight - t) + 'px'; } };
+      fitTop(); window.addEventListener('resize', fitTop);
+      ov.style.display = 'none'; // menu first: DOM tiles must stay tappable
+    }
+    const DIRS = [['KeyA', 'ArrowLeft', 'l'], ['KeyD', 'ArrowRight', 'r'], ['KeyW', 'ArrowUp', 'u'], ['KeyS', 'ArrowDown', 'd']];
+    const latch = { l: 0, r: 0, u: 0, d: 0 };
+    const owned = {}; // key codes the bridge itself set (never stomp real keyboard)
+    function setKey(code, on) {
+      if (on) { app.keys[code] = true; owned[code] = true; }
+      else if (owned[code]) { app.keys[code] = false; owned[code] = false; }
+    }
+    function clearAll() {
+      DIRS.forEach(([k1, k2]) => { setKey(k1, false); setKey(k2, false); });
+      app.keys.Space = false; app.actionHeld = false;
+    }
+    function poll() {
+      requestAnimationFrame(poll);
+      const ti = tc.getInput();
+      const playing = app.screen === 'play';
+      if (ov) ov.style.display = playing ? 'block' : 'none';
+      if (!playing) { clearAll(); return; }
+      // Stick -> WASD/arrows, 2-poll peak latch so quick flicks are not dropped.
+      if (ti.x < -0.35) latch.l = 2; if (ti.x > 0.35) latch.r = 2;
+      if (ti.y < -0.35) latch.u = 2; if (ti.y > 0.35) latch.d = 2;
+      DIRS.forEach(([k1, k2, s]) => { const on = latch[s] > 0; setKey(k1, on); setKey(k2, on); if (latch[s] > 0) latch[s]--; });
+      // A = ACTION edge (same call the Space/click path makes) + hold state
+      // (Xmas Lights laying reads keys.Space / actionHeld; charge holds too).
+      if (ti.aPressed) { sfx.unlock(); const m = MINI[app.gameId]; if (m && m.action && app.st) m.action(app.st); }
+      app.actionHeld = !!ti.a;
+      app.keys.Space = !!ti.a;
+      // B = DASH/ALT edge (Shift path).
+      if (ti.bPressed) { sfx.unlock(); const m = MINI[app.gameId]; if (m && m.dash && app.st) m.dash(app.st); }
+    }
+    requestAnimationFrame(poll);
+  }
+</script>
+</body>
+</html>
