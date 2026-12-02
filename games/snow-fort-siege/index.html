@@ -1,0 +1,787 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Snow Fort Siege — knock their fort down</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#8f96c8;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;image-rendering:pixelated;image-rendering:crisp-edges;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;text-shadow:0 2px 0 rgba(60,60,120,.55),0 0 12px rgba(80,80,160,.6);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;gap:6px;}
+  .chip{background:rgba(38,40,92,.55);border:2px solid rgba(255,255,255,.35);border-radius:14px;padding:5px 11px;font-weight:800;font-size:17px;letter-spacing:.3px;backdrop-filter:blur(2px);}
+  .chip small{display:block;font-size:10px;font-weight:700;opacity:.85;letter-spacing:1.2px;}
+  .chip.mid{text-align:center;}
+  .chip.right{text-align:right;}
+  #hudMeter{left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));width:min(88vw,430px);text-align:center;}
+  #meterLabel{font-size:15px;font-weight:800;margin-bottom:5px;}
+  #meterBarWrap{height:14px;border-radius:8px;background:rgba(30,32,80,.55);border:2px solid rgba(255,255,255,.4);overflow:hidden;}
+  #meterBar{height:100%;width:0%;border-radius:6px;background:linear-gradient(90deg,#aee3ff,#fff);transition:width .08s;}
+  #toast{top:22%;left:50%;transform:translateX(-50%);font-size:25px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
+  #hint{bottom:calc(64px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:13px;font-weight:700;opacity:.9;text-align:center;width:92vw;transition:opacity .6s;}
+  #musicBtn:not(.playing){animation:musicPulse 1.6s ease-in-out infinite;}
+  @keyframes musicPulse{0%,100%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 0 rgba(255,217,138,.55);}50%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 10px rgba(255,217,138,0);}}
+  .card{position:fixed;z-index:1250;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,400px);
+    background:rgba(38,40,92,.88);border:2px solid rgba(255,255,255,.4);border-radius:20px;color:#fff;
+    padding:22px 22px 18px;text-align:center;box-shadow:0 10px 40px rgba(20,20,70,.5);backdrop-filter:blur(3px);}
+  .card h1{margin:0 0 4px;font-size:30px;font-weight:900;letter-spacing:.5px;text-shadow:0 3px 0 rgba(60,60,120,.6);}
+  .card h2{margin:0 0 10px;font-size:15px;font-weight:800;color:#ffd98a;letter-spacing:1.6px;}
+  .card p{margin:6px 0;font-size:14.5px;line-height:1.45;font-weight:600;}
+  .card .stats{display:flex;justify-content:space-around;margin:14px 0 6px;gap:6px;}
+  .card .stat b{display:block;font-size:21px;font-weight:900;}
+  .card .stat small{font-size:9.5px;font-weight:700;letter-spacing:1.1px;opacity:.85;}
+  .cardBtn{pointer-events:auto;margin-top:14px;background:linear-gradient(180deg,#cf4040,#a32424);color:#fff;border:2px solid #ffd98a;
+    border-radius:999px;padding:12px 30px;font-size:17px;font-weight:800;letter-spacing:.4px;cursor:pointer;
+    box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);font-family:inherit;}
+  .cardBtn:active{transform:scale(.96);}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="hudTop">
+  <div class="chip"><small>THEIR FORT</small><span id="hudThem">100%</span></div>
+  <div class="chip mid"><small>WIND</small><span id="hudWind">· calm ·</span></div>
+  <div class="chip right"><small>YOUR FORT</small><span id="hudUs">100%</span></div>
+</div>
+<div class="hud" id="hudMeter">
+  <div id="meterLabel">ANGLE 45° · POWER 60%</div>
+  <div id="meterBarWrap"><div id="meterBar"></div></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="hint">stick ↑↓ aim · ←→ power · A FIRE · hold B to check the wind</div>
+<button id="musicBtn" data-snowmusic-ui onclick="SnowMusic.toggle()" aria-label="toggle music" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 64px);left:50%;transform:translateX(-50%);z-index:1300;padding:10px 20px;border-radius:999px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;font-size:16px;font-weight:800;letter-spacing:.4px;color:#fff;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);">🎵 MUSIC: OFF</button>
+
+<div class="card" id="titleCard">
+  <h1>🏰 SNOW FORT SIEGE</h1>
+  <h2>KNOCK THEIR FORT DOWN!</h2>
+  <p>🎯 Stick <b>↑↓</b> sets the angle, <b>←→</b> sets the power.<br>
+  The dotted line is your shot — <b>A</b> launches it!</p>
+  <p>💨 Wind bends every shot. Hold <b>B</b> to peek the<br>wind-bent arc in gold. Smash blocks, pop their<br>kids out, and drop their fort before yours falls!</p>
+  <p>Win <b>3 rounds</b> to take the valley. 🏆</p>
+  <button class="cardBtn" id="startBtn">▶ START SIEGE</button>
+</div>
+
+<div class="card" id="endCard" style="display:none">
+  <h1 id="endTitle">🏆 VALLEY CHAMPION!</h1>
+  <h2 id="endSub">YOU TOPPLED 3 FORTS</h2>
+  <div class="stats">
+    <div class="stat"><b id="endScore">0</b><small>SCORE</small></div>
+    <div class="stat"><b id="endBlocks">0</b><small>BLOCKS SMASHED</small></div>
+    <div class="stat"><b id="endKids">0</b><small>KIDS POPPED</small></div>
+  </div>
+  <button class="cardBtn" id="againBtn">↻ SIEGE AGAIN</button>
+</div>
+
+<script src="music.js"></script>
+<script>SnowMusic.attach();</script>
+<script>
+  // keep the music button's label honest: it polls the real playing state,
+  // so auto-start on first tap anywhere flips it to ON without a button tap.
+  (function(){
+    var btn = document.getElementById('musicBtn');
+    function sync(){
+      var on = !!(window.SnowMusic && SnowMusic.isPlaying());
+      btn.textContent = on ? '🔊 MUSIC: ON' : '🎵 MUSIC: OFF';
+      btn.classList.toggle('playing', on);
+    }
+    btn.addEventListener('click', function(){ setTimeout(sync, 80); });
+    setInterval(sync, 600); sync();
+  })();
+</script>
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ---------- guards: no double-tap zoom / gestures ----------
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive:false });
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------- canvas: low internal resolution, chunky pixels ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const buf = document.createElement('canvas');
+const b = buf.getContext('2d');
+let VW = 0, VH = 0;           // screen css px
+let BW = 0, BH = 0;           // internal pixel buffer
+function resize(){
+  VW = innerWidth; VH = innerHeight;
+  cv.width = VW; cv.height = VH;
+  const scale = Math.max(2, Math.round(VW / 150));   // ~150 internal px across a phone
+  BW = Math.ceil(VW / scale); BH = Math.ceil(VH / scale);
+  buf.width = BW; buf.height = BH;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- utils ----------
+const clamp = (v,a,c) => v<a?a:(v>c?c:v);
+const lerp = (a,c,t) => a+(c-a)*t;
+function mulberry32(seed){ let t = seed>>>0; return function(){ t+=0x6D2B79F5; let r=Math.imul(t^t>>>15,1|t); r^=r+Math.imul(r^r>>>7,61|r); return ((r^r>>>14)>>>0)/4294967296; }; }
+const rng = mulberry32(20261202);
+
+// ---------- palette (lavender-blue dusk, same as Big Snowman) ----------
+const PAL = {
+  snowA:'#c3c6e8', snowB:'#b7bbdf', snowC:'#cfd2ef', drift:'#d8dbf4',
+  shadow:'rgba(96,102,166,0.42)',
+  pineDark:'#3d4a63', pineMid:'#55688a', pineSnow:'#e8ecff', trunk:'#4a3b47',
+  blockFace:'#eef1ff', blockShade:'rgba(158,166,216,0.55)', blockEdge:'rgba(120,128,190,0.55)',
+  wood:'#6b4630', woodDark:'#54382a',
+  lampGlow:'rgba(255,196,92,', charCoat:'#d84f4f', charHat:'#e8762c', rivalCoat:'#3c78d8', rivalHat:'#ffd23e'
+};
+
+// ---------- ground tile (dithered snow, same as Big Snowman) ----------
+function mkSprite(w,h,fn){ const c=document.createElement('canvas'); c.width=w; c.height=h; fn(c.getContext('2d'),w,h); return c; }
+const tile = mkSprite(128,128,(g)=>{
+  g.fillStyle = PAL.snowA; g.fillRect(0,0,128,128);
+  const R = mulberry32(42);
+  for (let i=0;i<2600;i++){ g.fillStyle = R()<0.5?PAL.snowB:PAL.snowC; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+  for (let i=0;i<46;i++){ g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+});
+function pineSprite(s, snowy){
+  return mkSprite(24*s, 30*s, (g) => {
+    const R = mulberry32(s*77 + (snowy?5:9));
+    g.fillStyle = PAL.trunk; g.fillRect(11*s, 26*s, 2*s, 4*s);
+    for (let tier=0; tier<5; tier++){
+      const ty = 26*s - tier*5*s, wdt = (11 - tier*1.7)*s;
+      g.fillStyle = tier%2 ? PAL.pineMid : PAL.pineDark;
+      g.beginPath(); g.moveTo(12*s-wdt/2, ty); g.lineTo(12*s+wdt/2, ty); g.lineTo(12*s, ty-6.5*s); g.closePath(); g.fill();
+      if (snowy){ g.fillStyle = PAL.pineSnow; const n = 3+(R()*4|0);
+        for (let i=0;i<n;i++){ const px = 12*s + (R()-0.5)*wdt*0.8, py = ty - R()*3*s; g.fillRect(px, py, (1.6+R()*2)*s, 1.1*s); } }
+    }
+    g.fillStyle = PAL.pineSnow; g.fillRect(11*s, 0, 2*s, 2.4*s);
+  });
+}
+const SPR = { pineM: pineSprite(2,true), pineL: pineSprite(3,true), pineS: pineSprite(1,true) };
+
+// ---------- audio (procedural WebAudio, same kitchen as Big Snowman) ----------
+const AU = { ctx: null, master: null, windGain: null, ready: false };
+function audioInit(){
+  if (AU.ready) return;
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    const c = AU.ctx = new C();
+    AU.master = c.createGain(); AU.master.gain.value = 0.9; AU.master.connect(c.destination);
+    const sb = c.createBuffer(1, 1, 22050), ss = c.createBufferSource(); ss.buffer = sb; ss.connect(c.destination); ss.start(0);
+    const len = 2 * c.sampleRate, nbuf = c.createBuffer(1, len, c.sampleRate), nd = nbuf.getChannelData(0);
+    let last = 0; for (let i=0;i<len;i++){ const w = Math.random()*2-1; last = (last + 0.02*w)/1.02; nd[i] = last*3.2; }
+    const wind = c.createBufferSource(); wind.buffer = nbuf; wind.loop = true;
+    const wf = c.createBiquadFilter(); wf.type='lowpass'; wf.frequency.value = 420;
+    AU.windGain = c.createGain(); AU.windGain.gain.value = 0.045;
+    wind.connect(wf); wf.connect(AU.windGain); AU.windGain.connect(AU.master); wind.start();
+    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.07; lg.gain.value = 0.018;
+    lfo.connect(lg); lg.connect(AU.windGain.gain); lfo.start();
+    AU.noiseBuf = nbuf; AU.ready = true;
+  } catch(e) { /* audio is garnish */ }
+}
+addEventListener('pointerdown', () => { audioInit(); if (AU.ctx && AU.ctx.state === 'suspended') AU.ctx.resume(); }, { passive:true });
+function tone(freq, t0, dur, type, vol, slideTo){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime + t0;
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type||'sine'; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(30,slideTo), t+dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol||0.16, t+0.015);
+  g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t+dur+0.05);
+}
+function noiseBurst(dur, vol, freq){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime;
+  const src = c.createBufferSource(); src.buffer = AU.noiseBuf; src.playbackRate.value = 0.8 + Math.random()*0.4;
+  const f = c.createBiquadFilter(); f.type='lowpass'; f.frequency.value = freq||900;
+  const g = c.createGain(); g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  src.connect(f); f.connect(g); g.connect(AU.master); src.start(t, Math.random()*1.2, dur+0.05);
+}
+const launchSnd = () => { tone(240, 0, 0.22, 'sawtooth', 0.07, 880); noiseBurst(0.14, 0.10, 1600); };
+const breakSnd  = () => { noiseBurst(0.20, 0.22, 700); tone(150, 0, 0.18, 'sine', 0.16, 55); };
+const splatSnd  = () => { noiseBurst(0.12, 0.12, 600); tone(190, 0, 0.12, 'sine', 0.08, 70); };
+const popSnd    = () => { [659.25, 880, 1318.5].forEach((f,i)=> tone(f, i*0.07, 0.4, 'triangle', 0.13)); };
+const fallSnd   = () => { noiseBurst(0.7, 0.26, 500); [392, 330, 262, 196].forEach((f,i)=> tone(f, i*0.13, 0.5, 'sawtooth', 0.07)); };
+const winJingle = () => { [523.25, 659.25, 783.99, 1046.5].forEach((f,i)=> tone(f, i*0.1, 0.7, 'triangle', 0.15)); };
+const loseJingle= () => { [392, 349.23, 311.13, 261.63].forEach((f,i)=> tone(f, i*0.14, 0.7, 'triangle', 0.13)); };
+
+// ---------- world ----------
+const VIEW_W = 34;                       // metres across the screen
+const GRAV = 14;                         // gamey gravity
+const BS = 1.1;                          // snow-block size (m)
+const FORT_COLS = [4,5,6,6,5,4];         // column heights — 30 blocks per fort
+const FORT_TOTAL = FORT_COLS.reduce((s,h)=>s+h,0);
+const FALL_AT = 6;                       // fort falls at <= 20% standing
+const KID_CELLS = [[1,2],[2,3],[4,1]];    // [col,row] hiding spots in each fort
+const CAT_X = 8.6;                       // catapult distance from centre
+const MOUND_HW = 3.6, MOUND_H = 2.3;
+function moundH(x){ return Math.abs(x) < MOUND_HW ? MOUND_H * (0.5 + 0.5*Math.cos(Math.PI * x / MOUND_HW)) : 0; }
+function groundH(x){ return moundH(x); } // valley floor is y=0, mound rises above it
+
+function buildFort(side){                // side: -1 = yours (left), +1 = theirs (right)
+  const x0 = side < 0 ? -16.8 : 10.2;    // left edge of the fort footprint
+  const cols = [];
+  for (let c = 0; c < 6; c++){
+    const col = [];
+    for (let r = 0; r < FORT_COLS[c]; r++){
+      const kid = KID_CELLS.some(([kc,kr]) => kc === c && kr === r);
+      col.push({ col: c, row: r, alive: true, kid, settle: 0, tint: (c*7 + r*13) % 3 });
+    }
+    cols.push(col);
+  }
+  return { side, x0, cols, alive: FORT_TOTAL, falling: false, fallen: false, flagTilt: 0, cascadeT: 0 };
+}
+function blockX(fort, col){ return fort.x0 + (col + 0.5) * BS; }
+function fortPct(fort){ return Math.round(fort.alive / FORT_TOTAL * 100); }
+
+const game = {
+  t: 0, state: 'title',                  // title | play | over
+  round: 1, roundsWon: 0, score: 0,
+  blocksSmashed: 0, kidsPopped: 0,
+  wind: 0, windPeek: 0,
+  roundEndT: 0, endResult: null,         // 'win' | 'lose' once a fort falls
+  shake: 0
+};
+let myFort, theirFort;
+const aim = { angle: 45, power: 0.6 };   // degrees, 0..1
+const P_MIN = 8, P_MAX = 20.5;
+function aimSpeed(){ return P_MIN + aim.power * (P_MAX - P_MIN); }
+
+const cats = {
+  me:   { x: -CAT_X, dir: 1,  pivotY: 1.05, armSwing: 0, loaded: true, reloadT: 0, shots: 0, hop: 0 },
+  them: { x:  CAT_X, dir: -1, pivotY: 1.05, armSwing: 0, loaded: true, reloadT: 0, shots: 0, hop: 0, fireT: 4 }
+};
+function launchPoint(cat){
+  const a = aimFor(cat) * Math.PI/180;
+  return { x: cat.x + cat.dir * Math.cos(a) * 1.5, y: cat.pivotY + Math.sin(a) * 1.5 };
+}
+function aimFor(cat){ return cat === cats.me ? aim.angle : (cat.aiAngle || 50); }
+
+const balls = [];                        // {x,y,vx,vy,r,big,from,t}
+const debris = [];                       // tumbling block chunks
+const parts = [], popups = [];           // particles & floating text
+const kidsOut = [];                      // popped-out kids {x,y,side,t,coat,hat}
+function burst(x, y, n, col, spd){
+  for (let i=0;i<n;i++){ const a = rng()*Math.PI*2, s = (0.4+rng()*0.6)*(spd||2.4);
+    parts.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s + 0.8, life: 0.7+rng()*0.5, col: col||'#ffffff', r: 0.05+rng()*0.09 }); }
+}
+function popup(x, y, text, col, big){ popups.push({ x, y, text, col: col||'#fff', t: 0, big: !!big }); }
+
+function rollWind(){
+  const s = rng() < 0.5 ? -1 : 1;
+  game.wind = s * (0.15 + 0.85 * rng());
+}
+function resetMatch(){
+  game.round = 1; game.roundsWon = 0; game.score = 0;
+  game.blocksSmashed = 0; game.kidsPopped = 0;
+  resetRound();
+}
+function resetRound(){
+  myFort = buildFort(-1); theirFort = buildFort(1);
+  balls.length = 0; debris.length = 0; kidsOut.length = 0;
+  cats.me.loaded = true; cats.me.reloadT = 0; cats.me.shots = 0; cats.me.armSwing = 0;
+  cats.them.loaded = true; cats.them.reloadT = 0; cats.them.shots = 0; cats.them.armSwing = 0;
+  cats.them.fireT = 3.6 + rng() * 1.2;
+  game.endResult = null; game.roundEndT = 0;
+  rollWind();
+}
+
+// ---------- input: gptouch stick + A/B buttons + keyboard ----------
+const tc = new TouchController({ buttons: [ { id:'a', label:'FIRE', size:92 }, { id:'b', label:'WIND', size:68 } ], zIndex: 1100 });
+const keys = {};
+addEventListener('keydown', e => {
+  keys[e.key.toLowerCase()] = true;
+  if (e.key.startsWith('Arrow')) e.preventDefault();
+  if (e.key === ' ' && !e.repeat){ e.preventDefault(); tryLaunch(); }
+  if ((e.key.toLowerCase() === 'b' || e.key === 'Enter') && !e.repeat) game.windPeek = 2;
+});
+addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+cv.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse' && game.state === 'play') tryLaunch(); });
+let stickIn = { x: 0, y: 0 };
+function pollTouch(){
+  const ti = tc.getInput();
+  stickIn = ti || { x: 0, y: 0 };
+  if (ti && ti.aPressed) tryLaunch();
+  if (ti && ti.bPressed) game.windPeek = 2;
+}
+
+// ---------- launching ----------
+function fireBall(cat, angleDeg, speed, big){
+  const a = angleDeg * Math.PI/180;
+  const lp = { x: cat.x + cat.dir * Math.cos(a) * 1.5, y: cat.pivotY + Math.sin(a) * 1.5 };
+  balls.push({ x: lp.x, y: lp.y, vx: cat.dir * Math.cos(a) * speed, vy: Math.sin(a) * speed,
+    r: big ? 0.62 : 0.42, big: !!big, from: cat === cats.me ? 'me' : 'them', t: 0 });
+  cat.armSwing = 1; cat.hop = 1; cat.loaded = false; cat.shots++;
+  launchSnd();
+}
+function tryLaunch(){
+  if (game.state !== 'play' || game.endResult) return;
+  const cat = cats.me;
+  if (!cat.loaded || balls.some(bl => bl.from === 'me')) return;
+  const big = (cat.shots % 3 === 2);
+  fireBall(cat, aim.angle, aimSpeed(), big);
+  if (big) popup(cat.x, 3.4, 'BIG BALL!', '#ffd98a', true);
+  rollWind();   // the gust shifts after every shot you take
+}
+
+// ---------- block destruction ----------
+function destroyBlock(fort, blk, byPlayer, quiet){
+  if (!blk.alive) return;
+  blk.alive = false; fort.alive--;
+  const x = blockX(fort, blk.col), y = (blk.row + 0.5) * BS;
+  debris.push({ x, y, vx: (rng()-0.5)*1.6, vy: 1 + rng()*1.6, rot: 0, vr: (rng()-0.5)*7, life: 1.5, size: BS*0.92 });
+  burst(x, y, 12, '#ffffff', 2.6);
+  if (!quiet){ breakSnd(); if (byPlayer){ game.score += 25; game.blocksSmashed++; } }
+  // blocks above in this column settle down one cell
+  for (const other of fort.cols[blk.col]) if (other.alive && other.row > blk.row){ other.row--; other.settle = Math.min(1, other.settle + 1); }
+  // a kid was hiding behind that block — POP!
+  if (blk.kid){
+    kidsOut.push({ x, y: y + 0.4, side: fort.side, t: 0,
+      coat: fort.side < 0 ? PAL.charCoat : PAL.rivalCoat, hat: fort.side < 0 ? PAL.charHat : PAL.rivalHat });
+    popSnd();
+    if (fort.side > 0 && byPlayer){ game.score += 150; game.kidsPopped++; popup(x, y + 1.6, 'KID POPPED! +150', '#ffd98a', true); }
+    else popup(x, y + 1.6, 'A KID POPS OUT!', '#fff', true);
+  }
+  // fort falling?
+  if (fort.alive <= FALL_AT && !fort.falling && !game.endResult){
+    fort.falling = true; fort.cascadeT = 0;
+    game.endResult = fort.side > 0 ? 'win' : 'lose';
+    game.roundEndT = 1.7;
+    fallSnd(); game.shake = 9;
+    popup(0, 9.5, fort.side > 0 ? 'THEIR FORT IS FALLING!' : 'YOUR FORT IS FALLING!', '#ffd98a', true);
+    toast(fort.side > 0 ? '🏰 THEIR FORT FALLS!' : '🏰 YOUR FORT FALLS!', 2000);
+  }
+}
+function ballHitsBlock(ball, fort){
+  for (const col of fort.cols) for (const blk of col){
+    if (!blk.alive) continue;
+    const bx = blockX(fort, blk.col), by = (blk.row + 0.5) * BS - blk.settle * BS;
+    const cx = clamp(ball.x, bx - BS/2, bx + BS/2), cy = clamp(ball.y, by - BS/2, by + BS/2);
+    if ((ball.x-cx)*(ball.x-cx) + (ball.y-cy)*(ball.y-cy) < ball.r * ball.r) return blk;
+  }
+  return null;
+}
+function resolveBallHit(ball, fort, blk){
+  const byPlayer = ball.from === 'me';
+  destroyBlock(fort, blk, byPlayer);
+  if (ball.big){   // the BIG ball smashes one more: the block behind, else below
+    const behind = fort.cols[blk.col + (ball.vx > 0 ? 1 : -1)];
+    let extra = behind ? behind.find(o => o.alive && o.row === blk.row) : null;
+    if (!extra) extra = fort.cols[blk.col].find(o => o.alive && o.row === blk.row - 1) || null;
+    if (extra) destroyBlock(fort, extra, byPlayer);
+  }
+  burst(ball.x, ball.y, 16, '#ffffff', 3.2);
+  game.shake = Math.max(game.shake, ball.big ? 6 : 3.5);
+}
+
+// ---------- rival AI ----------
+function rivalThink(dt){
+  const cat = cats.them;
+  if (!cat.loaded || game.endResult) return;
+  cat.fireT -= dt;
+  if (cat.fireT > 0) return;
+  // pick a standing block of YOUR fort, weighted to the tall columns
+  const targets = [];
+  for (const col of myFort.cols) for (const blk of col) if (blk.alive) targets.push(blk);
+  if (!targets.length) return;
+  const tgt = targets[(rng() * targets.length) | 0];
+  const tx = blockX(myFort, tgt.col), ty = (tgt.row + 0.5) * BS;
+  const R = Math.abs(tx - cat.x), h = ty - (cat.pivotY + 1.2);
+  const errV = [0.095, 0.065, 0.045][Math.min(2, game.round - 1)];
+  const errA = [4.2, 3.0, 2.0][Math.min(2, game.round - 1)];
+  let ang = 44 + rng() * 16, ok = false, spd = 16;
+  for (let tries = 0; tries < 8 && !ok; tries++){
+    const th = ang * Math.PI/180, denom = 2 * Math.cos(th) * Math.cos(th) * (R * Math.tan(th) - h);
+    if (denom > 1){ spd = Math.sqrt(GRAV * R * R / denom); ok = spd > 6 && spd < 26; }
+    if (!ok) ang = 44 + rng() * 16;
+  }
+  if (!ok) return;   // no solution — think again next frame
+  spd *= 1 + (rng() - 0.5) * 2 * errV;
+  ang += (rng() - 0.5) * 2 * errA;
+  cat.aiAngle = ang;
+  const big = (cat.shots % 4 === 3);
+  fireBall(cat, ang, spd, big);
+  cat.fireT = [5.4, 4.6, 3.9][Math.min(2, game.round - 1)] * (0.8 + rng() * 0.45);
+}
+
+// ---------- update ----------
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(text, ms){
+  toastEl.textContent = text; toastEl.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=> toastEl.style.opacity = 0, ms||1600);
+}
+function update(dt){
+  game.t += dt;
+  if (game.windPeek > 0) game.windPeek -= dt;
+  game.shake = Math.max(0, game.shake - dt * 26);
+  // particles / popups / debris always drift
+  for (let i=parts.length-1;i>=0;i--){ const p = parts[i]; p.life -= dt; if (p.life<=0){ parts.splice(i,1); continue; } p.x += p.vx*dt; p.y += p.vy*dt; p.vy -= 2.2*dt; }
+  for (let i=popups.length-1;i>=0;i--){ const p = popups[i]; p.t += dt; p.y += dt*0.8; if (p.t > 1.6) popups.splice(i,1); }
+  for (let i=debris.length-1;i>=0;i--){ const d = debris[i]; d.life -= dt; if (d.life<=0){ debris.splice(i,1); continue; }
+    d.x += d.vx*dt; d.y += d.vy*dt; d.vy -= GRAV*0.8*dt; d.rot += d.vr*dt;
+    const gy = groundH(d.x) + d.size*0.3; if (d.y < gy){ d.y = gy; d.vy *= -0.3; d.vx *= 0.7; d.vr *= 0.5; } }
+  for (let i=kidsOut.length-1;i>=0;i--){ const k = kidsOut[i]; k.t += dt;
+    if (k.t > 2.1){ k.x += k.side * 3.2 * dt; if (Math.abs(k.x) > 19) kidsOut.splice(i,1); } }
+  for (const fort of [myFort, theirFort]) for (const col of fort.cols) for (const blk of col)
+    if (blk.settle > 0) blk.settle = Math.max(0, blk.settle - dt * 3.2);
+  for (const cat of [cats.me, cats.them]){
+    cat.armSwing = Math.max(0, cat.armSwing - dt * 5);
+    cat.hop = Math.max(0, cat.hop - dt * 2.4);
+    if (!cat.loaded && !balls.some(bl => bl.from === (cat === cats.me ? 'me' : 'them'))){
+      cat.reloadT += dt; if (cat.reloadT > 0.85){ cat.loaded = true; cat.reloadT = 0; }
+    } else if (!cat.loaded) cat.reloadT = 0;
+  }
+  if (game.state !== 'play') return;
+
+  // --- aim from stick + keys ---
+  let ax = stickIn.x, ay = stickIn.y;
+  if (keys['arrowleft']) ax -= 1; if (keys['arrowright']) ax += 1;
+  if (keys['arrowup']) ay -= 1; if (keys['arrowdown']) ay += 1;
+  if (keys['a']) ax -= 1; if (keys['d']) ax += 1;
+  if (keys['w']) ay -= 1; if (keys['s']) ay += 1;
+  aim.power = clamp(aim.power + ax * dt * 0.55, 0, 1);
+  aim.angle = clamp(aim.angle - ay * dt * 52, 18, 78);
+
+  // --- rival ---
+  rivalThink(dt);
+
+  // --- fort-fall cascades ---
+  for (const fort of [myFort, theirFort]){
+    if (!fort.falling || fort.fallen) continue;
+    fort.cascadeT -= dt; fort.flagTilt = Math.min(1.4, fort.flagTilt + dt * 1.1);
+    if (fort.cascadeT <= 0){
+      fort.cascadeT = 0.09;
+      const standing = []; for (const col of fort.cols) for (const blk of col) if (blk.alive) standing.push(blk);
+      if (standing.length) destroyBlock(fort, standing[(rng()*standing.length)|0], false, true);
+      else fort.fallen = true;
+    }
+  }
+
+  // --- balls ---
+  for (let i=balls.length-1;i>=0;i--){
+    const bl = balls[i]; bl.t += dt;
+    let dead = false;
+    const steps = 3, sdt = dt / steps;
+    for (let s = 0; s < steps && !dead; s++){
+      bl.vx += game.wind * 3.4 * sdt;
+      bl.vy -= GRAV * sdt;
+      bl.x += bl.vx * sdt; bl.y += bl.vy * sdt;
+      for (const fort of [theirFort, myFort]){
+        const hit = ballHitsBlock(bl, fort);
+        if (hit){ resolveBallHit(bl, fort, hit); dead = true; break; }
+      }
+      if (dead) break;
+      if (bl.y - bl.r <= groundH(bl.x)){
+        burst(bl.x, groundH(bl.x) + 0.3, 12, '#ffffff', 2.2); splatSnd(); dead = true;
+      }
+      if (Math.abs(bl.x) > 21 || bl.t > 7) dead = true;
+    }
+    if (Math.random() < 0.75) parts.push({ x: bl.x, y: bl.y, vx: (rng()-0.5)*0.3, vy: (rng()-0.5)*0.3, life: 0.35, col: bl.from === 'me' ? '#ffffff' : '#bcd4ff', r: 0.05 });
+    if (dead) balls.splice(i, 1);
+  }
+
+  // --- round / match end ---
+  if (game.endResult){
+    game.roundEndT -= dt;
+    if (game.roundEndT <= 0){
+      if (game.endResult === 'win'){
+        game.roundsWon++;
+        game.score += 500 + fortPct(myFort) * 5;
+        if (game.roundsWon >= 3){ endMatch(true); }
+        else {
+          toast('🏆 ROUND ' + game.round + ' WON! +' + (500 + fortPct(myFort) * 5), 2200);
+          game.round++; resetRound();
+          setTimeout(()=> toast('ROUND ' + game.round + ' — FASTER FIRE!', 1800), 400);
+        }
+      } else endMatch(false);
+      game.endResult = null;
+    }
+  }
+}
+function endMatch(won){
+  game.state = 'over';
+  document.getElementById('endTitle').textContent = won ? '🏆 VALLEY CHAMPION!' : '💥 YOUR FORT FELL!';
+  document.getElementById('endSub').textContent = won ? 'YOU TOPPLED 3 FORTS' : 'THE VALLEY GOES TO THE BLUE COATS — THIS TIME';
+  document.getElementById('endScore').textContent = game.score;
+  document.getElementById('endBlocks').textContent = game.blocksSmashed;
+  document.getElementById('endKids').textContent = game.kidsPopped;
+  document.getElementById('endCard').style.display = 'block';
+  if (won) winJingle(); else loseJingle();
+}
+document.getElementById('startBtn').addEventListener('click', () => {
+  audioInit(); resetMatch(); game.state = 'play';
+  document.getElementById('titleCard').style.display = 'none';
+  toast('🏰 ROUND 1 — FIRE AWAY!', 2000);
+});
+document.getElementById('againBtn').addEventListener('click', () => {
+  audioInit(); resetMatch(); game.state = 'play';
+  document.getElementById('endCard').style.display = 'none';
+  toast('🏰 ROUND 1 — FIRE AWAY!', 2000);
+});
+resetMatch();
+game.state = 'title';
+
+// ---------- rendering ----------
+const flakes = [];
+for (let i=0;i<80;i++) flakes.push({ x: Math.random(), y: Math.random(), s: 0.3+Math.random()*0.8, o: Math.random()*7 });
+function drawKidFigure(x, y, ppm, coat, hat, hopT, scaleMul){
+  const s = ppm * 0.95 * (scaleMul || 1);
+  const bob = hopT > 0 ? Math.abs(Math.sin(hopT * 9)) * s * 0.22 : 0;
+  b.save(); b.translate(x, y - bob);
+  b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(0, 1, s*0.3, s*0.11, 0, 0, 7); b.fill();
+  b.fillStyle = '#3c3f66'; b.fillRect(-s*0.15, -s*0.25, s*0.12, s*0.25); b.fillRect(s*0.04, -s*0.25, s*0.12, s*0.25);
+  b.fillStyle = coat; b.fillRect(-s*0.23, -s*0.70, s*0.46, s*0.48);
+  b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -s*0.84, s*0.15, 0, 7); b.fill();
+  b.fillStyle = hat; b.fillRect(-s*0.16, -s*1.03, s*0.32, s*0.12);
+  b.fillStyle = '#fff'; b.beginPath(); b.arc(0, -s*1.06, s*0.055, 0, 7); b.fill();
+  b.restore();
+}
+function render(){
+  const ppm = BW / VIEW_W;
+  const W2 = (wx) => wx * ppm + BW / 2;
+  const H2 = (wy) => BH * 0.70 - wy * ppm;
+  b.save();
+  if (game.shake > 0.3) b.translate(Math.round((rng()-0.5) * game.shake), Math.round((rng()-0.5) * game.shake * 0.7));
+  // ground first: the whole buffer is dithered snow tile (Big Snowman's way),
+  // then the sky is painted over the top of it down to the ground line.
+  b.fillStyle = b.createPattern(tile, 'repeat');
+  b.fillRect(0, 0, BW, BH);
+  // sky
+  const sky = b.createLinearGradient(0, 0, 0, H2(0));
+  sky.addColorStop(0, '#8288c0'); sky.addColorStop(0.75, '#a3a8d8'); sky.addColorStop(1, PAL.snowA);
+  b.fillStyle = sky; b.fillRect(0, 0, BW, H2(0) + 1);
+  // moon + glow
+  b.save(); b.globalCompositeOperation = 'lighter';
+  const mg = b.createRadialGradient(W2(12.5), H2(24), 1, W2(12.5), H2(24), 9 * ppm);
+  mg.addColorStop(0, 'rgba(255,244,200,0.30)'); mg.addColorStop(1, 'rgba(255,244,200,0)');
+  b.fillStyle = mg; b.beginPath(); b.arc(W2(12.5), H2(24), 9 * ppm, 0, 7); b.fill(); b.restore();
+  b.fillStyle = '#fdf6d8'; b.beginPath(); b.arc(W2(12.5), H2(24), 1.5 * ppm, 0, 7); b.fill();
+  b.fillStyle = 'rgba(210,205,180,0.5)'; b.beginPath(); b.arc(W2(12.1), H2(24.4), 0.32 * ppm, 0, 7); b.fill();
+  // clouds
+  b.fillStyle = 'rgba(240,242,255,0.35)';
+  for (let i = 0; i < 4; i++){
+    const cx = ((i * 173 + game.t * (2 + i)) % (BW + 90)) - 45, cy = BH * (0.10 + i * 0.07);
+    b.beginPath(); b.ellipse(cx, cy, 16 + i * 4, 3.2, 0, 0, 7); b.ellipse(cx + 10, cy + 1.5, 11, 2.4, 0, 0, 7); b.fill();
+  }
+  // distant ridge + pine silhouettes
+  b.fillStyle = 'rgba(207,210,239,0.8)';
+  b.beginPath(); b.moveTo(-12, H2(0));
+  for (let x = -20; x <= 20; x += 2) b.lineTo(W2(x), H2(1.1 + Math.sin(x * 0.55) * 0.8 + Math.sin(x * 0.23) * 0.5));
+  b.lineTo(BW + 12, H2(0)); b.closePath(); b.fill();
+  b.globalAlpha = 0.55;
+  for (let i = 0; i < 9; i++){
+    const px = -19 + i * 4.7 + Math.sin(i * 7.3) * 0.8, pw = 1.5 * ppm;
+    b.drawImage(SPR.pineS, W2(px) - pw/2, H2(0.9 + Math.sin(px * 0.55) * 0.8) - pw * 1.25, pw, pw * 1.25);
+  }
+  b.globalAlpha = 1;
+  // bright drift line along the top of the snowfield
+  b.fillStyle = PAL.drift; b.fillRect(0, H2(0) - 1, BW, 2);
+  // drifts along the valley floor
+  b.fillStyle = PAL.drift; b.globalAlpha = 0.5;
+  for (let i = 0; i < 7; i++){ const dx = -15 + i * 5.1 + Math.sin(i * 3.7) * 1.2;
+    b.beginPath(); b.ellipse(W2(dx), H2(0) + 1, (1.6 + (i % 3) * 0.7) * ppm, 0.5 * ppm, 0, 0, 7); b.fill(); }
+  b.globalAlpha = 1;
+  // centre mound
+  b.fillStyle = PAL.snowC;
+  b.beginPath(); b.moveTo(W2(-MOUND_HW), H2(0));
+  for (let x = -MOUND_HW; x <= MOUND_HW; x += 0.4) b.lineTo(W2(x), H2(moundH(x)));
+  b.lineTo(W2(MOUND_HW), H2(0)); b.closePath(); b.fill();
+  b.strokeStyle = 'rgba(255,255,255,0.85)'; b.lineWidth = 1.4; b.beginPath();
+  for (let x = -MOUND_HW; x <= MOUND_HW; x += 0.4){ const px = W2(x), py = H2(moundH(x)); x === -MOUND_HW ? b.moveTo(px, py) : b.lineTo(px, py); }
+  b.stroke();
+  // pines flanking the mound (decor, behind the play plane)
+  for (const px of [-5.6, 5.9]){ const pw = 2.6 * ppm; b.drawImage(SPR.pineM, W2(px) - pw/2, H2(0) - pw * 1.25, pw, pw * 1.25); }
+
+  // ---- wind flag on the mound ----
+  const flagBaseY = moundH(0);
+  b.fillStyle = PAL.woodDark; b.fillRect(W2(0) - 0.6, H2(flagBaseY + 3.1), 1.3, 3.1 * ppm);
+  const wob = Math.sin(game.t * (5 + Math.abs(game.wind) * 7)) * 0.14;
+  const fdir = game.wind >= 0 ? 1 : -1, flen = (0.5 + Math.abs(game.wind) * 1.15) * ppm;
+  b.fillStyle = '#ffd23e';
+  b.beginPath();
+  b.moveTo(W2(0), H2(flagBaseY + 3.1));
+  b.lineTo(W2(0) + fdir * flen, H2(flagBaseY + 2.85) + wob * ppm);
+  b.lineTo(W2(0), H2(flagBaseY + 2.55));
+  b.closePath(); b.fill();
+  if (game.windPeek > 0){   // wind-check: drifting snow streaks show the gust
+    b.strokeStyle = 'rgba(255,255,255,0.75)'; b.lineWidth = 1.2;
+    for (let i = 0; i < 10; i++){
+      const sx = ((i * 67 + game.t * 260 * game.wind) % (BW + 60) + BW + 60) % (BW + 60) - 30;
+      const sy = BH * 0.2 + (i % 5) * BH * 0.11 + Math.sin(game.t * 3 + i) * 3;
+      b.beginPath(); b.moveTo(sx, sy); b.lineTo(sx + game.wind * 16, sy + 2); b.stroke();
+    }
+  }
+
+  // ---- forts ----
+  for (const fort of [myFort, theirFort]){
+    for (const col of fort.cols) for (const blk of col){
+      if (!blk.alive) continue;
+      const bx = blockX(fort, blk.col), by = (blk.row + 0.5) * BS - blk.settle * BS;
+      const x0 = W2(bx - BS/2), y0 = H2(by + BS/2), sz = BS * ppm;
+      b.fillStyle = PAL.shadow; b.fillRect(x0 + 1, y0 + sz - 1, sz, 2);
+      b.fillStyle = blk.tint === 1 ? '#e6eaff' : (blk.tint === 2 ? '#f4f6ff' : PAL.blockFace);
+      b.fillRect(x0, y0, sz, sz);
+      b.fillStyle = PAL.blockShade; b.fillRect(x0, y0 + sz * 0.72, sz, sz * 0.28);
+      b.fillStyle = 'rgba(255,255,255,0.9)'; b.fillRect(x0 + 1, y0 + 1, sz * 0.4, 1.2);
+      b.strokeStyle = PAL.blockEdge; b.lineWidth = 1; b.strokeRect(x0 + 0.5, y0 + 0.5, sz - 1, sz - 1);
+      if (blk.kid){ b.fillStyle = 'rgba(60,60,120,0.35)'; b.fillRect(x0 + sz*0.32, y0 + sz*0.3, sz*0.36, sz*0.4); }  // a shadowy shape behind the "window"
+    }
+    // fort flag on the middle column
+    const topBlk = fort.cols[2].filter(o => o.alive).sort((a,c) => c.row - a.row)[0];
+    const fx = blockX(fort, 2), fy = topBlk ? (topBlk.row + 1) * BS : 0;
+    b.save(); b.translate(W2(fx), H2(fy)); b.rotate(fort.flagTilt * fort.side);
+    b.fillStyle = PAL.woodDark; b.fillRect(-0.6, -2.2 * ppm, 1.3, 2.2 * ppm);
+    b.fillStyle = fort.side < 0 ? PAL.charCoat : PAL.rivalCoat;
+    const fw = Math.sin(game.t * 6 + fort.side) * 0.1;
+    b.beginPath(); b.moveTo(0, -2.2 * ppm); b.lineTo(fort.side * -1 * 1.15 * ppm, -1.95 * ppm + fw * ppm); b.lineTo(0, -1.7 * ppm); b.closePath(); b.fill();
+    b.restore();
+  }
+
+  // ---- catapults + operators ----
+  for (const cat of [cats.me, cats.them]){
+    const cx = W2(cat.x), gy = H2(0);
+    b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(cx, gy + 1, 1.5 * ppm, 0.4 * ppm, 0, 0, 7); b.fill();
+    b.fillStyle = '#2e2a3e';
+    b.beginPath(); b.arc(cx - 0.55 * ppm, gy - 0.3 * ppm, 0.3 * ppm, 0, 7); b.fill();
+    b.beginPath(); b.arc(cx + 0.55 * ppm, gy - 0.3 * ppm, 0.3 * ppm, 0, 7); b.fill();
+    b.fillStyle = PAL.wood; b.fillRect(cx - 0.95 * ppm, gy - 0.95 * ppm, 1.9 * ppm, 0.34 * ppm);
+    b.fillStyle = PAL.woodDark; b.fillRect(cx - 0.8 * ppm, gy - 0.62 * ppm, 0.22 * ppm, 0.62 * ppm); b.fillRect(cx + 0.58 * ppm, gy - 0.62 * ppm, 0.22 * ppm, 0.62 * ppm);
+    const ang = (aimFor(cat) + cat.armSwing * 38) * Math.PI / 180;
+    const tipX = cx + cat.dir * Math.cos(ang) * 1.5 * ppm, tipY = H2(cat.pivotY) - Math.sin(ang) * 1.5 * ppm;
+    b.strokeStyle = PAL.wood; b.lineWidth = Math.max(1.4, 0.16 * ppm);
+    b.beginPath(); b.moveTo(cx, H2(cat.pivotY)); b.lineTo(tipX, tipY); b.stroke();
+    b.fillStyle = PAL.woodDark; b.beginPath(); b.arc(tipX, tipY, 0.16 * ppm, 0, 7); b.fill();
+    if (cat.loaded && game.state === 'play' && !game.endResult){
+      const br = ((cat === cats.me ? (cats.me.shots % 3 === 2) : (cats.them.shots % 4 === 3)) ? 0.62 : 0.42) * ppm;
+      b.fillStyle = '#f4f6ff'; b.beginPath(); b.arc(tipX, tipY - br * 0.7, br, 0, 7); b.fill();
+      b.fillStyle = 'rgba(158,166,216,0.5)'; b.beginPath(); b.arc(tipX + br*0.25, tipY - br*0.3, br*0.62, 0, 7); b.fill();
+    }
+    drawKidFigure(cx - cat.dir * 1.65 * ppm, gy, ppm, cat === cats.me ? PAL.charCoat : PAL.rivalCoat, cat === cats.me ? PAL.charHat : PAL.rivalHat, cat.hop, 0.95);
+  }
+
+  // ---- popped kids ----
+  for (const k of kidsOut){
+    const hop = k.t < 2.1 ? k.t + 2 : 0;
+    drawKidFigure(W2(k.x), H2(groundH(k.x)), ppm, k.coat, k.hat, hop, 1.05);
+    if (k.t < 0.9){ b.fillStyle = '#fff'; b.font = 'bold ' + Math.max(6, ppm * 1.5) + 'px monospace'; b.textAlign = 'center';
+      b.fillText('!', W2(k.x), H2(groundH(k.x)) - ppm * 1.5 - Math.sin(k.t * 20) * 1.5); }
+  }
+
+  // ---- trajectory preview (yours) ----
+  if (game.state === 'play' && cats.me.loaded && !balls.some(bl => bl.from === 'me') && !game.endResult){
+    const drawArc = (withWind, col, alpha) => {
+      const a = aim.angle * Math.PI/180, spd = aimSpeed();
+      let x = cats.me.x + Math.cos(a) * 1.5, y = cats.me.pivotY + Math.sin(a) * 1.5;
+      let vx = Math.cos(a) * spd, vy = Math.sin(a) * spd;
+      const dt = 0.07;
+      b.fillStyle = col; b.globalAlpha = alpha;
+      for (let i = 0; i < 36; i++){
+        if (withWind) vx += game.wind * 3.4 * dt;
+        vy -= GRAV * dt; x += vx * dt; y += vy * dt;
+        if (y <= groundH(x) + 0.2 || Math.abs(x) > 20) break;
+        if (i % 2 === 0) b.fillRect(W2(x) - 1, H2(y) - 1, 2.2, 2.2);
+      }
+      b.globalAlpha = 1;
+    };
+    drawArc(false, '#ffffff', 0.85);
+    if (game.windPeek > 0) drawArc(true, '#ffd23e', 0.95);
+  }
+
+  // ---- balls ----
+  for (const bl of balls){
+    b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(W2(bl.x), H2(groundH(bl.x)) + 1, bl.r * ppm * 0.95, bl.r * ppm * 0.32, 0, 0, 7); b.fill();
+    const r = bl.r * ppm;
+    b.fillStyle = '#f4f6ff'; b.beginPath(); b.arc(W2(bl.x), H2(bl.y), r, 0, 7); b.fill();
+    b.save(); b.beginPath(); b.arc(W2(bl.x), H2(bl.y), r, 0, 7); b.clip();
+    b.fillStyle = 'rgba(158,166,216,0.55)'; b.beginPath(); b.ellipse(W2(bl.x), H2(bl.y) + r * 0.75, r * 1.05, r * 0.5, 0, 0, 7); b.fill();
+    b.fillStyle = 'rgba(255,255,255,0.95)'; b.fillRect(W2(bl.x) - r * 0.42, H2(bl.y) - r * 0.62, Math.max(1.4, r * 0.3), Math.max(1.2, r * 0.2));
+    b.restore();
+    if (bl.big){ b.strokeStyle = 'rgba(255,210,62,0.8)'; b.lineWidth = 1.2; b.beginPath(); b.arc(W2(bl.x), H2(bl.y), r + 1.6, 0, 7); b.stroke(); }
+  }
+  // ---- debris / particles / popups ----
+  for (const d of debris){
+    b.save(); b.translate(W2(d.x), H2(d.y)); b.rotate(d.rot); b.globalAlpha = clamp(d.life, 0, 1);
+    const sz = d.size * ppm; b.fillStyle = PAL.blockFace; b.fillRect(-sz/2, -sz/2, sz, sz);
+    b.fillStyle = PAL.blockShade; b.fillRect(-sz/2, sz*0.2, sz, sz*0.3); b.restore();
+  }
+  b.globalAlpha = 1;
+  for (const p of parts){ b.globalAlpha = clamp(p.life * 1.6, 0, 1); b.fillStyle = p.col; b.fillRect(W2(p.x) - p.r * ppm/2, H2(p.y) - p.r * ppm/2, Math.max(1, p.r * ppm), Math.max(1, p.r * ppm)); }
+  b.globalAlpha = 1;
+  b.textAlign = 'center';
+  for (const p of popups){
+    b.globalAlpha = clamp(1.6 - p.t, 0, 1);
+    b.font = 'bold ' + (p.big ? 8 : 6) + 'px monospace';
+    b.fillStyle = '#3a3f78'; b.fillText(p.text, W2(p.x) + 1, H2(p.y) + 1);
+    b.fillStyle = p.col; b.fillText(p.text, W2(p.x), H2(p.y));
+  }
+  b.globalAlpha = 1;
+  // falling snow
+  b.fillStyle = 'rgba(255,255,255,0.9)';
+  for (const f of flakes){
+    f.y += f.s * 0.0016; f.x += Math.sin(game.t * 0.7 + f.o) * 0.0006 + game.wind * 0.0011;
+    if (f.y > 1) { f.y = 0; f.x = Math.random(); }
+    if (f.x > 1) f.x = 0; if (f.x < 0) f.x = 1;
+    b.globalAlpha = 0.35 + f.s * 0.5;
+    b.fillRect(f.x * BW, f.y * BH, f.s > 0.75 ? 2 : 1, f.s > 0.75 ? 2 : 1);
+  }
+  b.globalAlpha = 1;
+  b.restore();
+  // blit, chunky
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, VW, VH);
+  ctx.drawImage(buf, 0, 0, VW, VH);
+}
+
+// ---------- HUD ----------
+const hudThem = document.getElementById('hudThem'), hudUs = document.getElementById('hudUs'), hudWind = document.getElementById('hudWind');
+const meterLabel = document.getElementById('meterLabel'), meterBar = document.getElementById('meterBar');
+const hintEl = document.getElementById('hint');
+let hintClock = 0;
+function windText(){
+  const s = Math.round(Math.abs(game.wind) * 9);
+  if (s === 0) return '· calm ·';
+  return (game.wind > 0 ? '⇢ ' : '⇤ ') + s;
+}
+function updateHUD(){
+  const tp = fortPct(theirFort), up = fortPct(myFort);
+  hudThem.textContent = tp + '%'; hudThem.style.color = tp <= 33 ? '#ff9d8a' : '';
+  hudUs.textContent = up + '%'; hudUs.style.color = up <= 33 ? '#ff9d8a' : '';
+  hudWind.textContent = windText();
+  const flying = balls.some(bl => bl.from === 'me');
+  const nextBig = cats.me.loaded && (cats.me.shots % 3 === 2);
+  if (game.state === 'title') meterLabel.textContent = 'SNOW FORT SIEGE — TAP START!';
+  else if (game.endResult) meterLabel.textContent = '🏰 FORT FALLING…';
+  else if (flying) meterLabel.textContent = 'FLYING…';
+  else if (!cats.me.loaded) meterLabel.textContent = 'RELOADING…';
+  else meterLabel.textContent = 'ANGLE ' + Math.round(aim.angle) + '° · POWER ' + Math.round(aim.power * 100) + '%' + (nextBig ? ' · ⭐ BIG BALL!' : '');
+  meterBar.style.width = (aim.power * 100) + '%';
+  meterBar.style.background = nextBig ? 'linear-gradient(90deg,#ffd23e,#fff3c4)' : 'linear-gradient(90deg,#aee3ff,#fff)';
+  hintEl.style.opacity = hintClock > 16 ? 0 : 0.9;
+}
+
+// ---------- main loop ----------
+let lastTs = 0;
+function frame(ts){
+  const dt = clamp((ts - lastTs)/1000 || 0.016, 0.001, 0.033);
+  lastTs = ts;
+  pollTouch();
+  if (game.state === 'play') hintClock += dt;
+  update(dt); render(); updateHUD();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+// ---------- debug / QA hook ----------
+window.__SIEGE__ = {
+  game, aim, cats, balls,
+  forts(){ return { mine: myFort.alive, theirs: theirFort.alive, myFalling: myFort.falling, theirFalling: theirFort.falling }; },
+  state(){ return { state: game.state, round: game.round, roundsWon: game.roundsWon, score: game.score,
+    blocksSmashed: game.blocksSmashed, kidsPopped: game.kidsPopped, wind: +game.wind.toFixed(2),
+    angle: Math.round(aim.angle), power: +aim.power.toFixed(2), loaded: cats.me.loaded,
+    ballsFlying: balls.length, kidsOut: kidsOut.length, endResult: game.endResult }; },
+  setAim(a, p){ aim.angle = clamp(a, 18, 78); aim.power = clamp(p, 0, 1); },
+  launch(){ tryLaunch(); },
+  start(){ document.getElementById('startBtn').click(); }
+};
+</script>
+</body>
+</html>
