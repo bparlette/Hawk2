@@ -1,0 +1,1406 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>Mammoth Crossing — Freeze · Kick · Cross</title>
+<style>
+  :root {
+    --panel: rgba(10, 24, 48, 0.82);
+    --accent: #7ceeff;
+    --gold: #ffd84d;
+    --text: #eef6ff;
+  }
+  * { box-sizing: border-box; user-select: none; -webkit-user-select: none; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0;
+    width: 100%; height: 100%;
+    position: fixed; inset: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    background: #04122e;
+    color: var(--text);
+    font-family: 'Trebuchet MS', 'Segoe UI', Verdana, sans-serif;
+  }
+  #backdrop {
+    position: fixed; inset: 0; z-index: 0;
+    background:
+      radial-gradient(ellipse 90% 30% at 50% -4%, rgba(64, 255, 190, 0.28), rgba(64,255,190,0) 60%),
+      radial-gradient(ellipse 70% 26% at 30% 0%, rgba(150, 110, 255, 0.20), rgba(150,110,255,0) 60%),
+      radial-gradient(ellipse 80% 30% at 50% 108%, rgba(255, 170, 60, 0.16), rgba(255,170,60,0) 60%),
+      linear-gradient(180deg, #0a2a5e 0%, #061a3d 48%, #04122e 100%);
+  }
+  #stageWrap { position: fixed; inset: 0; z-index: 1; }
+  canvas#gameCanvas { display: block; background: #0a2a5e; }
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 1250;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 4px 8px;
+    padding: calc(6px + env(safe-area-inset-top)) 10px 12px;
+    background: linear-gradient(180deg, rgba(4,12,30,0.88), rgba(4,12,30,0.45) 75%, rgba(4,12,30,0));
+    pointer-events: none;
+  }
+  #hud .brand {
+    font-weight: 900; letter-spacing: 1px; font-size: 14px;
+    color: var(--accent); text-shadow: 2px 2px 0 #07122b;
+    white-space: nowrap;
+  }
+  .hud-stats { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 12px; font-weight: 700; }
+  .stat {
+    display: flex; align-items: center; gap: 4px;
+    background: var(--panel); border: 1px solid rgba(124,238,255,0.35);
+    border-radius: 8px; padding: 2px 7px;
+  }
+  .stat-label { color: #8faae0; font-size: 10px; }
+  .stat-val { color: var(--gold); min-width: 18px; }
+  .stat-val.ready { color: #5cff9d; }
+  .toolbar { display: flex; gap: 5px; pointer-events: auto; }
+  button.px-btn {
+    background: rgba(16,38,84,0.92); color: #fff;
+    border: 2px solid rgba(110,180,255,0.7);
+    box-shadow: 0 3px 0 #081226;
+    min-width: 38px; height: 32px; padding: 2px 7px;
+    font-family: inherit; font-size: 13px; font-weight: 700;
+    border-radius: 8px; cursor: pointer;
+  }
+  button.px-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #081226; }
+  button.px-btn.active { background: #1e6080; border-color: var(--accent); }
+  .overlay {
+    position: fixed; inset: 0; z-index: 1300;
+    background:
+      radial-gradient(ellipse 85% 42% at 50% 30%, rgba(64,255,190,0.14), rgba(8,13,30,0) 65%),
+      radial-gradient(ellipse 80% 50% at 50% 42%, rgba(24,60,140,0.5), rgba(8,13,30,0) 72%),
+      rgba(5, 10, 26, 0.84);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    text-align: center; padding: 24px; gap: 14px;
+  }
+  .overlay.hidden { display: none; }
+  .overlay h1 {
+    margin: 0; font-size: clamp(26px, 7.5vw, 46px);
+    color: var(--accent);
+    text-shadow: 3px 3px 0 #123a7a, -2px -2px 0 #0b1536;
+    letter-spacing: 2px;
+  }
+  .overlay p { margin: 0; max-width: 470px; font-size: 14px; line-height: 1.55; color: #d5e6ff; }
+  .overlay p.hints { font-size: 12px; line-height: 1.75; color: #9eb7e8; }
+  .overlay p.hints b { color: var(--gold); }
+  .overlay .primary-btn {
+    background: linear-gradient(180deg, #ffb347 0%, #e07b1e 100%);
+    border: 3px solid #ffe1a8;
+    color: #fff; font-family: inherit; font-weight: 900; font-size: 16px;
+    padding: 12px 26px; border-radius: 10px; cursor: pointer;
+    box-shadow: 0 4px 0 #7a3c08;
+    letter-spacing: 1px;
+  }
+  .overlay .primary-btn:active { transform: translateY(2px); box-shadow: 0 2px 0 #7a3c08; }
+</style>
+</head>
+<body>
+<div id="backdrop"></div>
+
+<div id="hud">
+  <div class="brand">🦣 MAMMOTH CROSSING</div>
+  <div class="hud-stats">
+    <div class="stat"><span class="stat-label">LEVEL</span><span class="stat-val" id="hudLevel">1</span></div>
+    <div class="stat"><span class="stat-label">🧊 BRIDGE</span><span class="stat-val" id="hudBridge">0/5</span></div>
+    <div class="stat"><span class="stat-label">SCORE</span><span class="stat-val" id="hudScore">00000</span></div>
+    <div class="stat"><span class="stat-label">♥</span><span class="stat-val" id="hudLives">3</span></div>
+  </div>
+  <div class="toolbar">
+    <button class="px-btn" id="btnRestart" title="Restart level (R)">↺</button>
+    <button class="px-btn" id="btnPause" title="Pause (P)">⏸</button>
+    <button class="px-btn active" id="btnSound" title="Toggle Sound">🔊</button>
+  </div>
+</div>
+
+<div id="stageWrap">
+  <canvas id="gameCanvas" width="528" height="1152"></canvas>
+</div>
+
+<div class="overlay" id="titleOverlay">
+  <h1>MAMMOTH CROSSING</h1>
+  <p>The mammoths are coming — and they're your bridge. Freeze wild animals with your frost breath, kick the ice blocks into the channel, and link <b>5 or more blocks</b> shore to shore to cross. Mammoths make the longest blocks. Polar bears make small ones — and they charge.</p>
+  <p class="hints">Drag on the left to move · <b>A</b> Freeze Breath · <b>B</b> Kick Block<br>Keyboard: Arrows / WASD · Space freeze · X kick · R restart · P pause<br>Blocks on land thaw — blocks in the water stay. Don't get knocked in!</p>
+  <button class="primary-btn" id="btnStart">▶ START CROSSING</button>
+</div>
+
+<div class="overlay hidden" id="msgOverlay">
+  <h1 id="msgTitle">CROSSING COMPLETE!</h1>
+  <p id="msgSub">You made it across!</p>
+  <button class="primary-btn" id="btnNext">CONTINUE</button>
+</div>
+
+<script type="module">
+  import { TouchController } from './gptouch.js';
+  window.__makeTouch = (opts) => new TouchController(opts);
+</script>
+
+<script>
+(() => {
+  'use strict';
+
+  // ============ World constants (logical grid inherited from Kickle Cubicle) ============
+  const COLS = 11;
+  const ROWS = 24;
+  const TILE = 24;
+  const W = COLS * TILE;   // 264
+  const H = ROWS * TILE;   // 576
+  const SCALE = 2;         // painted rendering: 528x1152 backing store
+  const MIN_BRIDGE_BLOCKS = 5;
+
+  const canvas = document.getElementById('gameCanvas');
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+
+  const hudLevel = document.getElementById('hudLevel');
+  const hudBridge = document.getElementById('hudBridge');
+  const hudScore = document.getElementById('hudScore');
+  const hudLives = document.getElementById('hudLives');
+  const titleOverlay = document.getElementById('titleOverlay');
+  const msgOverlay = document.getElementById('msgOverlay');
+  const msgTitle = document.getElementById('msgTitle');
+  const msgSub = document.getElementById('msgSub');
+  const btnStart = document.getElementById('btnStart');
+  const btnNext = document.getElementById('btnNext');
+  const btnRestart = document.getElementById('btnRestart');
+  const btnPause = document.getElementById('btnPause');
+  const btnSound = document.getElementById('btnSound');
+
+  // ============ Audio (tiny tone synth, pattern inherited from Kickle) ============
+  let audioCtx = null;
+  let sfxOn = true;
+  function initAudio() {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC && !audioCtx) {
+        audioCtx = new AC();
+        const buf = audioCtx.createBuffer(1, 1, 22050);
+        const src = audioCtx.createBufferSource();
+        src.buffer = buf; src.connect(audioCtx.destination); src.start();
+      }
+      if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume();
+    } catch (e) { /* audio is best-effort */ }
+  }
+  function playTone(freq, dur, type = 'square', vol = 0.07, slideTo = null) {
+    if (!sfxOn || !audioCtx) return;
+    const now = audioCtx.currentTime;
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, now + dur);
+    gain.gain.setValueAtTime(vol, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+    osc.connect(gain); gain.connect(audioCtx.destination);
+    osc.start(now); osc.stop(now + dur);
+  }
+  const SFX = {
+    breath: () => { playTone(880, 0.16, 'sine', 0.05, 220); },
+    freeze: () => { playTone(1320, 0.22, 'triangle', 0.08, 1760); setTimeout(() => playTone(1760, 0.18, 'sine', 0.05, 990), 40); },
+    kick:   () => { playTone(160, 0.1, 'square', 0.09, 70); },
+    splash: () => { playTone(420, 0.3, 'sine', 0.08, 90); },
+    place:  () => { playTone(660, 0.14, 'triangle', 0.07, 990); setTimeout(() => playTone(990, 0.2, 'sine', 0.05, 1320), 70); },
+    squash: () => { playTone(300, 0.16, 'sawtooth', 0.06, 60); },
+    hurt:   () => { playTone(220, 0.3, 'sawtooth', 0.08, 55); },
+    thaw:   () => { playTone(520, 0.18, 'sine', 0.05, 260); },
+    clear:  () => { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => playTone(f, 0.22, 'triangle', 0.07), i * 95)); },
+    roar:   () => { playTone(98, 0.35, 'sawtooth', 0.06, 65); }
+  };
+
+  // ============ Animal definitions: footprint cells depend on orientation ============
+  // horiz = facing left/right, vert = facing up/down. Footprint MATCHES the animal.
+  const ANIMAL_TYPES = {
+    mammoth: { horiz: [3, 2], vert: [2, 3], speed: 26, thaw: 16, score: 150, name: 'Mammoth' },
+    walrus:  { horiz: [2, 2], vert: [2, 2], speed: 46, thaw: 13, score: 100, name: 'Walrus' },
+    bear:    { horiz: [2, 1], vert: [1, 2], speed: 80, thaw: 10, score: 60,  name: 'Polar Bear' }
+  };
+
+  // ============ Levels: the channel winds — depth varies by column ============
+  // top[c] = first water row in column c, bot[c] = last water row.
+  const LEVELS = [
+    { name: 'FIRST ICE',     top: [8,7,7,6,7,8,8,7,7,8,8],   bot: [16,16,15,15,16,16,15,15,16,16,16], bergs: [[5,11],[2,13]],                 walrus: 3, bear: 2, mammothEvery: 13, mammothMax: 1, speedMul: 1.0 },
+    { name: 'THE NARROWS',   top: [6,6,7,8,8,7,6,6,7,8,7],   bot: [17,16,16,15,16,17,17,16,16,15,16], bergs: [[4,11],[7,13],[1,14]],         walrus: 3, bear: 3, mammothEvery: 11, mammothMax: 1, speedMul: 1.1 },
+    { name: 'BERG FIELD',    top: [7,6,6,7,8,8,7,6,6,7,7],   bot: [16,17,16,16,15,16,17,17,16,16,17], bergs: [[2,11],[5,10],[8,12],[3,14]], walrus: 4, bear: 3, mammothEvery: 10, mammothMax: 1, speedMul: 1.2 },
+    { name: 'THE LONG DARK', top: [5,6,6,5,6,7,7,6,5,6,6],   bot: [17,17,16,17,17,16,17,17,17,16,17], bergs: [[4,10],[6,13],[1,12],[9,11]], walrus: 4, bear: 4, mammothEvery: 9,  mammothMax: 2, speedMul: 1.32 },
+    { name: 'MAMMOTH REACH', top: [5,5,6,6,5,6,7,6,5,5,6],   bot: [18,17,17,18,18,17,16,17,18,18,17], bergs: [[3,11],[7,10],[5,14],[9,13],[1,13]], walrus: 4, bear: 4, mammothEvery: 8, mammothMax: 2, speedMul: 1.45 }
+  ];
+  function levelDef(n) { // n is 1-based
+    if (n <= LEVELS.length) return LEVELS[n - 1];
+    const base = LEVELS[LEVELS.length - 1];
+    const shift = n % 3;
+    const extra = Math.min(2, n - LEVELS.length);
+    return {
+      name: 'ENDLESS ICE ' + n,
+      top: base.top.map((v, i) => Math.max(4, v - (i % 2 === shift ? 1 : 0))),
+      bot: base.bot.map(v => Math.min(19, v + extra)),
+      bergs: base.bergs, walrus: 4, bear: 5,
+      mammothEvery: 8, mammothMax: 2,
+      speedMul: Math.min(2.1, 1.45 + 0.09 * (n - LEVELS.length))
+    };
+  }
+
+  // ============ State ============
+  const DIRS = {
+    up:    { dx: 0, dy: -1 },
+    down:  { dx: 0, dy: 1 },
+    left:  { dx: -1, dy: 0 },
+    right: { dx: 1, dy: 0 }
+  };
+  const state = {
+    mode: 'title', // title | play | paused | clear | gameover
+    level: 1,
+    score: 0,
+    lives: 3,
+    grid: [],        // 'L' land, 'W' water, 'C' cliff/berg
+    topEdge: [], botEdge: [],
+    player: null,
+    animals: [],
+    blocks: [],      // {type,c,r,wc,hc,x,y,sliding,dx,dy,thaw,placed,bob}
+    particles: [],
+    breathFx: null,
+    bridge: { connected: false, blocks: 0, ready: false },
+    spawnT: { walrus: 0, bear: 0, mammoth: 6 },
+    tick: 0,
+    invuln: 0,
+    hint: '', hintT: 0,
+    bg: null
+  };
+  const HOME_START = { c: 5, r: ROWS - 2 };
+
+  function terrainAt(c, r) {
+    if (c < 0 || r < 0 || c >= COLS || r >= ROWS) return 'C';
+    return state.grid[r][c];
+  }
+  function isFarLand(c, r) { return terrainAt(c, r) === 'L' && r < state.topEdge[c]; }
+  function isHomeLand(c, r) { return terrainAt(c, r) === 'L' && r > state.botEdge[c]; }
+
+  function blockCells(b) {
+    const cells = [];
+    for (let r = b.r; r < b.r + b.hc; r++)
+      for (let c = b.c; c < b.c + b.wc; c++) cells.push([c, r]);
+    return cells;
+  }
+  function blockAtCell(c, r, except) {
+    for (const b of state.blocks) {
+      if (b === except) continue;
+      if (c >= b.c && c < b.c + b.wc && r >= b.r && r < b.r + b.hc) return b;
+    }
+    return null;
+  }
+
+  // ---- walkability ----
+  function heroWalkable(c, r) {
+    if (c < 0 || r < 0 || c >= COLS || r >= ROWS) return false;
+    const b = blockAtCell(c, r);
+    if (b) return b.placed && !b.sliding;
+    const t = terrainAt(c, r);
+    if (t === 'L') return isFarLand(c, r) ? state.bridge.ready : true;
+    return false; // water or cliff
+  }
+  function animalWalkable(c, r) {
+    if (c < 0 || r < 0 || c >= COLS || r >= ROWS) return false;
+    if (terrainAt(c, r) !== 'L' || isFarLand(c, r)) return false;
+    return !blockAtCell(c, r);
+  }
+  function boxWalkable(x, y, w, h, cellFn) {
+    const pad = 3;
+    const pts = [
+      [x + pad, y + pad], [x + w - 1 - pad, y + pad],
+      [x + pad, y + h - 1 - pad], [x + w - 1 - pad, y + h - 1 - pad],
+      [x + w / 2, y + pad], [x + w / 2, y + h - 1 - pad],
+      [x + pad, y + h / 2], [x + w - 1 - pad, y + h / 2]
+    ];
+    for (const [px, py] of pts) {
+      if (!cellFn(Math.floor(px / TILE), Math.floor(py / TILE))) return false;
+    }
+    return true;
+  }
+  function moveBox(ent, dir, dt, cellFn) {
+    const d = DIRS[dir];
+    const step = ent.speed * dt;
+    let nx = ent.x + d.dx * step;
+    let ny = ent.y + d.dy * step;
+    // gentle perpendicular snap toward lane center (Kickle cornering assist)
+    if (d.dx !== 0) {
+      const ty = Math.round(ent.y / TILE) * TILE;
+      if (Math.abs(ty - ent.y) <= 5) ny = ty;
+    } else {
+      const tx = Math.round(ent.x / TILE) * TILE;
+      if (Math.abs(tx - ent.x) <= 5) nx = tx;
+    }
+    if (!boxWalkable(nx, ny, ent.w, ent.h, cellFn)) return false;
+    ent.x = nx; ent.y = ny;
+    return true;
+  }
+
+  // ============ Level setup ============
+  function loadLevel(n) {
+    const def = levelDef(n);
+    state.level = n;
+    state.topEdge = def.top.slice();
+    state.botEdge = def.bot.slice();
+    state.grid = [];
+    for (let r = 0; r < ROWS; r++) {
+      const row = [];
+      for (let c = 0; c < COLS; c++) {
+        row.push(r < def.top[c] || r > def.bot[c] ? 'L' : 'W');
+      }
+      state.grid.push(row);
+    }
+    for (const [c, r] of def.bergs) if (state.grid[r] && state.grid[r][c] === 'W') state.grid[r][c] = 'C';
+    state.blocks = [];
+    state.animals = [];
+    state.particles = [];
+    state.breathFx = null;
+    state.invuln = 2.5; // spawn grace — the herd shouldn't land a hit before you can move
+    state.spawnT = { walrus: 0, bear: 0, mammoth: 5 };
+    state.player = {
+      x: HOME_START.c * TILE, y: HOME_START.r * TILE, w: TILE, h: TILE,
+      speed: 112, dir: 'up', moving: false, anim: 0, breathCd: 0
+    };
+    // opening cast, scattered over the home peninsula
+    const openers = [];
+    for (let i = 0; i < def.walrus; i++) openers.push('walrus');
+    for (let i = 0; i < def.bear; i++) openers.push('bear');
+    openers.push('mammoth');
+    const spots = [[1, 20], [9, 21], [3, 19], [8, 19], [1, 18], [9, 18], [4, 19], [2, 20], [10, 20]];
+    openers.forEach((type, i) => {
+      const [c, r] = spots[i % spots.length];
+      spawnAnimal(type, c, r);
+    });
+    buildBackground(def);
+    computeBridge();
+    updateHud();
+  }
+
+  function freeHomeCell() {
+    for (let tries = 0; tries < 40; tries++) {
+      const c = Math.floor(Math.random() * COLS);
+      const r = ROWS - 1 - Math.floor(Math.random() * 5);
+      if (!isHomeLand(c, r) || blockAtCell(c, r)) continue;
+      if (state.player && Math.abs(c - Math.round(state.player.x / TILE)) < 3 && Math.abs(r - Math.round(state.player.y / TILE)) < 3) continue;
+      if (state.animals.some(a => Math.abs(a.x - c * TILE) < 30 && Math.abs(a.y - r * TILE) < 30)) continue;
+      return { c, r };
+    }
+    return null;
+  }
+
+  function spawnAnimal(type, c, r) {
+    const t = ANIMAL_TYPES[type];
+    const horiz = Math.random() < 0.6;
+    const [wc, hc] = horiz ? t.horiz : t.vert;
+    const a = {
+      type, x: c * TILE, y: r * TILE,
+      w: wc * TILE, h: hc * TILE, wc, hc,
+      speed: t.speed * levelDef(state.level).speedMul * (0.9 + Math.random() * 0.2),
+      dir: horiz ? (Math.random() < 0.5 ? 'left' : 'right') : (Math.random() < 0.5 ? 'up' : 'down'),
+      anim: Math.random() * 6, turnTimer: 1 + Math.random() * 2,
+      chargeT: 0, chargeCd: 0, frozen: false
+    };
+    // only keep it if the whole body fits on home land
+    if (!boxWalkable(a.x, a.y, a.w, a.h, animalWalkable)) {
+      const [wc2, hc2] = horiz ? t.vert : t.horiz;
+      a.wc = wc2; a.hc = hc2; a.w = wc2 * TILE; a.h = hc2 * TILE;
+      a.dir = horiz ? 'up' : 'left';
+      if (!boxWalkable(a.x, a.y, a.w, a.h, animalWalkable)) return null;
+    }
+    state.animals.push(a);
+    return a;
+  }
+
+  // ============ The bridge rule: connected path of >= 5 placed blocks ============
+  // BFS over hero-walkable ground: home land + placed-block cells + far land.
+  // Count = distinct blocks on the shortest shore-to-shore path.
+  function computeBridge() {
+    const key = (c, r) => r * COLS + c;
+    const prev = new Map();
+    const seen = new Set();
+    const q = [];
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      if (isHomeLand(c, r)) { seen.add(key(c, r)); q.push([c, r]); }
+    }
+    let farCell = null;
+    while (q.length) {
+      const [c, r] = q.shift();
+      if (isFarLand(c, r)) { farCell = [c, r]; break; }
+      for (const d of Object.values(DIRS)) {
+        const nc = c + d.dx, nr = r + d.dy;
+        if (nc < 0 || nr < 0 || nc >= COLS || nr >= ROWS) continue;
+        const k = key(nc, nr);
+        if (seen.has(k)) continue;
+        const b = blockAtCell(nc, nr);
+        const pass = terrainAt(nc, nr) === 'L' || (b && b.placed && !b.sliding);
+        if (!pass) continue;
+        seen.add(k); prev.set(k, key(c, r)); q.push([nc, nr]);
+      }
+    }
+    let distinct = new Set();
+    if (farCell) {
+      let k = key(farCell[0], farCell[1]);
+      while (prev.has(k)) {
+        const c = k % COLS, r = Math.floor(k / COLS);
+        const b = blockAtCell(c, r);
+        if (b && b.placed) distinct.add(b);
+        k = prev.get(k);
+      }
+      state.bridge = { connected: true, blocks: distinct.size, ready: distinct.size >= MIN_BRIDGE_BLOCKS };
+    } else {
+      // progress metric: placed blocks reachable from the home shore
+      for (const k of seen) {
+        const c = k % COLS, r = Math.floor(k / COLS);
+        const b = blockAtCell(c, r);
+        if (b && b.placed) distinct.add(b);
+      }
+      state.bridge = { connected: false, blocks: distinct.size, ready: false };
+    }
+    return state.bridge;
+  }
+
+  function updateHud() {
+    hudLevel.textContent = state.level;
+    const shown = Math.min(state.bridge.blocks, MIN_BRIDGE_BLOCKS);
+    hudBridge.textContent = shown + '/' + MIN_BRIDGE_BLOCKS + (state.bridge.ready ? ' ✓' : '');
+    hudBridge.classList.toggle('ready', state.bridge.ready);
+    hudScore.textContent = String(state.score).padStart(5, '0');
+    hudLives.textContent = state.lives;
+  }
+
+  function addParticles(x, y, color, count = 10, spread = 60) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const spd = 20 + Math.random() * spread;
+      state.particles.push({
+        x, y, vx: Math.cos(a) * spd, vy: Math.sin(a) * spd - 12,
+        life: 0.35 + Math.random() * 0.3, maxLife: 0.65, color, size: 1.5 + Math.random() * 2.5
+      });
+    }
+  }
+  function showHint(text, secs = 2.2) { state.hint = text; state.hintT = secs; }
+
+  // ============ Player actions: A = freeze breath, B = kick (spec mapping) ============
+  function doFreeze() {
+    if (state.mode !== 'play' || !state.player) return;
+    initAudio();
+    const p = state.player;
+    if (p.breathCd > 0) return;
+    p.breathCd = 0.26;
+    const d = DIRS[p.dir];
+    const pc = Math.round(p.x / TILE), pr = Math.round(p.y / TILE);
+    SFX.breath();
+    state.breathFx = { dir: p.dir, x: p.x + TILE / 2, y: p.y + TILE / 2, life: 0.24, max: 0.24 };
+    // frost reaches 2 cells ahead; any animal touching those cells freezes solid
+    const breathCells = [[pc + d.dx, pr + d.dy], [pc + d.dx * 2, pr + d.dy * 2]];
+    for (const a of state.animals) {
+      const ac = Math.floor(a.x / TILE), ar = Math.floor(a.y / TILE);
+      let hit = false;
+      for (let r = ar; r < ar + a.hc && !hit; r++)
+        for (let c = ac; c < ac + a.wc && !hit; c++)
+          if (breathCells.some(([bc, br]) => bc === c && br === r)) hit = true;
+      if (hit) {
+        state.animals.splice(state.animals.indexOf(a), 1);
+        const bc = Math.round(a.x / TILE), br = Math.round(a.y / TILE);
+        state.blocks.push({
+          type: a.type, c: bc, r: br, wc: a.wc, hc: a.hc,
+          x: bc * TILE, y: br * TILE,
+          sliding: false, dx: 0, dy: 0,
+          thaw: ANIMAL_TYPES[a.type].thaw, placed: false, bob: Math.random() * 6
+        });
+        state.score += 50;
+        SFX.freeze();
+        addParticles(bc * TILE + a.wc * TILE / 2, br * TILE + a.hc * TILE / 2, '#aef4ff', 16, 80);
+        updateHud();
+        return;
+      }
+    }
+  }
+
+  function doKick() {
+    if (state.mode !== 'play' || !state.player) return;
+    initAudio();
+    const p = state.player;
+    const d = DIRS[p.dir];
+    const fc = Math.round(p.x / TILE) + d.dx;
+    const fr = Math.round(p.y / TILE) + d.dy;
+    for (const b of state.blocks) {
+      if (b.placed || b.sliding) continue;
+      if (fc >= b.c && fc < b.c + b.wc && fr >= b.r && fr < b.r + b.hc) {
+        b.sliding = true; b.dx = d.dx; b.dy = d.dy;
+        SFX.kick();
+        addParticles(b.x + b.wc * TILE / 2, b.y + b.hc * TILE / 2, '#dff8ff', 8, 50);
+        return;
+      }
+    }
+  }
+
+  // ============ Damage: a knock into open water is a splash ============
+  function hurtPlayer(kx, ky) {
+    if (state.invuln > 0 || state.mode !== 'play') return;
+    const p = state.player;
+    SFX.hurt();
+    state.lives--;
+    // knockback, clamped to the world and out of solid cells
+    let nx = Math.max(0, Math.min(W - TILE, p.x + kx));
+    let ny = Math.max(0, Math.min(H - TILE, p.y + ky));
+    if (boxWalkable(nx, ny, p.w, p.h, (c, r) => terrainAt(c, r) !== 'C' && !blockAtCell(c, r))) { p.x = nx; p.y = ny; }
+    const cc = Math.floor((p.x + TILE / 2) / TILE), cr = Math.floor((p.y + TILE / 2) / TILE);
+    const overBlock = blockAtCell(cc, cr);
+    if (terrainAt(cc, cr) === 'W' && !(overBlock && overBlock.placed)) {
+      SFX.splash();
+      addParticles(p.x + TILE / 2, p.y + TILE / 2, '#7cd4ff', 22, 90);
+      showHint('INTO THE CHANNEL! 💦', 1.6);
+    } else {
+      addParticles(p.x + TILE / 2, p.y + TILE / 2, '#ff7a5c', 14, 70);
+    }
+    updateHud();
+    if (state.lives <= 0) {
+      state.mode = 'gameover';
+      showMessage('THE ICE WINS…', `You reached level ${state.level} with ${state.score} points. The herd is still out there.`, 'TRY AGAIN');
+    } else {
+      p.x = HOME_START.c * TILE; p.y = HOME_START.r * TILE; p.dir = 'up';
+      state.invuln = 2.2;
+    }
+  }
+
+  // ============ Input (keyboard + gptouch standard) ============
+  const keys = {};
+  window.addEventListener('keydown', (e) => {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', ' '].includes(e.key)) e.preventDefault();
+    const k = e.key.toLowerCase();
+    keys[k] = true;
+    if (k === ' ' || k === 'z') doFreeze();
+    if (k === 'x' || k === 'shift') doKick();
+    if (k === 'r' && state.mode === 'play') loadLevel(state.level);
+    if (k === 'p') togglePause();
+  });
+  window.addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; });
+  window.addEventListener('pointerdown', initAudio);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) initAudio(); });
+  document.addEventListener('gesturestart', (e) => e.preventDefault());
+  window.addEventListener('dblclick', (e) => e.preventDefault());
+
+  let TC = null;
+  let lastTouch = null;
+  function ensureTouch() {
+    if (!TC && window.__makeTouch) {
+      TC = window.__makeTouch({
+        force: new URLSearchParams(location.search).has('touch'),
+        zIndex: 1200,
+        buttons: [{ id: 'a', label: 'A', size: 88 }, { id: 'b', label: 'B', size: 68 }]
+      });
+      window.__tc = TC;
+    }
+  }
+
+  function togglePause() {
+    if (state.mode === 'play') {
+      state.mode = 'paused';
+      btnPause.textContent = '▶';
+      showMessage('PAUSED', 'The herd waits for no one. Well — just this once.', 'RESUME');
+    } else if (state.mode === 'paused') {
+      state.mode = 'play';
+      btnPause.textContent = '⏸';
+      msgOverlay.classList.add('hidden');
+    }
+  }
+  function showMessage(title, sub, btnLabel) {
+    msgTitle.textContent = title;
+    msgSub.textContent = sub;
+    btnNext.textContent = btnLabel;
+    msgOverlay.classList.remove('hidden');
+  }
+  btnStart.addEventListener('click', () => {
+    initAudio();
+    titleOverlay.classList.add('hidden');
+    state.score = 0; state.lives = 3; state.mode = 'play';
+    loadLevel(1);
+  });
+  btnNext.addEventListener('click', () => {
+    initAudio();
+    msgOverlay.classList.add('hidden');
+    if (state.mode === 'paused') { state.mode = 'play'; btnPause.textContent = '⏸'; }
+    else if (state.mode === 'clear') { state.mode = 'play'; loadLevel(state.level + 1); }
+    else if (state.mode === 'gameover') { state.mode = 'play'; state.score = 0; state.lives = 3; loadLevel(1); }
+  });
+  btnRestart.addEventListener('click', () => {
+    initAudio();
+    if (state.mode === 'play' || state.mode === 'paused') {
+      msgOverlay.classList.add('hidden'); state.mode = 'play'; btnPause.textContent = '⏸';
+      loadLevel(state.level);
+    }
+  });
+  btnPause.addEventListener('click', () => { initAudio(); togglePause(); });
+  btnSound.addEventListener('click', () => {
+    initAudio();
+    sfxOn = !sfxOn;
+    btnSound.textContent = sfxOn ? '🔊' : '🔇';
+    btnSound.classList.toggle('active', sfxOn);
+  });
+
+  // ============ Update ============
+  function tryTurn(a, newDir) {
+    // rotating swaps the body footprint; only turn if the new body fits, centered
+    const axisH = newDir === 'left' || newDir === 'right';
+    const curH = a.wc >= a.hc && a.dir !== 'up' && a.dir !== 'down' ? true : (a.w > a.h);
+    const isH = a.w >= a.h;
+    if (axisH === isH || a.w === a.h) { a.dir = newDir; return true; }
+    const t = ANIMAL_TYPES[a.type];
+    const [wc, hc] = axisH ? t.horiz : t.vert;
+    const cx = a.x + a.w / 2, cy = a.y + a.h / 2;
+    const nx = Math.round((cx - wc * TILE / 2) / TILE) * TILE;
+    const ny = Math.round((cy - hc * TILE / 2) / TILE) * TILE;
+    if (boxWalkable(nx, ny, wc * TILE, hc * TILE, animalWalkable)) {
+      a.x = nx; a.y = ny; a.w = wc * TILE; a.h = hc * TILE; a.wc = wc; a.hc = hc;
+      a.dir = newDir;
+      return true;
+    }
+    return false;
+  }
+
+  function updateAnimals(dt) {
+    const p = state.player;
+    const allDirs = ['up', 'down', 'left', 'right'];
+    for (const a of state.animals) {
+      a.anim += dt * (a.type === 'bear' ? 7 : 4);
+      if (a.chargeCd > 0) a.chargeCd -= dt;
+      a.turnTimer -= dt;
+
+      if (a.type === 'bear') {
+        const acx = a.x + a.w / 2, acy = a.y + a.h / 2;
+        const pcx = p.x + TILE / 2, pcy = p.y + TILE / 2;
+        const dx = pcx - acx, dy = pcy - acy;
+        if (a.chargeT > 0) {
+          a.chargeT -= dt;
+          a.speed = 178 * levelDef(state.level).speedMul;
+          if (!moveBox(a, a.dir, dt, animalWalkable)) { a.chargeT = 0; a.chargeCd = 1.4; }
+        } else {
+          a.speed = ANIMAL_TYPES.bear.speed * levelDef(state.level).speedMul;
+          const aligned = (Math.abs(dx) < 13 && Math.abs(dy) < 150) || (Math.abs(dy) < 13 && Math.abs(dx) < 150);
+          if (aligned && a.chargeCd <= 0 && state.invuln <= 0) {
+            const dir = Math.abs(dx) < 13 ? (dy > 0 ? 'down' : 'up') : (dx > 0 ? 'right' : 'left');
+            if (tryTurn(a, dir)) { a.chargeT = 0.55; a.chargeCd = 2.4; SFX.roar(); }
+          } else if (a.turnTimer <= 0) {
+            a.turnTimer = 0.9 + Math.random() * 1.6;
+            // bears stalk: drift toward the hunter; others wander
+            if (Math.random() < 0.55 && (Math.abs(dx) > 20 || Math.abs(dy) > 20)) {
+              const dir = Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? 'right' : 'left') : (dy > 0 ? 'down' : 'up');
+              if (!tryTurn(a, dir)) tryTurn(a, allDirs[Math.floor(Math.random() * 4)]);
+            } else {
+              tryTurn(a, allDirs[Math.floor(Math.random() * 4)]);
+            }
+          }
+          if (!moveBox(a, a.dir, dt, animalWalkable) && a.turnTimer > 0.25) a.turnTimer = 0.25;
+        }
+      } else {
+        if (a.turnTimer <= 0) {
+          a.turnTimer = (a.type === 'mammoth' ? 1.6 : 1.0) + Math.random() * 2.0;
+          // mammoths prefer ambling sideways (they freeze into the longest blocks)
+          let dir;
+          if (a.type === 'mammoth' && Math.random() < 0.6) dir = Math.random() < 0.5 ? 'left' : 'right';
+          else dir = allDirs[Math.floor(Math.random() * 4)];
+          if (!tryTurn(a, dir)) tryTurn(a, allDirs[Math.floor(Math.random() * 4)]);
+        }
+        if (!moveBox(a, a.dir, dt, animalWalkable) && a.turnTimer > 0.3) a.turnTimer = 0.3;
+      }
+
+      // touch = trouble
+      if (state.invuln <= 0 &&
+          a.x < p.x + TILE - 5 && a.x + a.w > p.x + 5 &&
+          a.y < p.y + TILE - 5 && a.y + a.h > p.y + 5) {
+        const d = DIRS[a.dir];
+        hurtPlayer(d.dx * 30, d.dy * 30);
+        return;
+      }
+    }
+  }
+
+  function slideForbidden(b, nx, ny) {
+    const c0 = Math.floor(nx / TILE), c1 = Math.floor((nx + b.wc * TILE - 1) / TILE);
+    const r0 = Math.floor(ny / TILE), r1 = Math.floor((ny + b.hc * TILE - 1) / TILE);
+    for (let r = r0; r <= r1; r++) for (let c = c0; c <= c1; c++) {
+      if (c < 0 || r < 0 || c >= COLS || r >= ROWS) return true;
+      if (terrainAt(c, r) === 'C') return true;
+      if (isFarLand(c, r)) return true; // blocks can't climb the far bank
+      if (blockAtCell(c, r, b)) return true;
+    }
+    // the hunter himself is a stopper
+    const p = state.player;
+    if (p && nx < p.x + TILE - 2 && nx + b.wc * TILE > p.x + 2 && ny < p.y + TILE - 2 && ny + b.hc * TILE > p.y + 2) return true;
+    return false;
+  }
+
+  function updateBlocks(dt) {
+    for (let i = state.blocks.length - 1; i >= 0; i--) {
+      const b = state.blocks[i];
+      if (b.sliding) {
+        const spd = 215;
+        const nx = b.x + b.dx * spd * dt;
+        const ny = b.y + b.dy * spd * dt;
+        // squash anything alive in the path
+        for (let ai = state.animals.length - 1; ai >= 0; ai--) {
+          const a = state.animals[ai];
+          if (a.x < nx + b.wc * TILE - 4 && a.x + a.w > nx + 4 && a.y < ny + b.hc * TILE - 4 && a.y + a.h > ny + 4) {
+            state.animals.splice(ai, 1);
+            state.score += 300;
+            SFX.squash();
+            addParticles(a.x + a.w / 2, a.y + a.h / 2, '#ffd2e8', 14, 80);
+          }
+        }
+        if (slideForbidden(b, nx, ny)) {
+          b.x = Math.round(b.x / TILE) * TILE;
+          b.y = Math.round(b.y / TILE) * TILE;
+          b.c = Math.round(b.x / TILE); b.r = Math.round(b.y / TILE);
+          b.sliding = false;
+          SFX.kick();
+          settleBlock(b);
+        } else {
+          b.x = nx; b.y = ny;
+          b.c = Math.floor(b.x / TILE); b.r = Math.floor(b.y / TILE);
+        }
+      } else if (!b.placed) {
+        b.thaw -= dt;
+        if (b.thaw <= 0) {
+          state.blocks.splice(i, 1);
+          const a = spawnAnimal(b.type, b.c, b.r);
+          if (a) { a.wc = b.wc; a.hc = b.hc; a.w = b.wc * TILE; a.h = b.hc * TILE; }
+          SFX.thaw();
+          addParticles(b.x + b.wc * TILE / 2, b.y + b.hc * TILE / 2, '#ffffff', 12, 60);
+        }
+      }
+    }
+  }
+
+  function settleBlock(b) {
+    let water = 0;
+    const cells = blockCells(b);
+    for (const [c, r] of cells) if (terrainAt(c, r) === 'W') water++;
+    if (water * 2 >= cells.length) {
+      b.placed = true;
+      state.score += ANIMAL_TYPES[b.type].score;
+      SFX.place(); SFX.splash();
+      addParticles(b.x + b.wc * TILE / 2, b.y + b.hc * TILE / 2, '#aee9ff', 16, 80);
+      computeBridge();
+      updateHud();
+      if (state.bridge.ready) showHint('BRIDGE COMPLETE — CROSS! 🦣', 2.6);
+      else if (state.bridge.connected) showHint(`LINKED! ${state.bridge.blocks}/5 BLOCKS — NEED MORE`, 2.2);
+    }
+  }
+
+  function updateSpawns(dt) {
+    const def = levelDef(state.level);
+    const count = (t) => state.animals.filter(a => a.type === t).length +
+      state.blocks.filter(b => b.type === t).length;
+    state.spawnT.walrus -= dt;
+    state.spawnT.bear -= dt;
+    state.spawnT.mammoth -= dt;
+    if (state.spawnT.walrus <= 0) {
+      state.spawnT.walrus = 2.5;
+      if (count('walrus') < def.walrus) { const s = freeHomeCell(); if (s) spawnAnimal('walrus', s.c, s.r); }
+    }
+    if (state.spawnT.bear <= 0) {
+      state.spawnT.bear = 3.0;
+      if (count('bear') < def.bear) { const s = freeHomeCell(); if (s) spawnAnimal('bear', s.c, s.r); }
+    }
+    if (state.spawnT.mammoth <= 0) {
+      state.spawnT.mammoth = def.mammothEvery;
+      if (count('mammoth') < def.mammothMax) { const s = freeHomeCell(); if (s) spawnAnimal('mammoth', s.c, s.r); }
+    }
+  }
+
+  function update(dt) {
+    state.tick += dt;
+    ensureTouch();
+    lastTouch = TC ? TC.getInput() : null;
+    if (lastTouch && lastTouch.aPressed) doFreeze();
+    if (lastTouch && lastTouch.bPressed) doKick();
+    if (state.mode !== 'play') return;
+    if (state.invuln > 0) state.invuln -= dt;
+    if (state.hintT > 0) state.hintT -= dt;
+
+    const p = state.player;
+    if (p.breathCd > 0) p.breathCd -= dt;
+    let moveDir = null;
+    if (keys['arrowup'] || keys['w']) moveDir = 'up';
+    else if (keys['arrowdown'] || keys['s']) moveDir = 'down';
+    else if (keys['arrowleft'] || keys['a']) moveDir = 'left';
+    else if (keys['arrowright'] || keys['d']) moveDir = 'right';
+    else if (lastTouch && (Math.abs(lastTouch.x) > 0.35 || Math.abs(lastTouch.y) > 0.35)) {
+      moveDir = Math.abs(lastTouch.x) > Math.abs(lastTouch.y)
+        ? (lastTouch.x > 0 ? 'right' : 'left')
+        : (lastTouch.y > 0 ? 'down' : 'up');
+    }
+    if (moveDir) {
+      p.dir = moveDir;
+      p.moving = moveBox(p, moveDir, dt, heroWalkable);
+      p.anim += dt * 9;
+    } else p.moving = false;
+
+    // reached the far shore?
+    const pc = Math.floor((p.x + TILE / 2) / TILE), pr = Math.floor((p.y + TILE / 2) / TILE);
+    if (isFarLand(pc, pr) && state.bridge.ready) {
+      state.score += 1000;
+      SFX.clear();
+      updateHud();
+      state.mode = 'clear';
+      showMessage('CROSSING COMPLETE! 🦣',
+        `Level ${state.level} — ${levelDef(state.level).name} — crossed on a ${state.bridge.blocks}-block bridge. Score: ${state.score}. The next channel is wider…`,
+        'NEXT LEVEL ▶');
+      return;
+    }
+
+    updateAnimals(dt);
+    if (state.mode !== 'play') return;
+    updateBlocks(dt);
+    updateSpawns(dt);
+
+    if (state.breathFx) {
+      state.breathFx.life -= dt;
+      if (state.breathFx.life <= 0) state.breathFx = null;
+    }
+    for (let i = state.particles.length - 1; i >= 0; i--) {
+      const pt = state.particles[i];
+      pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.vy += 60 * dt;
+      pt.life -= dt;
+      if (pt.life <= 0) state.particles.splice(i, 1);
+    }
+  }
+
+  // ============ Painted rendering ============
+  function mulberry32(seed) {
+    return function () {
+      seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+      let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+      t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+      return ((t ^ t >>> 14) >>> 0) / 4294967296;
+    };
+  }
+  function rr(g, x, y, w, h, r) {
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+  }
+  function ellipse(g, cx, cy, rx, ry) { g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.fill(); }
+
+  function buildBackground(def) {
+    const bg = document.createElement('canvas');
+    bg.width = W * SCALE; bg.height = H * SCALE;
+    const g = bg.getContext('2d');
+    g.setTransform(SCALE, 0, 0, SCALE, 0, 0);
+    const rnd = mulberry32(state.level * 7919 + 13);
+
+    // painted snowfield (cool far shore -> warm home shore)
+    const snow = g.createLinearGradient(0, 0, 0, H);
+    snow.addColorStop(0, '#e9f2fd');
+    snow.addColorStop(0.45, '#f2f8ff');
+    snow.addColorStop(1, '#ffefd2');
+    g.fillStyle = snow;
+    g.fillRect(0, 0, W, H);
+    // soft painted drifts
+    for (let i = 0; i < 70; i++) {
+      const x = rnd() * W, y = rnd() * H, r = 14 + rnd() * 34;
+      const dg = g.createRadialGradient(x, y, 1, x, y, r);
+      const warm = y > H * 0.6;
+      dg.addColorStop(0, warm ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.42)');
+      dg.addColorStop(1, 'rgba(160,190,230,0)');
+      g.fillStyle = dg;
+      g.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    // drift shadows (soft blue crescents)
+    g.fillStyle = 'rgba(140,175,225,0.20)';
+    for (let i = 0; i < 26; i++) {
+      const x = rnd() * W, y = rnd() * H;
+      ellipse(g, x, y, 12 + rnd() * 18, 3.5 + rnd() * 3);
+    }
+
+    // the channel: deep painted water, column by column (it winds)
+    const wTop = Math.min(...def.top) * TILE, wBot = (Math.max(...def.bot) + 1) * TILE;
+    const water = g.createLinearGradient(0, wTop, 0, wBot);
+    water.addColorStop(0, '#0e4a9e');
+    water.addColorStop(0.5, '#0a3a80');
+    water.addColorStop(1, '#072c66');
+    for (let c = 0; c < COLS; c++) {
+      g.fillStyle = water;
+      g.fillRect(c * TILE, def.top[c] * TILE, TILE, (def.bot[c] - def.top[c] + 1) * TILE);
+    }
+    // painted currents
+    g.lineCap = 'round';
+    for (let i = 0; i < 42; i++) {
+      const c = Math.floor(rnd() * COLS);
+      const y = (def.top[c] + rnd() * (def.bot[c] - def.top[c])) * TILE + 6;
+      const x = c * TILE + rnd() * TILE;
+      g.strokeStyle = rnd() < 0.5 ? 'rgba(140,220,255,0.13)' : 'rgba(30,140,190,0.16)';
+      g.lineWidth = 1.6 + rnd() * 1.6;
+      g.beginPath();
+      g.moveTo(x - 9, y);
+      g.quadraticCurveTo(x, y - 3.5, x + 9, y);
+      g.stroke();
+    }
+    // drifting floes
+    for (let i = 0; i < 24; i++) {
+      const c = Math.floor(rnd() * COLS);
+      const r = def.top[c] + Math.floor(rnd() * (def.bot[c] - def.top[c] + 1));
+      if (state.grid[r][c] !== 'W') continue;
+      const x = c * TILE + 5 + rnd() * 14, y = r * TILE + 6 + rnd() * 12;
+      g.fillStyle = 'rgba(225,244,255,0.75)';
+      ellipse(g, x, y, 3.5 + rnd() * 4.5, 2 + rnd() * 2.4);
+      g.fillStyle = 'rgba(255,255,255,0.85)';
+      ellipse(g, x - 1, y - 1, 2 + rnd() * 2, 1.2 + rnd() * 1.2);
+    }
+    // shore rims: bright ice lip on the water, soft highlight on the snow
+    for (let c = 0; c < COLS; c++) {
+      for (const edgeRow of [def.top[c], def.bot[c] + 1]) {
+        const y = edgeRow * TILE;
+        g.fillStyle = 'rgba(190,240,255,0.85)';
+        g.fillRect(c * TILE, y - 1.5, TILE, 3);
+        g.fillStyle = 'rgba(255,255,255,0.55)';
+        if (edgeRow === def.top[c]) g.fillRect(c * TILE, y - 4.5, TILE, 2.5);
+        else g.fillRect(c * TILE, y + 2, TILE, 2.5);
+      }
+    }
+    // bergs / cliffs
+    for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
+      if (state.grid[r][c] !== 'C') continue;
+      const x = c * TILE, y = r * TILE;
+      const j = () => (rnd() - 0.5) * 5;
+      const grad = g.createLinearGradient(x, y, x, y + TILE);
+      grad.addColorStop(0, '#eaf7ff'); grad.addColorStop(0.6, '#a9d6f2'); grad.addColorStop(1, '#5f9fd0');
+      g.fillStyle = grad;
+      g.beginPath();
+      g.moveTo(x + 3 + j(), y + TILE - 2);
+      g.lineTo(x + 6 + j(), y + 9 + j());
+      g.lineTo(x + 12 + j(), y + 3 + j());
+      g.lineTo(x + 19 + j(), y + 8 + j());
+      g.lineTo(x + TILE - 3 + j(), y + TILE - 2);
+      g.closePath(); g.fill();
+      g.fillStyle = 'rgba(255,255,255,0.8)';
+      g.beginPath();
+      g.moveTo(x + 12 + j(), y + 3 + j());
+      g.lineTo(x + 16 + j(), y + 10 + j());
+      g.lineTo(x + 9 + j(), y + 10 + j());
+      g.closePath(); g.fill();
+    }
+
+    // far-shore dressing: igloo with a warm window + the goal flag pole
+    const igX = 1.2 * TILE, igY = 1.0 * TILE;
+    g.fillStyle = 'rgba(150,185,230,0.35)';
+    ellipse(g, igX + 18, igY + 21, 24, 6);
+    const igGrad = g.createLinearGradient(igX, igY, igX, igY + 24);
+    igGrad.addColorStop(0, '#ffffff'); igGrad.addColorStop(1, '#cfe2f6');
+    g.fillStyle = igGrad;
+    g.beginPath(); g.arc(igX + 18, igY + 21, 17, Math.PI, 0); g.fill();
+    g.strokeStyle = 'rgba(160,195,235,0.7)'; g.lineWidth = 1;
+    for (const yy of [8, 14]) { g.beginPath(); g.arc(igX + 18, igY + 21, 17 - yy * 0.4, Math.PI, 0); g.stroke(); }
+    g.fillStyle = '#33507c';
+    rr(g, igX + 14, igY + 15, 8, 7, 3); g.fill();
+    g.fillStyle = '#ffca6a';
+    ellipse(g, igX + 27, igY + 12, 2.4, 2.4);
+    // flag pole on the far shore (flag itself is drawn live)
+    const poleX = 5 * TILE + 12, poleBase = def.top[5] * TILE;
+    g.strokeStyle = '#7a5a38'; g.lineWidth = 2.4;
+    g.beginPath(); g.moveTo(poleX, poleBase); g.lineTo(poleX, poleBase - 30); g.stroke();
+    // home dressing: hunter's tent + warm lantern glow
+    const tX = 8.4 * TILE, tY = 21.2 * TILE;
+    const glow = g.createRadialGradient(tX + 14, tY + 12, 2, tX + 14, tY + 12, 44);
+    glow.addColorStop(0, 'rgba(255,180,80,0.4)'); glow.addColorStop(1, 'rgba(255,180,80,0)');
+    g.fillStyle = glow; g.fillRect(tX - 30, tY - 32, 88, 88);
+    g.fillStyle = '#b5502e';
+    g.beginPath(); g.moveTo(tX, tY + 20); g.lineTo(tX + 14, tY - 4); g.lineTo(tX + 28, tY + 20); g.closePath(); g.fill();
+    g.fillStyle = '#8d3c20';
+    g.beginPath(); g.moveTo(tX + 10, tY + 20); g.lineTo(tX + 14, tY + 8); g.lineTo(tX + 18, tY + 20); g.closePath(); g.fill();
+    g.fillStyle = '#ffd98a';
+    ellipse(g, tX + 14, tY + 15, 2.2, 2.8);
+    // snow sparkle
+    g.fillStyle = 'rgba(255,255,255,0.9)';
+    for (let i = 0; i < 130; i++) {
+      const x = rnd() * W, y = rnd() * H;
+      const c = Math.floor(x / TILE), r = Math.floor(y / TILE);
+      if (state.grid[r] && state.grid[r][c] === 'L') g.fillRect(x, y, 1.4, 1.4);
+    }
+    state.bg = bg;
+    state.flagPole = { x: poleX, base: poleBase };
+  }
+
+  // ---- animal painters (profile, facing right; rotated/flipped by caller) ----
+  function paintMammoth(g, w, h, frozen, anim) {
+    const P = frozen
+      ? { body: '#63a3cd', light: '#93c2e2', dark: '#3c6f96', tusk: '#eaf7ff' }
+      : { body: '#8a5a33', light: '#a9743f', dark: '#5f3d20', tusk: '#f7efdc' };
+    const bob = Math.sin(anim * 2) * 0.8;
+    g.fillStyle = P.dark;
+    for (const lx of [8, 24, w - 32, w - 17]) g.fillRect(lx, h - 11 + bob * 0.3, 9, 11);
+    g.fillStyle = P.body;
+    ellipse(g, w / 2 - 3, h / 2 - 3 + bob, w / 2 - 3, h / 2 - 1);
+    g.fillStyle = P.light;
+    ellipse(g, w * 0.36, h * 0.3 + bob, 15, 10.5);
+    // shaggy fringe along the belly
+    g.fillStyle = P.dark;
+    for (let x = 8; x < w - 14; x += 6) ellipse(g, x, h - 13 + bob, 3.4, 4.2);
+    // head, trunk, tusks
+    g.fillStyle = P.body;
+    ellipse(g, w - 12, h * 0.5 + bob, 11.5, 11);
+    g.fillStyle = P.dark;
+    ellipse(g, w - 19, h * 0.38 + bob, 4.6, 5.4);
+    g.strokeStyle = P.dark; g.lineWidth = 5.6; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(w - 5, h * 0.56 + bob); g.quadraticCurveTo(w + 1, h * 0.78 + bob, w - 3, h - 3); g.stroke();
+    g.strokeStyle = P.tusk; g.lineWidth = 4.2;
+    g.beginPath(); g.moveTo(w - 12, h * 0.62 + bob); g.quadraticCurveTo(w + 4, h * 0.82 + bob, w + 5, h * 0.4 + bob); g.stroke();
+    g.lineWidth = 3.2;
+    g.beginPath(); g.moveTo(w - 17, h * 0.64 + bob); g.quadraticCurveTo(w - 3, h * 0.86 + bob, w - 2, h * 0.48 + bob); g.stroke();
+    g.fillStyle = frozen ? '#1d3d55' : '#20140a';
+    ellipse(g, w - 9, h * 0.46 + bob, 1.7, 1.7);
+  }
+  function paintWalrus(g, w, h, frozen, anim) {
+    const P = frozen
+      ? { body: '#6da6c6', light: '#9cc3de', dark: '#466e89', muzzle: '#b3cfe4', tusk: '#eefaff' }
+      : { body: '#8d7c6a', light: '#a8927a', dark: '#66584a', muzzle: '#cbb59c', tusk: '#fbf3df' };
+    const bob = Math.sin(anim * 2 + 1) * 0.7;
+    g.fillStyle = P.dark;
+    ellipse(g, 11, h - 6, 8, 4.4);
+    ellipse(g, w - 15, h - 5, 7, 4);
+    g.fillStyle = P.body;
+    ellipse(g, w / 2 - 2, h / 2 + 1 + bob, w / 2 - 2, h / 2 - 3);
+    g.fillStyle = P.light;
+    ellipse(g, w / 2 - 4, h / 2 - 3 + bob, w / 2 - 9, h / 2 - 8);
+    g.fillStyle = P.body;
+    ellipse(g, w - 12, h / 2 - 1 + bob, 10.5, 9.5);
+    g.fillStyle = P.muzzle;
+    ellipse(g, w - 5, h / 2 + 3 + bob, 7, 5.6);
+    g.fillStyle = P.dark;
+    ellipse(g, w - 3, h / 2 + 0.5 + bob, 2.2, 1.6);
+    // tusks
+    g.fillStyle = P.tusk;
+    for (const tx of [w - 10, w - 5.5]) {
+      g.beginPath();
+      g.moveTo(tx - 1.8, h / 2 + 6 + bob);
+      g.lineTo(tx + 1.8, h / 2 + 6 + bob);
+      g.lineTo(tx, h / 2 + 16 + bob);
+      g.closePath(); g.fill();
+    }
+    // whiskers
+    g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = 0.8;
+    for (let i = 0; i < 5; i++) {
+      g.beginPath();
+      g.moveTo(w - 6, h / 2 + 2 + i * 1.6 + bob);
+      g.lineTo(w + 1.5, h / 2 + 0.5 + i * 2 + bob);
+      g.stroke();
+    }
+    g.fillStyle = frozen ? '#1d3d55' : '#241a10';
+    ellipse(g, w - 13, h / 2 - 3.5 + bob, 1.6, 1.6);
+    // speckles
+    g.fillStyle = 'rgba(0,0,0,0.10)';
+    for (const [sx, sy] of [[14, 14], [24, 22], [18, 30], [30, 12]]) ellipse(g, sx, sy + bob, 1.6, 1.2);
+  }
+  function paintBear(g, w, h, frozen, anim) {
+    const P = frozen
+      ? { body: '#8fb9d9', shade: '#6798bb', dark: '#2b4a63', snout: '#c0d9ec' }
+      : { body: '#f8f3e8', shade: '#d3dde9', dark: '#20242c', snout: '#efe7d6' };
+    const bob = Math.sin(anim * 2.4) * 0.6;
+    const cy = h / 2 + bob;
+    // legs with paws
+    g.fillStyle = P.shade;
+    for (const lx of [8, 19, w - 27, w - 16]) {
+      g.beginPath(); g.ellipse(lx, h - 3.4, 4.4, 3.2, 0, 0, Math.PI * 2); g.fill();
+    }
+    // body: long capsule with a shaded underbelly and a shoulder hump
+    g.fillStyle = P.body;
+    ellipse(g, w / 2 - 4, cy, w / 2 - 3, h / 2 - 1.6);
+    g.fillStyle = P.shade;
+    g.beginPath(); g.ellipse(w / 2 - 4, cy + h * 0.22, w / 2 - 7, h * 0.26, 0, 0, Math.PI); g.fill();
+    g.fillStyle = P.body;
+    ellipse(g, w * 0.34, cy - h * 0.2, 9, 5.6); // shoulder hump
+    // head: distinct circle with ears, snout and nose
+    const hx = w - 10.5, hy = cy - 0.5;
+    g.fillStyle = P.shade;
+    ellipse(g, hx - 5.5, hy - 7.6, 3.4, 3.4);
+    ellipse(g, hx + 3.4, hy - 7.8, 3.4, 3.4);
+    g.fillStyle = P.body;
+    ellipse(g, hx - 5.5, hy - 7.6, 2.5, 2.5);
+    ellipse(g, hx + 3.4, hy - 7.8, 2.5, 2.5);
+    ellipse(g, hx, hy, 8.6, 7.8);
+    g.fillStyle = P.snout;
+    ellipse(g, hx + 5.4, hy + 2.6, 4.6, 3.4);
+    g.fillStyle = P.dark;
+    ellipse(g, hx + 8.2, hy + 1.2, 2.1, 1.7);   // nose
+    ellipse(g, hx + 2.2, hy - 2.4, 1.55, 1.55); // eye
+    // tail nub
+    g.fillStyle = P.body;
+    ellipse(g, 3.4, cy - 1, 3, 2.6);
+  }
+  const PAINTERS = { mammoth: paintMammoth, walrus: paintWalrus, bear: paintBear };
+
+  function drawAnimal(a, frozen) {
+    const painter = PAINTERS[a.type];
+    const horiz = a.w >= a.h;
+    const pw = horiz ? a.w : a.h;   // paint in horizontal frame
+    const ph = horiz ? a.h : a.w;
+    ctx.save();
+    ctx.translate(Math.round(a.x + a.w / 2), Math.round(a.y + a.h / 2));
+    if (!horiz) ctx.rotate(a.dir === 'up' ? -Math.PI / 2 : Math.PI / 2);
+    else if (a.dir === 'left') ctx.scale(-1, 1);
+    ctx.translate(-pw / 2, -ph / 2);
+    if (frozen) ctx.globalAlpha = 0.88;
+    painter(ctx, pw, ph, frozen, a.anim || 0);
+    ctx.restore();
+  }
+
+  function drawIceBlock(b) {
+    const wpx = b.wc * TILE, hpx = b.hc * TILE;
+    let x = b.x, y = b.y;
+    if (b.placed) y += Math.sin(state.tick * 2 + b.bob) * 1.6;
+    if (!b.placed && !b.sliding && b.thaw < 2.5) x += Math.sin(state.tick * 32) * 1.1;
+    // shadow / water shadow
+    ctx.fillStyle = b.placed ? 'rgba(3,30,70,0.4)' : 'rgba(90,130,190,0.35)';
+    ellipse(ctx, x + wpx / 2, y + hpx - 2, wpx / 2 - 1, 4.5);
+    // the animal, visible inside
+    ctx.save();
+    rr(ctx, x + 2.5, y + 2.5, wpx - 5, hpx - 5, 5);
+    ctx.clip();
+    drawAnimal({ type: b.type, x: x + 3, y: y + 3, w: wpx - 6, h: hpx - 6, wc: b.wc, hc: b.hc, dir: b.wc >= b.hc ? 'right' : 'down', anim: b.bob }, true);
+    ctx.restore();
+    // the ice itself
+    const grad = ctx.createLinearGradient(x, y, x, y + hpx);
+    grad.addColorStop(0, 'rgba(228,250,255,0.88)');
+    grad.addColorStop(0.55, 'rgba(158,216,245,0.78)');
+    grad.addColorStop(1, 'rgba(94,168,216,0.88)');
+    ctx.fillStyle = grad;
+    rr(ctx, x + 1, y + 1, wpx - 2, hpx - 2, 6); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.4;
+    rr(ctx, x + 1, y + 1, wpx - 2, hpx - 2, 6); ctx.stroke();
+    // shine + frost cracks
+    ctx.fillStyle = 'rgba(255,255,255,0.5)';
+    ctx.beginPath();
+    ctx.moveTo(x + 5, y + hpx - 4);
+    ctx.lineTo(x + 15, y + 3);
+    ctx.lineTo(x + 21, y + 3);
+    ctx.lineTo(x + 11, y + hpx - 4);
+    ctx.closePath(); ctx.fill();
+    if (!b.placed && b.thaw < ANIMAL_TYPES[b.type].thaw * 0.5) {
+      ctx.strokeStyle = 'rgba(255,255,255,0.65)'; ctx.lineWidth = 0.9;
+      const cxk = x + wpx * 0.3, cyk = y + hpx * 0.25;
+      ctx.beginPath();
+      ctx.moveTo(cxk, cyk); ctx.lineTo(cxk + 6, cyk + 7); ctx.lineTo(cxk + 3, cyk + 13);
+      ctx.moveTo(cxk + 6, cyk + 7); ctx.lineTo(cxk + 12, cyk + 9);
+      ctx.stroke();
+    }
+    if (b.placed) {
+      // waterline + foam
+      ctx.fillStyle = 'rgba(38,110,170,0.5)';
+      ctx.fillRect(x + 2, y + hpx - 6, wpx - 4, 4);
+      ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      for (let fx = x + 3; fx < x + wpx - 3; fx += 6) {
+        ctx.moveTo(fx, y + hpx - 2.5);
+        ctx.quadraticCurveTo(fx + 3, y + hpx - 5, fx + 6, y + hpx - 2.5);
+      }
+      ctx.stroke();
+    }
+    if (b.sliding) {
+      ctx.fillStyle = 'rgba(200,240,255,0.35)';
+      rr(ctx, x - b.dx * 7 + 1, y - b.dy * 7 + 1, wpx - 2, hpx - 2, 6); ctx.fill();
+    }
+  }
+
+  function drawHero() {
+    const p = state.player;
+    if (state.invuln > 0 && Math.floor(state.tick * 14) % 2 === 0) return;
+    const x = p.x, y = p.y;
+    const walk = p.moving ? Math.sin(p.anim * 2.4) * 1.6 : 0;
+    ctx.fillStyle = 'rgba(90,130,190,0.4)';
+    ellipse(ctx, x + 12, y + 22.5, 9.5, 3);
+    ctx.fillStyle = '#3a2c22';
+    ctx.fillRect(x + 6 + walk, y + 19, 4.6, 4.4);
+    ctx.fillRect(x + 13.5 - walk, y + 19, 4.6, 4.4);
+    // parka
+    const pg = ctx.createLinearGradient(x, y + 6, x, y + 21);
+    pg.addColorStop(0, '#e8642e'); pg.addColorStop(1, '#c2481d');
+    ctx.fillStyle = pg;
+    rr(ctx, x + 4, y + 7, 16, 13.5, 5.5); ctx.fill();
+    ctx.fillStyle = '#f3e6cf';
+    ctx.fillRect(x + 4, y + 17.8, 16, 2.6);
+    // mittens
+    ellipse(ctx, x + 3.4, y + 15.5 + walk * 0.4, 2.7, 2.7);
+    ellipse(ctx, x + 20.6, y + 15.5 - walk * 0.4, 2.7, 2.7);
+    // hood + face
+    ctx.fillStyle = '#f3e6cf';
+    ellipse(ctx, x + 12, y + 7.6, 7.6, 7.2);
+    if (p.dir === 'up') {
+      ctx.fillStyle = '#e8642e';
+      ellipse(ctx, x + 12, y + 7.6, 5, 4.8);
+    } else {
+      ctx.fillStyle = '#f2c79b';
+      ellipse(ctx, x + 12, y + 8, 5.1, 5);
+      ctx.fillStyle = '#4a2f1d';
+      ctx.beginPath(); ctx.arc(x + 12, y + 5.6, 4.9, Math.PI, 0); ctx.fill();
+      ctx.fillStyle = '#26221e';
+      const look = p.dir === 'left' ? -1.6 : p.dir === 'right' ? 1.6 : 0;
+      ellipse(ctx, x + 10.2 + look, y + 8.2, 0.95, 1.15);
+      ellipse(ctx, x + 13.8 + look, y + 8.2, 0.95, 1.15);
+      ctx.fillStyle = '#d98a5f';
+      ellipse(ctx, x + 12 + look, y + 10.6, 1.5, 0.9);
+    }
+    // frost breath
+    if (state.breathFx) {
+      const bf = state.breathFx;
+      const d = DIRS[bf.dir];
+      const a = (bf.life / bf.max) * 0.85;
+      const len = 46;
+      const gx = bf.x + d.dx * len, gy = bf.y + d.dy * len;
+      const grad = ctx.createLinearGradient(bf.x, bf.y, gx, gy);
+      grad.addColorStop(0, `rgba(210,248,255,${a})`);
+      grad.addColorStop(1, 'rgba(160,230,255,0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(bf.x, bf.y);
+      ctx.lineTo(bf.x + d.dx * len - d.dy * 11, bf.y + d.dy * len + d.dx * 11);
+      ctx.lineTo(bf.x + d.dx * len + d.dy * 11, bf.y + d.dy * len - d.dx * 11);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = `rgba(255,255,255,${a})`;
+      for (let i = 1; i <= 5; i++) {
+        const t = i / 5;
+        ellipse(ctx, bf.x + d.dx * len * t + (Math.sin(state.tick * 40 + i * 2) * 4), bf.y + d.dy * len * t + (Math.cos(state.tick * 37 + i) * 4), 1.6, 1.6);
+      }
+    }
+  }
+
+  function render() {
+    ctx.clearRect(0, 0, W, H);
+    if (state.bg) ctx.drawImage(state.bg, 0, 0, W, H);
+
+    // live water shimmer
+    ctx.strokeStyle = 'rgba(170,230,255,0.20)';
+    ctx.lineWidth = 1.4; ctx.lineCap = 'round';
+    for (let i = 0; i < 9; i++) {
+      const c = (i * 37 + Math.floor(state.tick * 0.7)) % COLS;
+      const top = state.topEdge[c], bot = state.botEdge[c];
+      const r = top + ((i * 13 + Math.floor(state.tick * 1.3)) % Math.max(1, bot - top));
+      const x = c * TILE + 5 + Math.sin(state.tick * 1.7 + i * 2.1) * 3;
+      const y = r * TILE + 12;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + 6, y - 2.5, x + 12, y); ctx.stroke();
+    }
+
+    // bridge blocks first (they bob in the water), then land blocks
+    const sorted = state.blocks.slice().sort((a, b) => (a.placed === b.placed ? a.r - b.r : a.placed ? -1 : 1));
+    for (const b of sorted) drawIceBlock(b);
+
+    // animals, then the hunter
+    const animals = state.animals.slice().sort((a, b) => a.y - b.y);
+    for (const a of animals) {
+      ctx.fillStyle = 'rgba(90,130,190,0.30)';
+      ellipse(ctx, a.x + a.w / 2, a.y + a.h - 1.5, a.w / 2 - 3, 3.6);
+      drawAnimal(a, false);
+    }
+    if (state.player) drawHero();
+
+    // particles
+    for (const pt of state.particles) {
+      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+      ctx.fillStyle = pt.color;
+      ellipse(ctx, pt.x, pt.y, pt.size, pt.size);
+    }
+    ctx.globalAlpha = 1;
+
+    // aurora shimmer cast across the far snow
+    ctx.save();
+    ctx.globalCompositeOperation = 'screen';
+    for (let i = 0; i < 2; i++) {
+      const ay = 8 + i * 26 + Math.sin(state.tick * 0.6 + i * 2) * 5;
+      const ag = ctx.createLinearGradient(0, ay, W, ay + 26);
+      ag.addColorStop(0, 'rgba(64,255,180,0)');
+      ag.addColorStop(0.5, i ? 'rgba(150,110,255,0.10)' : 'rgba(64,255,180,0.12)');
+      ag.addColorStop(1, 'rgba(64,255,180,0)');
+      ctx.fillStyle = ag;
+      ctx.fillRect(0, ay, W, 26);
+    }
+    ctx.restore();
+    // warm lantern light on the home shore
+    const wg = ctx.createRadialGradient(W / 2, H - 16, 4, W / 2, H - 16, 130);
+    wg.addColorStop(0, 'rgba(255,176,84,0.13)');
+    wg.addColorStop(1, 'rgba(255,176,84,0)');
+    ctx.fillStyle = wg;
+    ctx.fillRect(0, H - 140, W, 140);
+
+    // goal flag (waves gold when the bridge is ready)
+    if (state.flagPole) {
+      const { x, base } = state.flagPole;
+      const wave = Math.sin(state.tick * 6) * 2;
+      ctx.fillStyle = state.bridge.ready ? '#ffd84d' : '#e2483d';
+      ctx.beginPath();
+      ctx.moveTo(x, base - 30);
+      ctx.lineTo(x + 13, base - 26 + wave);
+      ctx.lineTo(x, base - 20);
+      ctx.closePath(); ctx.fill();
+      if (state.bridge.ready) {
+        ctx.fillStyle = 'rgba(255,216,77,0.9)';
+        for (let i = 0; i < 4; i++) {
+          const sx = (i * 61 + Math.floor(state.tick * 20) * 7) % Math.floor(W);
+          ellipse(ctx, sx, state.topEdge[Math.floor(sx / TILE)] * TILE - 3, 1.7, 1.7);
+        }
+      }
+    }
+
+    // hint pill
+    if (state.hintT > 0 && state.hint) {
+      ctx.font = '700 12px "Trebuchet MS", sans-serif';
+      const tw = ctx.measureText(state.hint).width + 22;
+      ctx.fillStyle = 'rgba(5,16,38,0.78)';
+      rr(ctx, (W - tw) / 2, 64, tw, 22, 11); ctx.fill();
+      ctx.fillStyle = '#c9f2ff';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(state.hint, W / 2, 75.5);
+    }
+  }
+
+  // ============ Main loop / boot ============
+  let lastTime = 0;
+  let rafId = null;
+  function loop(ts) {
+    const dt = Math.min(0.05, (ts - lastTime) / 1000 || 0.016);
+    lastTime = ts;
+    update(dt);
+    render();
+    rafId = requestAnimationFrame(loop);
+  }
+  function resizeCanvas() {
+    canvas.style.width = window.innerWidth + 'px';
+    canvas.style.height = window.innerHeight + 'px';
+    render();
+  }
+  window.addEventListener('resize', resizeCanvas);
+
+  // debug / harness hook (house pattern, like window.__kickle)
+  window.__mammoth = {
+    state,
+    get ready() { return !!state.bg; },
+    debug: {
+      start() { btnStart.click(); },
+      spawnAnimal(type, c, r) { return spawnAnimal(type, c, r); },
+      teleport(c, r) { state.player.x = c * TILE; state.player.y = r * TILE; },
+      face(dir) { state.player.dir = dir; },
+      freeze() { doFreeze(); },
+      kick() { doKick(); },
+      placeBlock(type, c, r, wc, hc) {
+        const b = { type, c, r, wc, hc, x: c * TILE, y: r * TILE, sliding: false, dx: 0, dy: 0, thaw: 999, placed: true, bob: Math.random() * 6 };
+        state.blocks.push(b);
+        computeBridge(); updateHud();
+        return b;
+      },
+      bridge() { return computeBridge(); },
+      loadLevel(n) { state.mode = 'play'; loadLevel(n); }
+    }
+  };
+
+  window.addEventListener('load', () => {
+    loadLevel(1);
+    resizeCanvas();
+    if (rafId) cancelAnimationFrame(rafId);
+    lastTime = performance.now();
+    rafId = requestAnimationFrame(loop);
+  });
+})();
+</script>
+</body>
+</html>
