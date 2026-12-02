@@ -36,6 +36,8 @@
     background: var(--panel); border: 3px solid var(--border);
     box-shadow: inset 0 0 0 2px #000, 0 0 0 2px #000;
     padding: 5px 10px; flex-shrink: 0; gap: 8px;
+    /* Stay tappable above the full-screen gptouch overlay (z 1000). */
+    position: relative; z-index: 1100;
   }
   .brand {
     display: flex; align-items: center; gap: 8px; font-weight: 900; letter-spacing: 2px;
@@ -84,9 +86,16 @@
   }
   /* No-zoom guard (house standard): touch-action is NOT inherited, so it is
      set explicitly on every surface that actually receives touches. */
-  #stage-wrap, canvas#game, #controls-bar,
+  #stage-wrap, canvas#game,
   .btn-sm, .btn-primary, .diff-btn, .file-label {
     touch-action: none;
+  }
+  /* gptouch A/B buttons glow gold while a star uppercut is banked. */
+  .gp-star {
+    background: rgba(248, 184, 0, 0.88) !important;
+    border-color: #fcfcfc !important;
+    color: #000000 !important;
+    box-shadow: 0 0 18px rgba(248, 216, 48, 0.85) !important;
   }
   #scanlines {
     position: absolute; inset: 0; pointer-events: none;
@@ -208,51 +217,9 @@
   .chk-row { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 11px; cursor: pointer; }
   .chk-row input { accent-color: var(--gold); }
 
-  /* NES Gamepad / Arcade Controls Bar */
-  #controls-bar {
-    display: grid; grid-template-columns: 1fr auto 1fr; gap: 8px; align-items: stretch;
-    background: var(--panel); border: 3px solid var(--border);
-    padding: 7px; flex-shrink: 0;
-  }
-  .ctrl-group { display: grid; gap: 6px; }
-  .ctrl-move { grid-template-columns: repeat(3, 1fr); }
-  .ctrl-punch { grid-template-columns: repeat(2, 1fr); }
-  .pad-btn {
-    background: #1c1c28; color: var(--text); border: 2px solid #8888a8;
-    padding: 7px 5px; font-family: inherit; font-size: 11px; font-weight: 900;
-    cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center;
-    gap: 2px; min-height: 44px; text-transform: uppercase;
-    box-shadow: inset -2px -2px 0 #0a0a10, inset 2px 2px 0 #38384c;
-    touch-action: none;
-  }
-  .pad-btn:active, .pad-btn.pressed {
-    transform: translateY(2px); background: #2c2c44; border-color: var(--cyan);
-  }
-  .pad-btn .k {
-    font-size: 9px; color: var(--gold); background: #000;
-    padding: 1px 5px; border: 1px solid #444;
-  }
-  .pad-btn.head { border-color: #f83800; background: #380c08; }
-  .pad-btn.body { border-color: #3cbcfc; background: #082038; }
-  .pad-btn.star-btn {
-    min-width: 88px; padding: 7px 10px;
-    background: #281c00; border: 2px solid #886800; color: #b89840;
-  }
-  .pad-btn.star-btn.ready {
-    background: #f8b800; border-color: #fcfcfc; color: #000000;
-    box-shadow: 0 0 14px rgba(248, 216, 48, 0.7);
-    animation: pulseStar 0.5s steps(2) infinite;
-  }
-  .pad-btn.star-btn.ready .k { background: #000; color: var(--gold); }
-  @keyframes pulseStar {
-    0% { background: #f8b800; }
-    100% { background: #f8e868; }
-  }
-  @media (max-width: 580px) {
-    #controls-bar { grid-template-columns: 1fr; gap: 6px; padding: 6px; }
-    .pad-btn { min-height: 38px; padding: 5px 4px; font-size: 10px; }
-    .pad-btn.star-btn { width: 100%; min-height: 36px; flex-direction: row; gap: 8px; }
-  }
+  /* Touch controls are the gamepress gptouch standard (floating stick on the
+     left half + round A/B buttons bottom-right), inlined in the script —
+     there is no DOM pad bar anymore, so the stage gets the full height. */
 </style>
 </head>
 <body>
@@ -299,12 +266,12 @@
         </div>
         <button id="btn-start" class="btn-primary" type="button">PRESS START</button>
         <div class="keys-grid">
-          <div><b>A / D</b> or <b>← / →</b> DODGE L/R</div>
-          <div><b>S</b> or <b>↓</b> BLOCK / DUCK</div>
-          <div><b>Q / E</b> HEAD JAB L/R</div>
-          <div><b>Z / X</b> BODY HOOK L/R</div>
-          <div><b>SPACE</b> STAR UPPERCUT</div>
-          <div><b>P</b> PAUSE BOUT</div>
+          <div><b>STICK ◀ ▶</b> DODGE L / R</div>
+          <div><b>STICK ▼ HOLD</b> BLOCK</div>
+          <div><b>A / B</b> HEAD PUNCH L / R</div>
+          <div><b>▼ + A / B</b> BODY SHOT L / R</div>
+          <div><b>A + B</b> STAR UPPERCUT</div>
+          <div><b>KEYS</b> A/D · S · Q/E · Z/X · SPACE</div>
         </div>
       </div>
     </div>
@@ -359,9 +326,10 @@
         <h2 id="pause-title" class="title-logo" style="font-size:24px;">BOUT PAUSED</h2>
         <div class="coach-tip" style="text-align:left;">
           <b>PRO TIPS TO WIN THE BELT:</b><br>
-          • <b>GUARD BREAK:</b> Gloves HIGH = rip Body Hooks (<b>Z/X</b>). Two clean body shots force his hands down so you can tag his chin (<b>Q/E</b>)!<br>
-          • <b>DODGE-CANCEL COUNTERS:</b> Dodge a swing with <b>A/D</b> and immediately punch—alternate L/R hands for faster high-pitch combo chains!<br>
-          • <b>STAR UPPERCUT:</b> Tag his face when he <b>winks/flexes</b> or flashes a golden star on a wind-up, then hit <b>SPACE</b>. Below 25% HP it's an instant knockdown!<br>
+          • <b>TOUCH:</b> Stick <b>◀ ▶</b> dodge, stick <b>▼</b> hold to block, <b>A/B</b> head punches, <b>▼+A/B</b> body shots, <b>A+B</b> star uppercut. Knocked down? Mash <b>A/B</b> to rise!<br>
+          • <b>GUARD BREAK:</b> Gloves HIGH = rip Body Hooks (<b>▼+A/B</b> or <b>Z/X</b>). Two clean body shots force his hands down so you can tag his chin (<b>A/B</b> or <b>Q/E</b>)!<br>
+          • <b>DODGE-CANCEL COUNTERS:</b> Dodge a swing with the <b>stick</b> and immediately punch—alternate L/R hands for faster high-pitch combo chains!<br>
+          • <b>STAR UPPERCUT:</b> Tag his face when he <b>winks/flexes</b> or flashes a golden star on a wind-up, then hit <b>A+B</b> (or <b>SPACE</b>). Below 25% HP it's an instant knockdown!<br>
           • <b>RED "!" WARNING:</b> Overhead Hammer Smash ("CRUSH!") is <b>unblockable</b>—dodge sideways!
         </div>
         <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:10px;">
@@ -390,21 +358,6 @@
     </div>
   </div>
 
-  <!-- ON-SCREEN NES ARCADE CONTROLS -->
-  <div id="controls-bar">
-    <div class="ctrl-group ctrl-move">
-      <button class="pad-btn" data-action="dodgeLeft" type="button">◀ DODGE<span class="k">A / ←</span></button>
-      <button class="pad-btn" data-action="block" type="button">■ BLOCK<span class="k">S / ↓</span></button>
-      <button class="pad-btn" data-action="dodgeRight" type="button">DODGE ▶<span class="k">D / →</span></button>
-    </div>
-    <button id="btn-star-pad" class="pad-btn star-btn" data-action="star" type="button">★ UPPERCUT<span class="k">SPACE</span></button>
-    <div class="ctrl-group ctrl-punch">
-      <button class="pad-btn head" data-action="headLeft" type="button">HEAD L<span class="k">Q</span></button>
-      <button class="pad-btn head" data-action="headRight" type="button">HEAD R<span class="k">E</span></button>
-      <button class="pad-btn body" data-action="bodyLeft" type="button">BODY L<span class="k">Z</span></button>
-      <button class="pad-btn body" data-action="bodyRight" type="button">BODY R<span class="k">X</span></button>
-    </div>
-  </div>
 </div>
 
 <script>
@@ -1250,7 +1203,7 @@
   const COACH_TIPS = [
     'HIT HIS BODY TWICE WHEN HE GUARDS HIGH TO BREAK HIS GUARD AND EXPOSE HIS CHIN!',
     'WHEN HE FLEXES AND WINKS, TAG HIS FACE RIGHT AWAY FOR AN INSTANT STAR!',
-    'DODGE HIS SWINGS WITH A/D AND IMMEDIATELY COUNTER — ALTERNATE L/R FOR FASTER COMBOS!',
+    'DODGE HIS SWINGS WITH THE STICK AND IMMEDIATELY COUNTER — ALTERNATE A/B FOR FASTER COMBOS!',
     'A RED "!" OVERHEAD SMASH CANNOT BE BLOCKED — DODGE SIDEWAYS FOR A HUGE OPENING!'
   ];
 
@@ -1292,15 +1245,14 @@
     if (flash > 0) { state.flash = Math.max(state.flash, flash); state.flashColor = color; }
   }
   function updateStarButtonUI() {
-    const btn = document.getElementById('btn-star-pad');
-    if (!btn) return;
-    if (state.player.stars > 0 && state.mode === 'fight' && !state.player.tired) {
-      btn.classList.add('ready');
-      btn.innerHTML = `★ UPPERCUT (${state.player.stars})<span class="k">SPACE</span>`;
-    } else {
-      btn.classList.remove('ready');
-      btn.innerHTML = `★ UPPERCUT<span class="k">SPACE</span>`;
-    }
+    // No pad bar anymore: a banked star makes the gptouch A/B buttons glow
+    // gold (A+B together throws the uppercut).
+    if (!touchCtl || !touchCtl._buttons) return;
+    const ready = state.player.stars > 0 && state.mode === 'fight' && !state.player.tired;
+    ['a', 'b'].forEach(id => {
+      const b = touchCtl._buttons[id];
+      if (b && b.el) b.el.classList.toggle('gp-star', ready);
+    });
   }
 
   // ==================== FLOW MANAGEMENT ====================
@@ -2101,23 +2053,36 @@
       g.fillStyle = '#fcfcfc'; g.fillRect(lx + 2, 45, 6, 1);
     }
 
+    // Spotlight beams from the two end floodlights, stepped NES-style,
+    // converging over the ring — cheap depth over the dark stadium.
+    g.fillStyle = '#fcfcfc';
+    for (let s = 0; s < 12; s++) {
+      const bw = 3 + s * 2;
+      g.globalAlpha = 0.055;
+      g.fillRect(25 - Math.floor(bw / 2) + s * 3, 49 + s * 4, bw, 4);
+      g.fillRect(221 - Math.floor(bw / 2) - s * 3, 49 + s * 4, bw, 4);
+    }
+    g.globalAlpha = 1;
+
     // Classic NES 8-bit tiered pixel crowd
     const cheerFrame = Math.floor(state.opp.breathe * 1.9) % 2;
     const excited = state.crowdExcited > 0.12;
     const shirtCols = ['#d82800', '#0058f8', '#f8b800', '#00a800', '#f878f8', '#fcfcfc'];
+    const shirtColsBack = ['#701400', '#002c78', '#7c5800', '#005400', '#7c3c7c', '#787878'];
 
     for (let row = 0; row < 4; row++) {
       const y = 51 + row * 11;
+      const cols = row === 0 ? shirtColsBack : shirtCols;
       g.fillStyle = row % 2 === 0 ? '#000014' : '#0c0c28';
       g.fillRect(0, y + 6, V_W, 5);
       for (let i = 0; i < 24; i++) {
         const x = 3 + i * 11 + ((row % 2) * 5);
         const bob = (excited && ((i + row + cheerFrame) % 2 === 0)) ? -2 : 0;
-        g.fillStyle = (i + row) % 3 === 0 ? '#c84c0c' : '#fca044';
+        g.fillStyle = row === 0 ? '#7c3406' : ((i + row) % 3 === 0 ? '#c84c0c' : '#fca044');
         g.fillRect(x + 2, y + bob, 4, 4);
         g.fillStyle = (i % 4 === 0) ? '#f8d830' : '#000000';
         g.fillRect(x + 2, y + bob, 4, 1);
-        g.fillStyle = shirtCols[(i * 3 + row * 5) % shirtCols.length];
+        g.fillStyle = cols[(i * 3 + row * 5) % cols.length];
         g.fillRect(x + 1, y + 4 + bob, 6, 5);
         if (excited && (i + cheerFrame) % 2 === 0) {
           g.fillRect(x, y + 1 + bob, 1, 4);
@@ -2149,6 +2114,9 @@
     g.fillRect(0, 120, V_W, 44);
     g.fillStyle = '#009c9c';
     g.fillRect(0, 164, V_W, 60);
+
+    // Printed mat logo underfoot, like a real title-fight canvas
+    drawPxText('CLOBBER-OUT!!', 128, 202, '#007070', 2, 'center', false);
 
     // Crisp perspective ring mat lines
     g.fillStyle = '#fcfcfc';
@@ -2505,6 +2473,242 @@
     if (state.bannerSub) drawPxText(state.bannerSub, 128, 120, '#3cbcfc', 1, 'center');
   }
 
+  // ==================== GPTOUCH — GAMEPRESS TOUCH STANDARD (inlined) ====================
+  // Lifted from gamepress kit/gptouch.js (the house standard, same code our
+  // other games ship): floating joystick anchoring under the thumb anywhere
+  // on the LEFT half, round A/B buttons bottom-right, PointerEvent pointerId
+  // isolation so stick and buttons never cancel each other, getInput() read
+  // once per frame with auto-consuming press edges. ESM exports stripped for
+  // this single-file build; logic unchanged.
+  function gpIsTouchDevice() {
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+    try {
+      if (new URLSearchParams(location.search).get('touch') === '0') return false;
+    } catch (e) { /* non-browser */ }
+    return ('ontouchstart' in window)
+      || (navigator.maxTouchPoints > 0)
+      || (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches);
+  }
+  function gpClampStick(dx, dy, maxRadius) {
+    const dist = Math.hypot(dx, dy);
+    if (dist < 1e-9 || maxRadius <= 0) return { x: 0, y: 0, mag: 0 };
+    const cl = Math.min(dist, maxRadius);
+    const nx = dx / dist, ny = dy / dist, m = cl / maxRadius;
+    return { x: nx * m, y: ny * m, mag: m };
+  }
+  function gpStickVector(dx, dy, maxRadius, deadzone = 0) {
+    const c = gpClampStick(dx, dy, maxRadius);
+    if (c.mag < deadzone || c.mag < 1e-9) return { x: 0, y: 0, mag: 0 };
+    const m = deadzone >= 1 ? 1 : (c.mag - deadzone) / (1 - deadzone);
+    return { x: (c.x / c.mag) * m, y: (c.y / c.mag) * m, mag: m };
+  }
+  const GP_BTN_STYLE = {
+    position: 'absolute',
+    borderRadius: '50%',
+    border: '2px solid rgba(255,255,255,.45)',
+    background: 'rgba(20,20,35,.38)',
+    color: '#fff',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    fontFamily: 'system-ui, sans-serif',
+    fontWeight: '800',
+    transform: 'scale(1)',
+    transition: 'transform .06s ease, background .06s ease',
+    WebkitTapHighlightColor: 'transparent',
+    userSelect: 'none',
+    pointerEvents: 'auto',
+    touchAction: 'none',
+  };
+  class GPTouchController {
+    constructor(options = {}) {
+      this.maxRadius = options.maxRadius || 56;
+      this.deadzone = options.deadzone ?? 0.18;
+      this.zIndex = options.zIndex || 1000;
+      this.enabled = false;
+      this.vector = { x: 0, y: 0 };
+      this._buttons = {};
+      this._defs = (options.buttons && options.buttons.length ? options.buttons : [
+        { id: 'a', label: 'A' },
+        { id: 'b', label: 'B' },
+      ]).slice(0, 4);
+      this._activeStickId = null;
+      this._stickOrigin = { x: 0, y: 0 };
+      this._els = null;
+      this._onDown = null; this._onMove = null; this._onUp = null;
+      const want = options.force === true || gpIsTouchDevice();
+      if (want && typeof document !== 'undefined') {
+        this._initDOM();
+        this._bindEvents();
+        this.enabled = true;
+      }
+    }
+    _initDOM() {
+      const overlay = document.createElement('div');
+      Object.assign(overlay.style, {
+        position: 'fixed', inset: '0', width: '100vw', height: '100vh',
+        pointerEvents: 'auto', touchAction: 'none', userSelect: 'none',
+        WebkitUserSelect: 'none', WebkitTapHighlightColor: 'transparent',
+        zIndex: String(this.zIndex),
+      });
+      const base = document.createElement('div');
+      Object.assign(base.style, {
+        position: 'absolute', width: this.maxRadius * 2 + 'px', height: this.maxRadius * 2 + 'px',
+        borderRadius: '50%', border: '2px solid rgba(255,255,255,.4)',
+        background: 'rgba(255,255,255,.07)', transform: 'translate(-50%,-50%)',
+        display: 'none', pointerEvents: 'none',
+      });
+      const knob = document.createElement('div');
+      Object.assign(knob.style, {
+        position: 'absolute', width: Math.round(this.maxRadius * 0.92) + 'px', height: Math.round(this.maxRadius * 0.92) + 'px',
+        borderRadius: '50%', background: 'rgba(255,255,255,.5)',
+        boxShadow: '0 0 12px rgba(255,255,255,.35)', transform: 'translate(-50%,-50%)',
+        display: 'none', pointerEvents: 'none',
+      });
+      overlay.appendChild(base);
+      overlay.appendChild(knob);
+      // Right-side circular cluster, primary button biggest and lowest.
+      this._defs.forEach((def, i) => {
+        const size = def.size || (i === 0 ? 84 : 64);
+        const el = document.createElement('div');
+        Object.assign(el.style, GP_BTN_STYLE, {
+          right: (20 + i * 92) + 'px',
+          bottom: (96 - i * 30) + 'px',
+          width: size + 'px', height: size + 'px',
+          fontSize: Math.round(size * 0.32) + 'px',
+        });
+        el.textContent = def.label || def.id.toUpperCase();
+        el.dataset.gptouch = def.id;
+        overlay.appendChild(el);
+        this._buttons[def.id] = { held: false, pressed: false, el, pointerId: null, def };
+      });
+      document.body.appendChild(overlay);
+      this._els = { overlay, base, knob };
+    }
+    _hitButton(x, y) {
+      for (const id in this._buttons) {
+        const b = this._buttons[id];
+        const r = b.el.getBoundingClientRect();
+        if (x >= r.left - 8 && x <= r.right + 8 && y >= r.top - 8 && y <= r.bottom + 8) return b;
+      }
+      return null;
+    }
+    _bindEvents() {
+      const { overlay, base, knob } = this._els;
+      this._onDown = (e) => {
+        if (e.cancelable) e.preventDefault();
+        const b = this._hitButton(e.clientX, e.clientY);
+        if (b && b.pointerId === null) {
+          b.pointerId = e.pointerId;
+          b.held = true; b.pressed = true;
+          b.el.style.transform = 'scale(0.86)';
+          b.el.style.background = 'rgba(255,255,255,.45)';
+          e.preventDefault();
+          return;
+        }
+        if (e.clientX < window.innerWidth / 2 && this._activeStickId === null && !b) {
+          this._activeStickId = e.pointerId;
+          this._stickOrigin = { x: e.clientX, y: e.clientY };
+          base.style.left = e.clientX + 'px'; base.style.top = e.clientY + 'px'; base.style.display = 'block';
+          knob.style.left = e.clientX + 'px'; knob.style.top = e.clientY + 'px'; knob.style.display = 'block';
+          e.preventDefault();
+        }
+      };
+      this._onMove = (e) => {
+        if (e.pointerId !== this._activeStickId) return;
+        const dx = e.clientX - this._stickOrigin.x;
+        const dy = e.clientY - this._stickOrigin.y;
+        const v = gpStickVector(dx, dy, this.maxRadius, this.deadzone);
+        this.vector.x = v.x; this.vector.y = v.y;
+        const c = gpClampStick(dx, dy, this.maxRadius);
+        const dist = Math.hypot(dx, dy) || 1e-9;
+        knob.style.left = (this._stickOrigin.x + (dx / dist) * c.mag * this.maxRadius) + 'px';
+        knob.style.top = (this._stickOrigin.y + (dy / dist) * c.mag * this.maxRadius) + 'px';
+        if (e.cancelable) e.preventDefault();
+      };
+      const release = (e) => {
+        if (e.pointerId === this._activeStickId) {
+          this._activeStickId = null;
+          this.vector.x = 0; this.vector.y = 0;
+          base.style.display = 'none'; knob.style.display = 'none';
+        }
+        for (const id in this._buttons) {
+          const b = this._buttons[id];
+          if (e.pointerId === b.pointerId) {
+            b.pointerId = null; b.held = false;
+            b.el.style.transform = 'scale(1)';
+            b.el.style.background = 'rgba(20,20,35,.38)';
+          }
+        }
+      };
+      this._onUp = release;
+      overlay.addEventListener('pointerdown', this._onDown);
+      overlay.addEventListener('pointermove', this._onMove);
+      overlay.addEventListener('pointerup', this._onUp);
+      overlay.addEventListener('pointercancel', this._onUp);
+      this._onTouch = (e) => { if (e.cancelable) e.preventDefault(); };
+      overlay.addEventListener('touchstart', this._onTouch, { passive: false });
+      overlay.addEventListener('touchmove', this._onTouch, { passive: false });
+      this._onGesture = (e) => { e.preventDefault(); };
+      document.addEventListener('gesturestart', this._onGesture, { passive: false });
+      document.addEventListener('gesturechange', this._onGesture, { passive: false });
+    }
+    getInput() {
+      const out = { x: this.vector.x, y: this.vector.y };
+      for (const id in this._buttons) {
+        const b = this._buttons[id];
+        out[id] = b.held;
+        out[id + 'Pressed'] = b.pressed;
+        b.pressed = false;
+      }
+      if (!('a' in out)) { out.a = false; out.aPressed = false; }
+      if (!('b' in out)) { out.b = false; out.bPressed = false; }
+      return out;
+    }
+  }
+
+  // Cherie's mapping: stick side = dodge, stick back (down) = block,
+  // A = left head, B = right head, down+A/B = body shots, A+B = star.
+  let touchCtl = null;
+  try {
+    touchCtl = new GPTouchController({
+      buttons: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }],
+      zIndex: 1000,
+    });
+  } catch (e) { touchCtl = null; }
+  let touchVis = null;
+  let dodgeLatchL = false, dodgeLatchR = false;
+
+  function pollTouchControls() {
+    if (!touchCtl || !touchCtl.enabled) return;
+    // The overlay only exists during play: title / menus / pause keep their
+    // DOM buttons, and the header (z 1100) stays tappable even mid-fight.
+    const want = state.mode === 'fight' || state.mode === 'knockdown' || state.mode === 'intro';
+    if (touchVis !== want) {
+      touchVis = want;
+      if (touchCtl._els) touchCtl._els.overlay.style.display = want ? 'block' : 'none';
+      if (!want) { dodgeLatchL = false; dodgeLatchR = false; }
+    }
+    if (!want) return;
+    const ti = touchCtl.getInput();
+    const down = ti.y > 0.42 && Math.abs(ti.y) >= Math.abs(ti.x) * 0.8;
+    // Buttons first: a press while the stick is back is a body shot, not a block.
+    if (ti.aPressed && ti.b) { handleAction('star'); return; }
+    if (ti.bPressed && ti.a) { handleAction('star'); return; }
+    if (ti.aPressed && ti.bPressed) { handleAction('star'); return; }
+    if (ti.aPressed) { handleAction(down ? 'bodyLeft' : 'headLeft'); return; }
+    if (ti.bPressed) { handleAction(down ? 'bodyRight' : 'headRight'); return; }
+    // Stick: sideways flick = dodge (edge-triggered per push, re-arms near centre).
+    if (ti.x < -0.5 && Math.abs(ti.x) > Math.abs(ti.y)) {
+      if (!dodgeLatchL) { dodgeLatchL = true; handleAction('dodgeLeft'); }
+    } else if (ti.x > -0.25) dodgeLatchL = false;
+    if (ti.x > 0.5 && Math.abs(ti.x) > Math.abs(ti.y)) {
+      if (!dodgeLatchR) { dodgeLatchR = true; handleAction('dodgeRight'); }
+    } else if (ti.x < 0.25) dodgeLatchR = false;
+    // Stick back held = block (refreshes the guard while held).
+    if (down) handleAction('block');
+  }
+
   // ==================== INPUT & UI BINDINGS ====================
   const KEY_MAP = {
     KeyA: 'dodgeLeft', ArrowLeft: 'dodgeLeft',
@@ -2531,17 +2735,6 @@
       if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
       if (!e.repeat || act === 'block') handleAction(act);
     }
-  });
-
-  document.querySelectorAll('.pad-btn[data-action]').forEach(btn => {
-    const act = btn.getAttribute('data-action');
-    const trigger = (ev) => {
-      ev.preventDefault();
-      btn.classList.add('pressed');
-      handleAction(act);
-      setTimeout(() => btn.classList.remove('pressed'), 120);
-    };
-    btn.addEventListener('pointerdown', trigger);
   });
 
   document.querySelectorAll('.diff-btn').forEach(btn => {
@@ -2636,6 +2829,7 @@
   function loop(ts) {
     const dt = Math.min(0.05, (ts - lastTime) / 1000 || 0.016);
     lastTime = ts;
+    pollTouchControls();
     update(dt);
     render();
     rafId = requestAnimationFrame(loop);
