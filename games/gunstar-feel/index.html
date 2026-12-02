@@ -65,7 +65,7 @@
     <button class="bigbtn" id="btnAgain">↻ PLAY AGAIN</button>
   </div>
 </div>
-<div id="foot">Fan homage — Gunstar Heroes © Treasure / Sega. Not affiliated. Sprites are original pixel maps drawn after the real designs; ripped sheets live on The Spriters Resource.</div>
+<div id="foot">Fan homage — Gunstar Heroes © Treasure / Sega. Not affiliated. Character and stage sprites are the original game rips via The Spriters Resource; drawn stand-ins remain as a load fallback.</div>
 
 <script type="module">
 import { TouchController, isTouchDevice } from './gptouch.js';
@@ -300,6 +300,41 @@ const CARRIER = makeSprite([
 "....K....K....",
 "...KK....KK...",
 ], { K:'#23262e', W:'#dfe7ef', R:'#e8402a' });
+
+// ================= real sprite atlas (Spriters Resource rips; drawn sprites above stay as load fallback) =================
+const ATLAS_FRAMES = {"blue_hold":[794,0,33,32],"blue_jump":[487,0,27,42],"blue_run0":[766,0,26,34],"blue_run1":[672,0,26,36],"blue_run2":[601,0,29,38],"blue_run3":[700,0,27,35],"blue_slide":[632,0,38,37],"blue_stand":[574,0,25,38],"dress_mush":[215,0,238,58],"dress_strip":[0,124,208,30],"dress_tree":[0,0,213,122],"min_held":[450,124,13,19],"min_run0":[523,124,17,15],"min_run1":[483,124,18,16],"min_run2":[465,124,16,17],"min_run3":[503,124,18,16],"pr_eball":[542,124,15,15],"pr_fire":[577,124,8,8],"pr_orb":[569,124,6,8],"pr_shot":[559,124,8,8],"pr_zap":[587,124,24,7],"red_hang":[856,0,20,30],"red_hold":[729,0,35,34],"red_jump":[210,124,29,29],"red_run0":[241,124,25,29],"red_run1":[292,124,27,27],"red_run2":[321,124,30,27],"red_run3":[353,124,25,27],"red_run4":[268,124,22,28],"red_run5":[380,124,30,26],"red_slide":[412,124,36,24],"red_stand":[829,0,25,30],"sol_held":[516,0,25,42],"sol_lob":[543,0,29,39],"sol_shoot":[455,0,30,43]};
+const MIN = {}, PROJ = {}, DRESS = {};
+let atlasReady = false;
+(function loadAtlas() {
+  const img = new Image();
+  img.onload = () => {
+    const cut = (name, targetH) => {
+      const [x, y, w, h] = ATLAS_FRAMES[name];
+      const s = targetH / h, c = document.createElement('canvas');
+      c.width = Math.round(w * s); c.height = targetH;
+      c.getContext('2d').drawImage(img, x, y, w, h, 0, 0, c.width, c.height);
+      c._w = c.width; c._h = c.height; return c;
+    };
+    const skin = new URLSearchParams(location.search).get('skin') === 'blue' ? 'blue' : 'red';
+    HERO.stand = cut(skin + '_stand', 46);
+    HERO.jump = cut(skin + '_jump', 46);
+    HERO.hold = cut(skin + '_hold', 46);
+    HERO.hang = cut(skin === 'blue' ? 'blue_hold' : 'red_hang', 46);
+    HERO.slide = cut(skin + '_slide', 27);
+    HERO.runCyc = skin === 'blue'
+      ? [0, 1, 2, 3].map(i => cut('blue_run' + i, 46))
+      : [0, 1, 2, 3, 4, 5].map(i => cut('red_run' + i, 46));
+    HERO.run1 = HERO.runCyc[0]; HERO.run2 = HERO.runCyc[2];
+    SOL.shoot = cut('sol_shoot', 40); SOL.lob = cut('sol_lob', 40); SOL.held = cut('sol_held', 40);
+    MIN.runCyc = [0, 1, 2, 3].map(i => cut('min_run' + i, 34));
+    MIN.held = cut('min_held', 34); MIN.ready = true;
+    PROJ.shot = cut('pr_shot', 9); PROJ.orb = cut('pr_orb', 11); PROJ.zap = cut('pr_zap', 7);
+    PROJ.fire = cut('pr_fire', 14); PROJ.eball = cut('pr_eball', 11); PROJ.ready = true;
+    DRESS.tree = cut('dress_tree', 122); DRESS.strip = cut('dress_strip', 30); DRESS.ready = true;
+    atlasReady = true;
+  };
+  img.src = 'atlas.png';
+})();
 
 // ================= audio (tiny synth, gesture-started) =================
 let AC = null;
@@ -798,6 +833,7 @@ function updateProjectiles(dt) {
       }
       if (Math.random() < 0.5) S.parts.push({ x: bl.x, y: bl.y, vx: 0, vy: 0, life: 0.18, col: bl.kind === 'orb' ? '#7dff6a' : '#ff7a2e', r: 2, ring: false });
     }
+    const ox = bl.x, oy = bl.y;
     bl.x += bl.vx * dt; bl.y += bl.vy * dt; bl.life -= dt;
     let hit = bl.life <= 0 || solidAt(bl.x - 1, bl.y - 1, 2, 2);
     if (!hit) for (const e of S.enemies) {
@@ -810,12 +846,24 @@ function updateProjectiles(dt) {
     }
     if (!hit && S.boss && !S.boss.dead) {
       const c = bossCore(S.boss), bd = bossBody(S.boss);
-      if (Math.hypot(c.x - bl.x, c.y - bl.y) < c.r + bl.r) {
+      // swept test: distance from core centre to this step's travel segment — a point
+      // test lets fast shots die on the armour AABB one step before entering the core ring
+      const sdx = bl.x - ox, sdy = bl.y - oy, sl2 = sdx * sdx + sdy * sdy || 1;
+      let st = ((c.x - ox) * sdx + (c.y - oy) * sdy) / sl2; st = Math.max(0, Math.min(1, st));
+      const segD = Math.hypot(c.x - (ox + st * sdx), c.y - (oy + st * sdy));
+      if (segD < c.r + bl.r) {
         if (bl.kind === 'boom' || bl.kind === 'fireorb') explode(bl.x, bl.y, false, 0);
         hurtBoss(bl.dmg); hit = true;
       } else if (overlap({ x: bl.x - 2, y: bl.y - 2, w: 4, h: 4 }, bd)) {
-        S.parts.push({ x: bl.x, y: bl.y, vx: -bl.vx * 0.2, vy: -40, life: 0.15, col: '#ffe9a8', r: 2, ring: false });
-        hit = true; // armor: sparks, no damage — aim for the core
+        // the core sits behind the armour face: a shot whose line passes through the
+        // core keeps flying (it is on a core trajectory); all other shots spark off
+        const spd = Math.hypot(bl.vx, bl.vy) || 1;
+        const ahead = (c.x - bl.x) * bl.vx + (c.y - bl.y) * bl.vy > 0;
+        const perp = Math.abs((c.x - bl.x) * bl.vy - (c.y - bl.y) * bl.vx) / spd;
+        if (!(ahead && perp < c.r + bl.r)) {
+          S.parts.push({ x: bl.x, y: bl.y, vx: -bl.vx * 0.2, vy: -40, life: 0.15, col: '#ffe9a8', r: 2, ring: false });
+          hit = true; // armor: sparks, no damage — aim for the core
+        }
       }
     }
     if (!hit) for (const c of S.carriers) {
@@ -903,6 +951,7 @@ function render() {
     const wx = i * 210 + 60, sx = wx - S.camX * 0.6;
     if (sx < -70 || sx > VW + 40) continue;
     if (wx > 1750) { ctx.fillStyle = '#3a4157'; ctx.fillRect(sx, 96, 54, 152); ctx.fillStyle = '#ff5340'; ctx.fillRect(sx + 8, 108, 6, 6); ctx.fillRect(sx + 38, 130, 6, 6); }
+    else if (DRESS.ready && i % 2 === 0) { ctx.drawImage(DRESS.tree, sx - 58, GROUND_Y - 88, 150, 88); }
     else { ctx.fillStyle = '#8a9a5b'; ctx.fillRect(sx, 168, 20, 80); ctx.fillRect(sx - 5, 160, 30, 10); }
   }
   ctx.save();
@@ -923,6 +972,7 @@ function render() {
     for (let x = s.x + 6; x < s.x + s.w; x += 26) ctx.fillRect(x, s.y + 14, 12, 5);
     ctx.fillStyle = fort ? '#78839c' : '#57b24a'; ctx.fillRect(s.x, s.y, s.w, 7);
     ctx.fillStyle = fort ? '#9aa7c2' : '#8fe06a'; ctx.fillRect(s.x, s.y, s.w, 3);
+    if (!fort && DRESS.ready) ctx.drawImage(DRESS.strip, s.x, s.y - 2, s.w, 12);
     if (fort) { ctx.fillStyle = '#ffd23e'; for (let x = s.x + 4; x < s.x + s.w; x += 34) { ctx.save(); ctx.translate(x, s.y + 16); ctx.rotate(0.6); ctx.fillRect(-7, -2, 14, 4); ctx.restore(); } }
   }
   // fortress gate behind boss
@@ -940,8 +990,12 @@ function render() {
   // enemies
   for (const e of S.enemies) {
     if (e.dead) continue;
-    let spr = e.type === 'shooter' || e.type === 'lobber' ? SOL.shoot : (Math.floor(e.t * 8) % 2 ? SOL.run1 : SOL.run2);
-    if (e.heldBy) spr = SOL.held;
+    let spr;
+    if (e.type === 'shooter') spr = SOL.shoot;
+    else if (e.type === 'lobber') spr = SOL.lob || SOL.shoot;
+    else if (MIN.ready) spr = MIN.runCyc[Math.floor(e.t * 8) % MIN.runCyc.length];
+    else spr = Math.floor(e.t * 8) % 2 ? SOL.run1 : SOL.run2;
+    if (e.heldBy) spr = e.type === 'rusher' && MIN.ready ? MIN.held : SOL.held;
     if (e.thrown) { ctx.save(); ctx.translate(e.x + e.w / 2, e.y + e.h / 2); ctx.rotate(S.t * 14); ctx.drawImage(spr, -spr._w / 2, -spr._h / 2); ctx.restore(); }
     else drawSprite(spr, e.x + e.w / 2, e.y + e.h, e.face > 0);
     if (e.flashT > 0) { ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.fillRect(e.x, e.y, e.w, e.h); }
@@ -955,7 +1009,7 @@ function render() {
     else if (p.held) spr = HERO.hold;
     else if (p.slideT > 0) spr = HERO.slide;
     else if (!p.onGround) spr = HERO.jump;
-    else if (Math.abs(p.vx) > 12) spr = Math.floor(p.animT * 11) % 2 ? HERO.run1 : HERO.run2;
+    else if (Math.abs(p.vx) > 12) spr = HERO.runCyc ? HERO.runCyc[Math.floor(p.animT * 11) % HERO.runCyc.length] : (Math.floor(p.animT * 11) % 2 ? HERO.run1 : HERO.run2);
     drawSprite(spr, p.x + p.w / 2, p.y + p.h, p.face < 0);
     // gun arm at shoulder, rotated to aim
     ctx.save();
@@ -976,14 +1030,29 @@ function render() {
     ctx.lineTo(p.beam.x + Math.cos(p.beam.ang) * d, p.beam.y + Math.sin(p.beam.ang) * d); ctx.stroke();
   }
   // bullets
-  for (const b of S.bullets) {
-    ctx.fillStyle = b.kind === 'orb' || b.kind === 'CF' ? '#7dff6a' : b.kind === 'zap' ? '#aef4ff' :
-                    b.kind === 'boom' || b.kind === 'fireorb' ? '#ff7a2e' : b.kind === 'pierce' ? '#53d9ff' : '#ffe14d';
-    ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 1, 0, 7); ctx.fill();
-    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(b.x, b.y, 1.4, 0, 7); ctx.fill();
+  if (PROJ.ready) {
+    for (const b of S.bullets) {
+      const spr = b.kind === 'orb' || b.kind === 'CF' ? PROJ.orb : b.kind === 'boom' || b.kind === 'fireorb' ? PROJ.fire :
+                  b.kind === 'zap' || b.kind === 'pierce' ? PROJ.zap : PROJ.shot;
+      ctx.save(); ctx.translate(b.x, b.y);
+      if (spr === PROJ.zap || spr === PROJ.orb) ctx.rotate(Math.atan2(b.vy, b.vx));
+      ctx.drawImage(spr, -spr._w / 2, -spr._h / 2); ctx.restore();
+    }
+    for (const b of S.ebullets) {
+      if (b.bomb) { ctx.fillStyle = '#23262e'; ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 0.8, 0, 7); ctx.fill();
+        ctx.fillStyle = '#ffd23e'; ctx.fillRect(b.x - 1, b.y - 1, 2, 2); }
+      else ctx.drawImage(PROJ.eball, b.x - PROJ.eball._w / 2, b.y - PROJ.eball._h / 2);
+    }
+  } else {
+    for (const b of S.bullets) {
+      ctx.fillStyle = b.kind === 'orb' || b.kind === 'CF' ? '#7dff6a' : b.kind === 'zap' ? '#aef4ff' :
+                      b.kind === 'boom' || b.kind === 'fireorb' ? '#ff7a2e' : b.kind === 'pierce' ? '#53d9ff' : '#ffe14d';
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 1, 0, 7); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(b.x, b.y, 1.4, 0, 7); ctx.fill();
+    }
+    for (const b of S.ebullets) { ctx.fillStyle = b.bomb ? '#23262e' : '#ff5340'; ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 0.8, 0, 7); ctx.fill();
+      ctx.fillStyle = '#ffd23e'; ctx.fillRect(b.x - 1, b.y - 1, 2, 2); }
   }
-  for (const b of S.ebullets) { ctx.fillStyle = b.bomb ? '#23262e' : '#ff5340'; ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 0.8, 0, 7); ctx.fill();
-    ctx.fillStyle = '#ffd23e'; ctx.fillRect(b.x - 1, b.y - 1, 2, 2); }
   // particles
   for (const pt of S.parts) {
     if (pt.ring) { ctx.strokeStyle = pt.col; ctx.globalAlpha = Math.max(0, pt.life * 3); ctx.lineWidth = 2;
@@ -1083,6 +1152,7 @@ requestAnimationFrame(frame);
 
 // debug hooks for the QA harness (staging only; gameplay input stays real)
 window.__gun = {
+  atlas: () => atlasReady,
   S: () => S,
   start: startGame,
   warp(x) { const p = S.player; p.x = x; p.y = GROUND_Y - 200; p.vy = 0; },
