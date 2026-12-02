@@ -56,7 +56,8 @@
      [LIGHT]  golden-hour grade, day->dusk drift, light pools
      [POWER]  nitro / shield / rapid / magnet pickups, boost pads
      [EVENTS] roadblocks, boss truck, combo + near-miss scoring
-     [GUNNER] at 60 s: 30 s over-the-shoulder bed-gun view, then back.
+     [GUNNER] at 60 s: 30 s in-the-bed gun view facing out the back
+              at the trailing pack, then back.
               Hospital Escape ambulance-chase rig adapted to 2D (see
               the [GUNNER] block below drawGunner for what was borrowed).
    ============================================================ */
@@ -204,9 +205,32 @@ async function extractSprites(){
   SPR.wrecks = [128, 130, 128, 128, 130].map(L => fleetSpr('wreck-truck', L));
 
   // [GUNNER] the truck's rear view (bed + mounted gun) from sheet2's top
-  // row — the over-the-shoulder foreground during the gunner event.
+  // row — kept only as a fallback foreground for the gunner event.
   const rearC = s2.comps.find(c=>c.x>1200 && c.y<60 && c.w>=40 && c.w<=80 && c.h>=60 && c.h<=100);
   SPR.rear = rearC ? cut(s2.keyed, rearC) : null;
+
+  // [GUNNER] the gun deck: the BED of the top-down player truck, flipped
+  // so the TAILGATE is the far edge. The gunner view is drawn from IN the
+  // bed facing out the back — this deck is its foreground frame, and the
+  // live gun (drawn procedurally in drawGunner) sits on it pointing out.
+  SPR.gunDeck = null;
+  { const timg = fleetImgs['player-truck'];
+    if (timg){
+      const sy0 = Math.floor(timg.height*0.46);
+      const crop = document.createElement('canvas');
+      crop.width = timg.width; crop.height = timg.height - sy0;
+      crop.getContext('2d').drawImage(timg, 0, sy0, timg.width, crop.height, 0, 0, crop.width, crop.height);
+      const fc = document.createElement('canvas'); fc.width = crop.width; fc.height = crop.height;
+      const fx2 = fc.getContext('2d');
+      fx2.translate(0, fc.height); fx2.scale(1, -1); fx2.drawImage(crop, 0, 0);
+      fx2.setTransform(1, 0, 0, 1, 0, 0);
+      // stamp clean ribbed bed floor over the painted gun — in the sprite
+      // it points at the cab, the wrong way for this view; the drawn gun
+      // covers the mount, this hides the painted barrel.
+      fx2.drawImage(fc, fc.width*0.40, fc.height*0.10, fc.width*0.20, fc.height*0.22,
+                          fc.width*0.40, fc.height*0.64, fc.width*0.20, fc.height*0.32);
+      SPR.gunDeck = { img: fc, w: fc.width, h: fc.height };
+    } }
 
   // explosions from sheet1: fire frames (hot) then smoke frames (grey)
   const boomAll = s1.comps.filter(c=>c.asp>=0.75 && c.asp<=1.35 && c.w>=85 && c.w<=170 &&
@@ -253,7 +277,7 @@ async function extractSprites(){
   __dbg.spriteInfo = {
     player: 'player-truck',
     enemies: SPR.enemies.length, wrecks: SPR.wrecks.length, boomFrames: SPR.boom.length,
-    rear: !!SPR.rear, heart: !!SPR.heart, wrench: !!SPR.wrench, barrel: !!SPR.barrel,
+    rear: !!SPR.rear, gunDeck: !!SPR.gunDeck, heart: !!SPR.heart, wrench: !!SPR.wrench, barrel: !!SPR.barrel,
     tracer: !!SPR.tracer, cacti: SPR.cacti.length, props3: SPR.props3.length,
     comps: [s1.comps.length, s2.comps.length, s3.comps.length],
     fleet: SPR.enemies.map(s => s.fleet)
@@ -1000,21 +1024,60 @@ function gunProject(x, y){
   const rx = x-player.wx, ry = y-player.wy;
   const d = -(rx*fx + ry*fy);       // distance behind the truck
   const lat = rx*(-fy) + ry*fx;     // right-positive lateral
-  if (d < -60 || d > 1600) return null;
+  if (d < 0 || d > 1600) return null; // strictly behind: the gunner faces
+                                      // out the back, nothing ahead renders
   const dd = Math.max(22, d);
   const s = 85/(dd+85);             // 1 at the tailgate -> 0 at the horizon
   return { sx: W/2 - lat*(1.9*s+0.12), sy: H*0.34 + (H-H*0.34)*s, s, d };
 }
-function gunTruckRect(){
-  const rs = SPR.rear;
-  const tw = W*0.74, th = rs ? tw*rs.h/rs.w : tw*0.8;
+/* [GUNNER] foreground geometry: you are IN the bed facing out the back.
+   The deck (the truck bed, tailgate far) fills the bottom of the frame;
+   the mounted gun sits low-centre with its barrel pointing INTO the
+   screen — mx,my is the muzzle tip, where flash and tracers originate.
+   The whole rig sways with the road and swings a little with the aim. */
+function gunDeckGeom(){
   const sway = Math.sin(game.t*1.3)*3 - Math.max(-9, Math.min(9, (roadCX(player.wy+500)-player.wx)*0.03));
   const bob = Math.sin(game.t*7.3)*1.6;
-  const x = W/2 - tw/2 + sway, y = H - th*0.84 + bob;
-  return { x, y, w: tw, h: th, mx: x+tw*0.5, my: y+th*0.10 }; // mx,my = muzzle
+  const aimX = (gun.ax-0.5)*26, aimY = (gun.ay-0.55)*12;
+  const cx = W/2 + sway + aimX*0.35;
+  return { cx, top: H*0.585 + bob*0.4, bot: H + 14 + bob,
+           topW: W*0.80, botW: W*1.12, mx: cx + aimX, my: H*0.47 + aimY };
+}
+function drawBedGun(dg){
+  const cx = dg.cx, base = H*0.845;
+  ctx.save();
+  // pintle post dropping off the bottom of the frame
+  ctx.fillStyle = '#17171a'; ctx.fillRect(cx-9, H*0.93, 18, H*0.09);
+  // barrel: tapered, receiver -> muzzle tip, pointing away from viewer
+  ctx.fillStyle = '#232329';
+  ctx.beginPath();
+  ctx.moveTo(cx-8, base); ctx.lineTo(dg.mx-3.5, dg.my); ctx.lineTo(dg.mx+3.5, dg.my); ctx.lineTo(cx+8, base);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.strokeStyle = 'rgba(200,205,215,0.35)'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.moveTo(cx-2.5, base-2); ctx.lineTo(dg.mx-1, dg.my+4); ctx.stroke();
+  // muzzle brake + front sight post
+  ctx.fillStyle = '#17171a'; ctx.fillRect(dg.mx-5.5, dg.my-2, 11, 15);
+  ctx.fillRect(dg.mx-1, dg.my+16, 2, 8);
+  // receiver
+  ctx.fillStyle = '#2a2a31'; rr(ctx, cx-58, base, 116, H*0.135, 7); ctx.fill();
+  ctx.strokeStyle = '#101013'; ctx.lineWidth = 2; rr(ctx, cx-58, base, 116, H*0.135, 7); ctx.stroke();
+  ctx.fillStyle = '#3b3b44'; rr(ctx, cx-58, base, 116, 12, 6); ctx.fill();
+  // ammo box (olive) + belt links feeding the receiver
+  ctx.fillStyle = '#4c5626'; rr(ctx, cx-96, base+16, 34, 40, 4); ctx.fill();
+  ctx.strokeStyle = '#101013'; ctx.lineWidth = 2; rr(ctx, cx-96, base+16, 34, 40, 4); ctx.stroke();
+  ctx.fillStyle = '#c8a24a';
+  for (let i=0;i<4;i++) ctx.fillRect(cx-60+i*7, base+8, 4, 7);
+  // spade grips
+  ctx.strokeStyle = '#17171a'; ctx.lineWidth = 6; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx-40, base+H*0.10); ctx.lineTo(cx-58, base+H*0.145);
+  ctx.moveTo(cx+40, base+H*0.10); ctx.lineTo(cx+58, base+H*0.145);
+  ctx.stroke();
+  ctx.restore();
 }
 function gunShoot(){
-  const tr = gunTruckRect();
+  const tr = gunDeckGeom();
   const axp = gun.ax*W, ayp = gun.ay*H;
   let best = null, bestScore = 1e9, hx = axp, hy = ayp;
   for (const e of enemies){
@@ -1178,16 +1241,39 @@ function drawGunner(){
     ctx.fillText(f.txt, p.sx, p.sy - 60*p.s - f.t*40);
   }
   ctx.restore();
-  // ---- the truck itself: rear view + bed gun, near foreground ----
-  const tr = gunTruckRect();
-  ctx.fillStyle = 'rgba(20,10,4,0.35)';
-  ctx.beginPath(); ctx.ellipse(tr.mx, H+6, tr.w*0.52, 26, 0, 0, 7); ctx.fill();
-  if (SPR.rear) ctx.drawImage(SPR.rear.img, tr.x, tr.y, tr.w, tr.h);
-  else { ctx.fillStyle = '#4a4426'; rr(ctx, tr.x, tr.y+tr.h*0.25, tr.w, tr.h*0.75, 10); ctx.fill();
-         ctx.fillStyle = '#2e2a18'; ctx.fillRect(tr.mx-7, tr.y, 14, tr.h*0.3); }
+  // ---- the gun deck: you're IN the bed, facing out the back ----
+  const dg = gunDeckGeom();
+  if (SPR.gunDeck){
+    const deck = SPR.gunDeck.img, dch = SPR.gunDeck.h, dcw = SPR.gunDeck.w;
+    // perspective slices: tailgate (far) narrow + compressed, near edge
+    // of the bed wide — the floor recedes away from the viewer
+    const N = 26;
+    let prevY = dg.top;
+    for (let i=1;i<=N;i++){
+      const t = i/N, te = Math.pow(t, 1.22);
+      const y = dg.top + (dg.bot-dg.top)*te, wdt = dg.topW + (dg.botW-dg.topW)*t;
+      ctx.drawImage(deck, 0, (i-1)/N*dch, dcw, dch/N, dg.cx-wdt/2, prevY, wdt, Math.max(1, y-prevY)+1);
+      prevY = y;
+    }
+    // tailgate lip: hard dark edge where the bed ends and the road begins
+    ctx.fillStyle = 'rgba(24,20,12,0.85)';
+    ctx.fillRect(dg.cx-dg.topW/2, dg.top-3, dg.topW, 5);
+    ctx.fillStyle = 'rgba(255,214,150,0.20)';
+    ctx.fillRect(dg.cx-dg.topW/2, dg.top-8, dg.topW, 3);
+    // bed rails converging toward the viewer, framing the bottom corners
+    ctx.strokeStyle = 'rgba(20,16,8,0.55)'; ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.moveTo(dg.cx-dg.topW/2, dg.top); ctx.lineTo(dg.cx-dg.botW/2, dg.bot);
+    ctx.moveTo(dg.cx+dg.topW/2, dg.top); ctx.lineTo(dg.cx+dg.botW/2, dg.bot);
+    ctx.stroke();
+    drawBedGun(dg);
+  } else if (SPR.rear) { // fallback: the old exterior rear-view frame
+    const rs = SPR.rear, tw = W*0.74, th = tw*rs.h/rs.w;
+    ctx.drawImage(rs.img, dg.cx-tw/2, H-th*0.84, tw, th);
+  }
   if (gun.flash>0){
     ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = Math.min(1, gun.flash*14);
-    ctx.drawImage(ART.glow, tr.mx-90, tr.my-90, 180, 180); ctx.restore();
+    ctx.drawImage(ART.glow, dg.mx-90, dg.my-90, 180, 180); ctx.restore();
   }
   for (const f of gunFx){
     const a = 1 - f.t/0.09;
