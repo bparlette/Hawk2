@@ -78,6 +78,8 @@ const PAL = {
 
 // ---------- world ----------
 const WORLD_R = 280;                       // metres, soft round world
+const VILLAGE = { x: -52, y: -38 };        // the Christmas village, out west
+const SLED = { x1: VILLAGE.x + 15, y1: VILLAGE.y - 7, x2: VILLAGE.x + 24, y2: VILLAGE.y + 5 };  // sled run, top -> bottom
 const objects = [];                        // {x,y,type,var,r,alive,seed}
 const ABSORB = {                           // type -> {minBallD, radiusGain}
   pile:{ minD:0.0, gain:0.070 }, bush:{ minD:0.8, gain:0.045 },
@@ -96,6 +98,12 @@ function scatter(){
         let nearSite = false;
         for (const s of sites){ if (dist2(x,y,s.x,s.y) < 4.2*4.2) { nearSite = true; break; } }
         if (nearSite) continue;
+        if (dist2(x,y,VILLAGE.x,VILLAGE.y) < 16*16) continue;    // village green stays clear
+        { // sled run stays clear too
+          const dx = SLED.x2-SLED.x1, dy = SLED.y2-SLED.y1, L2 = dx*dx+dy*dy;
+          let tt = ((x-SLED.x1)*dx + (y-SLED.y1)*dy)/L2; tt = Math.max(0, Math.min(1, tt));
+          if (dist2(x,y,SLED.x1+tt*dx,SLED.y1+tt*dy) < 2.3*2.3) continue;
+        }
         let ok = true;
         for (const o of objects){ if (dist2(x,y,o.x,o.y) < 2.9*2.9) { ok=false; break; } }
         if (!ok) continue;
@@ -104,10 +112,10 @@ function scatter(){
       }
     }
   };
-  put('pineL', 330, 12, WORLD_R, 7);
-  put('pineM', 260, 10, WORLD_R, 7);
-  put('pineS', 300,  9, WORLD_R, 6);
-  put('bare',  220, 10, WORLD_R, 7);
+  put('pineL', 440, 12, WORLD_R, 7);
+  put('pineM', 350, 10, WORLD_R, 7);
+  put('pineS', 390,  9, WORLD_R, 6);
+  put('bare',  260, 10, WORLD_R, 7);
   put('rock',  130,  7, WORLD_R, 6);
   put('bush',  260,  7, WORLD_R, 6);
   put('pile',  200,  5, WORLD_R, 5);
@@ -115,6 +123,12 @@ function scatter(){
   objects.push({x:6,y:4,type:'lamp',var:0,r:0.3,alive:true,seed:1});
   objects.push({x:-14,y:-9,type:'lamp',var:0,r:0.3,alive:true,seed:2});
   objects.push({x:20,y:-16,type:'lamp',var:0,r:0.3,alive:true,seed:3});
+  // ---- the Christmas village: chalets around a green, one big tree in the middle ----
+  const chaletSpots = [ [-8.5,-4.5,0], [7.5,-6,1], [-9.5,4.5,2], [8.5,3.5,0], [0.5,-11,1] ];
+  for (const [ox, oy, v] of chaletSpots)
+    objects.push({ x: VILLAGE.x+ox, y: VILLAGE.y+oy, type:'chalet', var:v, r:1.8, alive:true, seed:rng()*1000,
+                   chim:{ dx: v === 1 ? -0.9 : 1.0, dy: -3.7 } });
+  objects.push({ x: VILLAGE.x, y: VILLAGE.y+1.5, type:'bigtree', var:0, r:1.15, alive:true, seed:7 });
 }
 scatter();
 const drifts = [];
@@ -157,6 +171,58 @@ function bareSprite(v){
     for (let i=0;i<7;i++) g.fillRect(4+R()*22, 6+R()*16, 1.6, 1);
   });
 }
+// ---------- Christmas lights: bulb layouts shared by sprites + twinkle pass ----------
+const BULB_COLS = ['#ff5a4e','#ffd23e','#57d977','#4eb8ff','#ff9ff3','#ffb35c'];
+const CHALET_BULBS = [];   // along the front eave of the 96x84 chalet sprite
+for (let i=0;i<=10;i++){ const t=i/10; CHALET_BULBS.push({ x: 8+80*t, y: 54 + Math.sin(t*Math.PI)*7, c: BULB_COLS[i % BULB_COLS.length] }); }
+const TREE_BULBS = [];     // spiral wrap on the 110x140 big-tree sprite
+for (let k=0;k<27;k++){ const t=k/26, ang = t*Math.PI*5.5, rad = 40*(1-t)+4;
+  TREE_BULBS.push({ x: 55 + Math.cos(ang)*rad, y: 122 - t*100, c: BULB_COLS[k % BULB_COLS.length] }); }
+function starPath(g, x, y, r){ g.beginPath(); for (let i=0;i<8;i++){ const a = i*Math.PI/4 - Math.PI/2, rr = i%2 ? r*0.45 : r;
+  const px = x+Math.cos(a)*rr, py = y+Math.sin(a)*rr; i ? g.lineTo(px,py) : g.moveTo(px,py); } g.closePath(); }
+function chaletSprite(v){
+  return mkSprite(96, 84, (g) => {
+    g.fillStyle = '#6b4630'; g.fillRect(16, 46, 64, 38);                                   // walls
+    g.fillStyle = 'rgba(0,0,0,0.18)'; for (let y=53; y<84; y+=7) g.fillRect(16, y, 64, 1);  // planks
+    g.fillStyle = '#54382a'; g.fillRect(16,46,4,38); g.fillRect(76,46,4,38);                // corner beams
+    g.fillStyle = '#7a5138'; g.beginPath(); g.moveTo(26,48); g.lineTo(48,24); g.lineTo(70,48); g.closePath(); g.fill(); // gable
+    g.fillStyle = '#503a2c'; g.beginPath(); g.moveTo(2,52); g.lineTo(48,6); g.lineTo(94,52); g.lineTo(84,52); g.lineTo(48,16); g.lineTo(12,52); g.closePath(); g.fill(); // roof slab
+    g.fillStyle = '#eef1ff'; g.beginPath(); g.moveTo(10,44); g.lineTo(48,6); g.lineTo(86,44); g.lineTo(76,44); g.lineTo(48,15); g.lineTo(20,44); g.closePath(); g.fill(); // snow on roof
+    g.fillStyle = '#c9cdea'; g.fillRect(20, 42, 56, 3);
+    const cx = v === 1 ? 24 : 64;                                                          // chimney
+    g.fillStyle = '#787d99'; g.fillRect(cx, 8, 10, 22); g.fillStyle = '#eef1ff'; g.fillRect(cx-1, 6, 12, 4);
+    const win = (x, y) => { g.fillStyle = '#8a5a20'; g.fillRect(x-1, y-1, 12, 14); g.fillStyle = '#ffd98a'; g.fillRect(x, y, 10, 12);
+      g.fillStyle = '#fff3c4'; g.fillRect(x+2, y+2, 3, 4); g.fillStyle = '#8a5a20'; g.fillRect(x+4, y, 2, 12); g.fillRect(x, y+5, 10, 2); };
+    win(24, 60); win(62, 60); win(43, 32);                                                 // warm windows
+    g.fillStyle = '#4e3427'; g.fillRect(43, 64, 11, 20);                                   // door
+    g.fillStyle = '#2e7d4f'; g.beginPath(); g.arc(48.5, 70, 3.2, 0, 7); g.fill();          // wreath
+    g.fillStyle = '#d84f4f'; g.beginPath(); g.arc(48.5, 70, 1.2, 0, 7); g.fill();
+    g.strokeStyle = 'rgba(30,30,50,0.7)'; g.lineWidth = 1; g.beginPath();                  // eave light string (dim base)
+    CHALET_BULBS.forEach((bl, i) => { i ? g.lineTo(bl.x, bl.y) : g.moveTo(bl.x, bl.y); }); g.stroke();
+    for (const bl of CHALET_BULBS){ g.fillStyle = bl.c; g.globalAlpha = 0.45; g.fillRect(bl.x-1, bl.y, 2, 3); }
+    g.globalAlpha = 1;
+  });
+}
+function bigTreeSprite(){
+  return mkSprite(110, 140, (g) => {
+    const R = mulberry32(777);
+    g.fillStyle = PAL.trunk; g.fillRect(51, 128, 8, 12);
+    for (let tier=0; tier<7; tier++){
+      const ty = 130 - tier*16, wdt = 96 - tier*12;
+      g.fillStyle = tier%2 ? PAL.pineMid : PAL.pineDark;
+      g.beginPath(); g.moveTo(55-wdt/2, ty); g.lineTo(55+wdt/2, ty); g.lineTo(55, ty-22); g.closePath(); g.fill();
+      g.fillStyle = PAL.pineSnow; const n = 4+(R()*4|0);
+      for (let i=0;i<n;i++){ const px = 55 + (R()-0.5)*wdt*0.8, py = ty - R()*8; g.fillRect(px, py, 3+R()*4, 2); }
+    }
+    const cols = ['#ff5a4e','#ffd23e','#4eb8ff','#ff9ff3','#57d977'];                      // baubles
+    for (let i=0;i<22;i++){ const t = R(), y = 34 + t*92, wAt = (96 - ((130-y)/16)*12) * 0.36;
+      g.fillStyle = cols[i%5]; g.beginPath(); g.arc(55 + (R()-0.5)*2*wAt, y, 2.2, 0, 7); g.fill(); }
+    for (const bl of TREE_BULBS){ g.fillStyle = bl.c; g.globalAlpha = 0.5; g.fillRect(bl.x-1, bl.y-1, 2.6, 2.6); }
+    g.globalAlpha = 1;
+    g.fillStyle = '#ffd94e'; starPath(g, 55, 10, 7); g.fill();                             // the star
+    g.fillStyle = '#fff3c4'; starPath(g, 55, 10, 3.4); g.fill();
+  });
+}
 const SPR = {
   pineS: [pineSprite(1,true), pineSprite(1,true)], pineM: [pineSprite(2,true), pineSprite(2,true)],
   pineL: [pineSprite(3,true), pineSprite(3,false)],
@@ -164,14 +230,32 @@ const SPR = {
   bush: mkSprite(14,9,(g)=>{ g.fillStyle=PAL.pineDark; for(let i=0;i<6;i++){ g.beginPath(); g.arc(3+i*1.8, 6-(i%2)*1.6, 2.6, 0, 7); g.fill(); } g.fillStyle=PAL.pineSnow; for(let i=0;i<7;i++) g.fillRect(1+i*1.9, 2.4+(i%3), 2, 1.2); }),
   pile: mkSprite(14,8,(g)=>{ const gr=g.createRadialGradient(7,7,1,7,7,7); gr.addColorStop(0,'#f6f8ff'); gr.addColorStop(1,'#c6c9ea'); g.fillStyle=gr; g.beginPath(); g.ellipse(7,6,6.6,3.4,0,0,7); g.fill(); g.fillStyle='#fff'; g.fillRect(5,2,1.4,1.2); }),
   rock: mkSprite(14,10,(g)=>{ g.fillStyle=PAL.rock; g.beginPath(); g.moveTo(1,9); g.lineTo(3,3); g.lineTo(8,1); g.lineTo(13,4); g.lineTo(13,9); g.closePath(); g.fill(); g.fillStyle=PAL.rockHi; g.beginPath(); g.moveTo(3,3); g.lineTo(8,1); g.lineTo(10,4); g.lineTo(5,5); g.closePath(); g.fill(); g.fillStyle=PAL.pineSnow; g.fillRect(4,1.6,6,1.6); }),
-  lamp: mkSprite(6,16,(g)=>{ g.fillStyle='#3a3550'; g.fillRect(2,5,2,11); g.fillStyle='#ffd98a'; g.fillRect(1,1,4,5); g.fillStyle='#fff3c4'; g.fillRect(2,2,2,3); g.fillStyle='#2c2844'; g.fillRect(0,0,6,1.4); })
+  lamp: mkSprite(6,16,(g)=>{ g.fillStyle='#3a3550'; g.fillRect(2,5,2,11); g.fillStyle='#ffd98a'; g.fillRect(1,1,4,5); g.fillStyle='#fff3c4'; g.fillRect(2,2,2,3); g.fillStyle='#2c2844'; g.fillRect(0,0,6,1.4); }),
+  chalet: [chaletSprite(0), chaletSprite(1), chaletSprite(2)],
+  bigtree: [bigTreeSprite()]
 };
 const SHADOWSPR = {};
-for (const k of ['pineS','pineM','pineL','bare']) SHADOWSPR[k] = (Array.isArray(SPR[k])?SPR[k]:[SPR[k]]).map(s => silhouette(s, PAL.shadow));
+for (const k of ['pineS','pineM','pineL','bare','chalet','bigtree']) SHADOWSPR[k] = (Array.isArray(SPR[k])?SPR[k]:[SPR[k]]).map(s => silhouette(s, PAL.shadow));
 // object world radius (collision / absorb footprint) by type
-const OBJ_R = { pineS:0.55, pineM:0.8, pineL:1.05, bare:0.7, rock:0.65, bush:0.5, pile:0.55, lamp:0.25 };
+const OBJ_R = { pineS:0.55, pineM:0.8, pineL:1.05, bare:0.7, rock:0.65, bush:0.5, pile:0.55, lamp:0.25, chalet:1.7, bigtree:1.15 };
 // sprite draw size (metres wide) by type
-const OBJ_W = { pineS:2.2, pineM:3.6, pineL:5.2, bare:4.6, rock:1.3, bush:1.2, pile:1.3, lamp:0.8 };
+const OBJ_W = { pineS:2.2, pineM:3.6, pineL:5.2, bare:4.6, rock:1.3, bush:1.2, pile:1.3, lamp:0.8, chalet:4.6, bigtree:8.5 };
+// one low dusk sun for every long shadow (matches the tree silhouettes below)
+const SHDX = -1.05, SHDY = 2.3;
+function longShadow(sx, sy, hgtM, radM, ppm, alpha){
+  const ox = SHDX*hgtM*ppm, oy = SHDY*hgtM*ppm, len = Math.hypot(ox, oy);
+  b.save(); b.globalAlpha = alpha; b.fillStyle = PAL.shadow;
+  b.beginPath(); b.ellipse(sx + ox/2, sy + oy/2, len/2 + radM*ppm*0.8, Math.max(1.1, radM*ppm*0.55), Math.atan2(oy, ox), 0, 7); b.fill(); b.restore();
+}
+// twinkle overlay for sprite bulbs: soft brightness cycling, never a strobe
+function drawBulbs(sx, sy, w, h, sw, sh, bulbs, seed){
+  for (let i=0;i<bulbs.length;i++){
+    const bl = bulbs[i], tw = 0.5 + 0.5*Math.sin(game.t*2.3 + seed + i*1.71);
+    b.globalAlpha = 0.15 + 0.85*tw; b.fillStyle = bl.c;
+    b.fillRect(sx + bl.x/sw*w - 1, sy + bl.y/sh*h - 1, 2.2, 2.2);
+  }
+  b.globalAlpha = 1;
+}
 // ---------- ground tile (dithered snow) ----------
 const tile = mkSprite(128,128,(g)=>{
   g.fillStyle = PAL.snowA; g.fillRect(0,0,128,128);
@@ -219,6 +303,118 @@ function siteForRound(r){
 const player = { x: 0, y: 12, vx: 0, vy: 0, face: -Math.PI/2, walk: 0, strain: 0 };
 const ball = { x: 0, y: 10.6, vx: 0, vy: 0, r: 0.20, roll: 0, active: true, spawnAnim: 0 };
 function snowmanHeight(pieces){ return pieces.reduce((s,r)=> s + 2*r*0.82, 0); }
+
+// ---------- village life: walkers, sled kids, chimney smoke ----------
+// Ambient only: people NEVER touch the ball's physics (they are not in
+// `objects`), so they can never block or wedge it — they just get out of its way.
+const norm2 = (x, y) => { const m = Math.hypot(x, y) || 1; return [x/m, y/m]; };
+const COATS = ['#d84f4f','#2e9e7b','#e8a13c','#7a5fd0','#3c78d8','#e56ba0'];
+const people = [];
+function pickTarget(p){
+  if (p.role === 'watch'){          // stroll out to the build site and watch it grow
+    const a = rng()*Math.PI*2, d = 5 + rng()*2.5;
+    p.tx = clamp(game.site.x + Math.cos(a)*d, -WORLD_R+4, WORLD_R-4);
+    p.ty = clamp(game.site.y + Math.sin(a)*d, -WORLD_R+4, WORLD_R-4);
+  } else if (p.role === 'tree'){    // gather around the big Christmas tree
+    const a = rng()*Math.PI*2, d = 2.7 + rng()*1.7;
+    p.tx = VILLAGE.x + Math.cos(a)*d; p.ty = VILLAGE.y + 1.5 + Math.sin(a)*d*0.8;
+  } else {                          // stroll between the chalets
+    p.tx = VILLAGE.x + (rng()-0.5)*20; p.ty = VILLAGE.y + (rng()-0.5)*16;
+  }
+}
+for (let i=0;i<9;i++){
+  const p = { x: VILLAGE.x + (rng()-0.5)*14, y: VILLAGE.y + (rng()-0.5)*12, tx: 0, ty: 0,
+    role: i < 3 ? 'watch' : (i < 6 ? 'tree' : 'stroll'),
+    coat: COATS[i % COATS.length], hat: COATS[(i+3) % COATS.length],
+    speed: 0.75 + rng()*0.35, phase: rng()*7, state: 'idle', idleT: rng()*2, hop: 0, face: 0 };
+  pickTarget(p); people.push(p);
+}
+function updatePeople(dt){
+  for (const p of people){
+    if (ball.active){               // the giant ball: hop/scurry out of the way
+      const bd = Math.hypot(p.x-ball.x, p.y-ball.y);
+      if (bd < ball.r + 1.7){
+        const [fx, fy] = norm2(p.x-ball.x, p.y-ball.y);
+        p.x += fx*2.7*dt; p.y += fy*2.7*dt; p.hop = 1; p.face = Math.atan2(fy, fx); p.phase += dt*11;
+        continue;
+      }
+    }
+    p.hop = Math.max(0, p.hop - dt*3);
+    if (p.state === 'idle'){ p.idleT -= dt; if (p.idleT <= 0){ pickTarget(p); p.state = 'walk'; } continue; }
+    const d = Math.hypot(p.tx-p.x, p.ty-p.y);
+    if (d < 0.35){ p.state = 'idle'; p.idleT = 1 + rng()*3.5; continue; }
+    let [mx, my] = norm2(p.tx-p.x, p.ty-p.y);
+    let nx = p.x + mx*p.speed*dt, ny = p.y + my*p.speed*dt;
+    if (Math.hypot(nx - game.site.x, ny - game.site.y) < 3.2){ p.state = 'idle'; p.idleT = 0.6; continue; }  // keep clear of the stacking site
+    for (const o of objects){       // don't walk through houses/trees: slide sideways
+      if (!o.alive || o.type === 'pile' || o.type === 'bush') continue;
+      const rr = (OBJ_R[o.type] || 0.5) + 0.22;
+      if (dist2(nx, ny, o.x, o.y) < rr*rr){ const [px2, py2] = [-my, mx]; nx = p.x + px2*p.speed*dt; ny = p.y + py2*p.speed*dt; break; }
+    }
+    p.face = Math.atan2(ny-p.y, nx-p.x); p.x = nx; p.y = ny; p.phase += dt*7;
+  }
+}
+// sled kids: whoosh down the run (stamping the track system), trudge back up
+const sledKids = [];
+{
+  const dx = SLED.x2-SLED.x1, dy = SLED.y2-SLED.y1, L = Math.hypot(dx, dy);
+  for (let i=0;i<2;i++) sledKids.push({ u: i*0.45, v: 0.05, state: 'down', restT: 0,
+    coat: i ? '#29b6e8' : '#ff4f9a', phase: rng()*7, off: (i ? 0.85 : -0.85), x: SLED.x1, y: SLED.y1,
+    px: -dy/L, py: dx/L });
+}
+function updateSled(dt){
+  const dx = SLED.x2-SLED.x1, dy = SLED.y2-SLED.y1;
+  for (const k of sledKids){
+    if (k.state === 'down'){
+      k.v = Math.min(0.34, k.v + dt*0.10); k.u += k.v*dt;
+      const wob = Math.sin(k.u*6.3 + k.phase)*0.45;
+      k.x = SLED.x1 + dx*k.u + (k.px*(k.off + wob)); k.y = SLED.y1 + dy*k.u + (k.py*(k.off + wob));
+      flatten(k.x, k.y, 0.34, game.t);                       // sled tracks, refilled by the world
+      if (Math.random() < 0.30) parts.push({ x: k.x - dx*0.02, y: k.y + 0.2, vx: (rng()-0.5)*0.5, vy: 0.3+rng()*0.4, life: 0.45, col: '#eef1ff', r: 0.04+rng()*0.04 });
+      if (k.u >= 1){ k.state = 'rest'; k.restT = 0.8; }
+    } else if (k.state === 'rest'){
+      k.restT -= dt; if (k.restT <= 0) k.state = 'up';
+    } else {                        // trudge back up, dragging the sled
+      if (ball.active && Math.hypot(k.x-ball.x, k.y-ball.y) < ball.r + 1.7){
+        const [fx, fy] = norm2(k.x-ball.x, k.y-ball.y); k.x += fx*2.4*dt; k.y += fy*2.4*dt; continue;
+      }
+      const txp = SLED.x1 + k.px*k.off, typ = SLED.y1 + k.py*k.off;
+      const d = Math.hypot(txp-k.x, typ-k.y);
+      if (d < 0.3){ k.state = 'down'; k.u = 0; k.v = 0.05; continue; }
+      const [mx, my] = norm2(txp-k.x, typ-k.y);
+      k.x += mx*1.05*dt; k.y += my*1.05*dt; k.phase += dt*6;
+    }
+  }
+}
+// chimney smoke
+const smokes = [];
+let smokeAcc = 0, smokeCh = 0;
+function updateSmoke(dt){
+  smokeAcc += dt;
+  const chalets = objects.filter(o => o.type === 'chalet');
+  if (smokeAcc > 0.24 && chalets.length){
+    smokeAcc = 0;
+    const o = chalets[smokeCh++ % chalets.length];
+    smokes.push({ x: o.x + o.chim.dx + (rng()-0.5)*0.12, y: o.y + o.chim.dy, t: 0, life: 3.6 + rng()*1.4, r: 0.22 });
+    if (smokes.length > 110) smokes.splice(0, smokes.length - 110);
+  }
+  for (let i=smokes.length-1;i>=0;i--){ const s = smokes[i]; s.t += dt;
+    if (s.t > s.life){ smokes.splice(i,1); continue; }
+    s.y -= 0.55*dt; s.x += 0.34*dt; s.r += 0.17*dt; }
+}
+// light strands: chalet ridge to chalet ridge around the green + two to the big tree
+const STRANDS = [];
+{
+  const ch = objects.filter(o => o.type === 'chalet');
+  const bt = objects.find(o => o.type === 'bigtree');
+  const order = [4, 1, 3, 2, 0];
+  for (let i=0;i<order.length;i++){
+    const a = ch[order[i]], c = ch[order[(i+1)%order.length]];
+    if (a && c) STRANDS.push({ x1: a.x, y1: a.y-2.9, x2: c.x, y2: c.y-2.9 });
+  }
+  if (bt && ch[4]) STRANDS.push({ x1: bt.x, y1: bt.y-5.2, x2: ch[4].x, y2: ch[4].y-2.9 });
+  if (bt && ch[1]) STRANDS.push({ x1: bt.x, y1: bt.y-5.2, x2: ch[1].x, y2: ch[1].y-2.9 });
+}
 
 // ---------- particles & popups ----------
 const parts = [], popups = [];
@@ -491,6 +687,8 @@ function update(dt){
   for (let i=parts.length-1;i>=0;i--){ const p = parts[i]; p.life -= dt; if (p.life<=0){ parts.splice(i,1); continue; } p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 1.1*dt; }
   for (let i=popups.length-1;i>=0;i--){ const p = popups[i]; p.t += dt; p.y -= dt*0.7; if (p.t > 1.6) popups.splice(i,1); }
   if (placeAnim > 0) placeAnim = Math.max(0, placeAnim - dt*2);
+  // --- village life (ambient; never touches ball physics) ---
+  updatePeople(dt); updateSled(dt); updateSmoke(dt);
   // --- camera: follow the action, zoom out as things get big ---
   const focusX = ball.active ? (player.x + ball.x)/2 : player.x;
   const focusY = ball.active ? (player.y + ball.y)/2 : player.y;
@@ -501,12 +699,48 @@ function update(dt){
   game.cam.x = lerp(game.cam.x, focusX, 1 - Math.exp(-5*dt));
   game.cam.y = lerp(game.cam.y, focusY, 1 - Math.exp(-5*dt));
 }
+function drawPersonFig(x, y, ppm, p){
+  const s = ppm*0.95;
+  longShadow(x, y+1, 0.8, 0.28, ppm, 0.30);
+  const moving = p.state === 'walk' || p.hop > 0;
+  const bob = moving ? Math.abs(Math.sin(p.phase))*s*0.05 : Math.sin(p.phase*0.7)*s*0.015;
+  const hopY = p.hop > 0 ? Math.abs(Math.sin(p.phase*1.6))*s*0.22 : 0;
+  b.save(); b.translate(x, y - bob - hopY);
+  const step = moving ? Math.sin(p.phase*2)*s*0.06 : 0;
+  b.fillStyle = '#3c3f66'; b.fillRect(-s*0.15, -s*0.25 + Math.max(0,step), s*0.12, s*0.25); b.fillRect(s*0.04, -s*0.25 + Math.max(0,-step), s*0.12, s*0.25);
+  b.fillStyle = p.coat; b.fillRect(-s*0.23, -s*0.70, s*0.46, s*0.48);
+  b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -s*0.84, s*0.15, 0, 7); b.fill();
+  b.fillStyle = p.hat; b.fillRect(-s*0.16, -s*1.03, s*0.32, s*0.12);
+  b.fillStyle = '#fff'; b.beginPath(); b.arc(0, -s*1.06, s*0.055, 0, 7); b.fill();
+  b.restore();
+}
+function drawSledKid(x, y, ppm, k){
+  const s = ppm*0.8;
+  if (k.state === 'down'){
+    longShadow(x, y+1, 0.6, 0.3, ppm, 0.28);
+    const ang = Math.atan2(SLED.y2-SLED.y1, SLED.x2-SLED.x1);
+    b.save(); b.translate(x, y); b.rotate(ang);
+    b.fillStyle = '#a03c2e'; b.fillRect(-s*0.62, -s*0.05, s*1.24, s*0.09);            // sled board
+    b.fillStyle = '#c4523a'; b.fillRect(s*0.50, -s*0.16, s*0.14, s*0.13);             // upturned front
+    b.fillStyle = '#3c3f66'; b.fillRect(s*0.02, -s*0.24, s*0.55, s*0.13);             // legs stretched forward
+    b.fillStyle = k.coat; b.fillRect(-s*0.34, -s*0.66, s*0.44, s*0.44);              // seated body
+    b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(-s*0.12, -s*0.78, s*0.15, 0, 7); b.fill();
+    b.fillStyle = k.coat; b.fillRect(-s*0.28, -s*0.97, s*0.32, s*0.12);              // hat
+    b.restore();
+  } else {
+    const ta = Math.atan2(SLED.y1-k.y, SLED.x1-k.x), fx = Math.cos(ta), fy = Math.sin(ta);
+    b.save(); b.translate(x - fx*s*0.9, y - fy*s*0.9 + 1); b.rotate(ta + 0.5);        // sled dragged behind
+    b.fillStyle = '#a03c2e'; b.fillRect(-s*0.5, -s*0.03, s*1.0, s*0.08); b.restore();
+    drawPersonFig(x, y, ppm*0.92, { coat: k.coat, hat: k.coat, phase: k.phase, state: k.state === 'up' ? 'walk' : 'idle', hop: 0 });
+  }
+}
 // ---------- rendering ----------
 const flakes = [];
 for (let i=0;i<90;i++) flakes.push({ x: Math.random(), y: Math.random(), s: 0.3+Math.random()*0.8, o: Math.random()*7 });
 function drawSnowmanFigure(x, y, pieces, decorated, ppm){
-  // shadow
+  // shadow: contact ellipse + the long dusk shadow everything else casts
   b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y+1, pieces[0]*ppm*1.05, pieces[0]*ppm*0.34, 0, 0, 7); b.fill();
+  longShadow(x, y, snowmanHeight(pieces), pieces[0], ppm, 0.40);
   let baseY = y;
   const centers = [];
   for (let i=0;i<pieces.length;i++){
@@ -566,6 +800,16 @@ function render(){
   b.globalAlpha = 1;
   // tracks (flattened snow, refilling)
   drawTracks(W2, H2, ppm, viewH);
+  // packed sled run below the village: a lighter strip + a drift mound at the top
+  {
+    const ang = Math.atan2(SLED.y2-SLED.y1, SLED.x2-SLED.x1);
+    b.fillStyle = 'rgba(228,234,255,0.50)';
+    for (let i=0;i<=14;i++){ const t=i/14, wx = lerp(SLED.x1, SLED.x2, t), wy = lerp(SLED.y1, SLED.y2, t);
+      if (Math.abs(wx-camX) > game.cam.viewW*0.7 || Math.abs(wy-camY) > viewH*0.7) continue;
+      b.beginPath(); b.ellipse(W2(wx), H2(wy), 1.05*ppm, 0.62*ppm, ang, 0, 7); b.fill(); }
+    b.fillStyle = PAL.drift;
+    b.beginPath(); b.ellipse(W2(SLED.x1), H2(SLED.y1), 2.6*ppm, 1.1*ppm, 0, 0, 7); b.fill();
+  }
   // build site: glowing ring + sign
   const sx = W2(game.site.x), sy = H2(game.site.y);
   const pulse = 1 + Math.sin(game.t*3)*0.05;
@@ -591,6 +835,8 @@ function render(){
   for (const sm of game.snowmen) drawables.push({ y: sm.y, sm });
   if (game.placed.length) drawables.push({ y: game.site.y, partial: true });
   if (ball.active) drawables.push({ y: ball.y, ball: true });
+  for (const p of people) drawables.push({ y: p.y, person: p });
+  for (const k of sledKids) drawables.push({ y: k.y, sled: k });
   drawables.push({ y: player.y, player: true });
   drawables.sort((p,q)=> p.y - q.y);
   // shadows first for trees
@@ -599,8 +845,8 @@ function render(){
     const sprArr = SHADOWSPR[o.type]; if (!sprArr) continue;
     const spr = sprArr[o.var % sprArr.length];
     const w = OBJ_W[o.type]*ppm, h = w * spr.height/spr.width;
-    b.save(); b.translate(W2(o.x), H2(o.y)); b.transform(1, 0.28, 0.85, -1.55, 0, 0);
-    b.globalAlpha = o.alive ? 0.75 : 0.0;
+    b.save(); b.translate(W2(o.x), H2(o.y)); b.transform(1, 0.30, 1.05, -2.3, 0, 0);
+    b.globalAlpha = o.alive ? ((o.type === 'chalet' || o.type === 'bigtree') ? 0.5 : 0.75) : 0.0;
     if (o.alive) b.drawImage(spr, -w/2, -h, w, h);
     b.restore(); b.globalAlpha = 1;
   }
@@ -613,6 +859,15 @@ function render(){
       } else if (Array.isArray(SPR[o.type])){
         const spr = SPR[o.type][o.var % SPR[o.type].length], h = w*spr.height/spr.width;
         b.drawImage(spr, x-w/2, y-h, w, h);
+        if (o.type === 'chalet') drawBulbs(x-w/2, y-h, w, h, spr.width, spr.height, CHALET_BULBS, o.seed);
+        else if (o.type === 'bigtree'){
+          drawBulbs(x-w/2, y-h, w, h, spr.width, spr.height, TREE_BULBS, o.seed);
+          const syStar = y - h + (10/spr.height)*h, tw = 0.6 + 0.4*Math.sin(game.t*2.8);
+          b.save(); b.globalCompositeOperation = 'lighter'; b.globalAlpha = 0.38*tw;
+          const sg = b.createRadialGradient(x, syStar, 1, x, syStar, 2.6*ppm);
+          sg.addColorStop(0, 'rgba(255,217,78,0.55)'); sg.addColorStop(1, 'rgba(255,217,78,0)');
+          b.fillStyle = sg; b.beginPath(); b.arc(x, syStar, 2.6*ppm, 0, 7); b.fill(); b.restore();
+        }
       } else {
         const spr = SPR[o.type], h = w*spr.height/spr.width;
         b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y, w*0.42, w*0.16, 0, 0, 7); b.fill();
@@ -620,11 +875,16 @@ function render(){
       }
     } else if (d.sm){
       drawSnowmanFigure(W2(d.sm.x), H2(d.sm.y), d.sm.pieces, true, ppm);
+    } else if (d.person){
+      drawPersonFig(W2(d.person.x), H2(d.person.y), ppm, d.person);
+    } else if (d.sled){
+      drawSledKid(W2(d.sled.x), H2(d.sled.y), ppm, d.sled);
     } else if (d.partial){
       drawSnowmanFigure(sx, sy, game.placed, false, ppm);
     } else if (d.ball){
       const x = W2(ball.x), y = H2(ball.y), r = ball.r*ppm;
       b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x + r*0.24, y + r*0.55, r*1.02, r*0.4, 0, 0, 7); b.fill();
+      longShadow(x, y + r*0.55, ball.r*0.9, ball.r*0.85, ppm, 0.30);
       const squash = ball.spawnAnim > 0 ? 1 - Math.sin(ball.spawnAnim*Math.PI)*0.25 : 1;
       b.save(); b.translate(x, y); b.scale(1/Math.sqrt(squash), squash);
       b.fillStyle = '#f4f6ff'; b.beginPath(); b.arc(0, 0, r, 0, 7); b.fill();
@@ -644,6 +904,7 @@ function render(){
     } else if (d.player){
       const x = W2(player.x), y = H2(player.y), s = ppm;   // 1 m in px
       b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y+1, s*0.34, s*0.13, 0, 0, 7); b.fill();
+      longShadow(x, y+1, 0.85, 0.30, ppm, 0.35);
       const lean = player.strain * 0.5 * Math.cos(player.face) + Math.sin(player.walk*2)*0.03;
       b.save(); b.translate(x, y); b.rotate(lean * 0.6);
       const step = Math.sin(player.walk*6) * s*0.07;
@@ -660,6 +921,28 @@ function render(){
       b.restore();
     }
   }
+  // chimney smoke: soft puffs drifting with the wind
+  for (const s of smokes){
+    if (Math.abs(s.x-camX) > game.cam.viewW*0.62 || Math.abs(s.y-camY) > viewH*0.62) continue;
+    b.globalAlpha = 0.30 * (1 - s.t/s.life) * Math.min(1, s.t*3);
+    b.fillStyle = '#eef0ff'; b.beginPath(); b.arc(W2(s.x), H2(s.y), Math.max(0.8, s.r*ppm), 0, 7); b.fill();
+  }
+  b.globalAlpha = 1;
+  // light strands strung between the chalets: sagging wires, twinkling bulbs
+  for (let si=0; si<STRANDS.length; si++){
+    const st = STRANDS[si], mx = (st.x1+st.x2)/2, my = (st.y1+st.y2)/2 + 0.7;
+    if (Math.abs(mx-camX) > game.cam.viewW*0.65 || Math.abs(my-camY) > viewH*0.65) continue;
+    const len = Math.hypot(st.x2-st.x1, st.y2-st.y1), n = Math.max(4, Math.floor(len/0.65));
+    const q = (t) => [lerp(lerp(st.x1,mx,t), lerp(mx,st.x2,t), t), lerp(lerp(st.y1,my,t), lerp(my,st.y2,t), t)];
+    b.strokeStyle = 'rgba(35,35,60,0.65)'; b.lineWidth = 1; b.beginPath();
+    for (let i=0;i<=n;i++){ const [qx, qy] = q(i/n); i ? b.lineTo(W2(qx), H2(qy)) : b.moveTo(W2(qx), H2(qy)); }
+    b.stroke();
+    for (let i=0;i<=n;i++){ const [qx, qy] = q(i/n);
+      const tw = 0.5 + 0.5*Math.sin(game.t*2.3 + si*2.1 + i*1.71);
+      b.globalAlpha = 0.2 + 0.8*tw; b.fillStyle = BULB_COLS[i % BULB_COLS.length];
+      b.fillRect(W2(qx)-1, H2(qy)-0.5, 2.2, 2.6); }
+    b.globalAlpha = 1;
+  }
   // particles
   for (const p of parts){ b.globalAlpha = clamp(p.life*1.6, 0, 1); b.fillStyle = p.col; b.fillRect(W2(p.x)-p.r*ppm/2, H2(p.y)-p.r*ppm/2, Math.max(1, p.r*ppm), Math.max(1, p.r*ppm)); }
   b.globalAlpha = 1;
@@ -671,6 +954,16 @@ function render(){
     const g = b.createRadialGradient(x, y - ppm*0.8, 1, x, y - ppm*0.8, gr);
     g.addColorStop(0, PAL.lampGlow + '0.20)'); g.addColorStop(1, PAL.lampGlow + '0)');
     b.fillStyle = g; b.beginPath(); b.arc(x, y - ppm*0.8, gr, 0, 7); b.fill();
+  }
+  // the village glow: warm pools under the chalets and the big tree
+  for (const o of objects){
+    if (o.type !== 'chalet' && o.type !== 'bigtree') continue;
+    if (Math.abs(o.x-camX) > game.cam.viewW*0.62 || Math.abs(o.y-camY) > viewH*0.62) continue;
+    const x = W2(o.x), big = o.type === 'bigtree';
+    const gr = (big ? 5.6 : 4.6)*ppm, gy = H2(o.y) - (big ? 2.6 : 1.3)*ppm;
+    const g = b.createRadialGradient(x, gy, 1, x, gy, gr);
+    g.addColorStop(0, PAL.lampGlow + (big ? '0.16)' : '0.13)')); g.addColorStop(1, PAL.lampGlow + '0)');
+    b.fillStyle = g; b.beginPath(); b.arc(x, gy, gr, 0, 7); b.fill();
   }
   b.restore();
   // falling snow sparkles
@@ -750,7 +1043,9 @@ requestAnimationFrame(frame);
 
 // ---------- debug / QA hook ----------
 window.__dbg = {
-  game, player, ball,
+  game, player, ball, people, sledKids, smokes, village: VILLAGE, sledRun: SLED,
+  counts(){ return { objects: objects.length, people: people.length, sledKids: sledKids.length,
+    smokes: smokes.length, strands: STRANDS.length, chalets: objects.filter(o=>o.type==='chalet').length }; },
   state(){ return { round: game.round, piece: game.piece, placed: game.placed.slice(),
     snowmen: game.snowmen.length, totalHeight: +(game.totalHeight + snowmanHeight(game.placed)).toFixed(3),
     ballD: +(ball.r*2).toFixed(3), biggestBall: +game.biggestBall.toFixed(3),
