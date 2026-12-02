@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Sleigh Ride — carve it massive</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#8f96c8;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;image-rendering:pixelated;image-rendering:crisp-edges;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;text-shadow:0 2px 0 rgba(60,60,120,.55),0 0 12px rgba(80,80,160,.6);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;}
+  .chip{background:rgba(38,40,92,.55);border:2px solid rgba(255,255,255,.35);border-radius:14px;padding:5px 11px;font-weight:800;font-size:17px;letter-spacing:.3px;backdrop-filter:blur(2px);}
+  .chip small{display:block;font-size:10px;font-weight:700;opacity:.85;letter-spacing:1.2px;}
+  #hudMeter{left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));width:min(88vw,430px);text-align:center;}
+  #meterLabel{font-size:15px;font-weight:800;margin-bottom:5px;}
+  #meterBarWrap{height:14px;border-radius:8px;background:rgba(30,32,80,.55);border:2px solid rgba(255,255,255,.4);overflow:hidden;}
+  #meterBar{height:100%;width:0%;border-radius:6px;background:linear-gradient(90deg,#aee3ff,#fff);transition:width .15s;}
+  #toast{top:22%;left:50%;transform:translateX(-50%);font-size:30px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
+  #hint{bottom:calc(64px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:13px;font-weight:700;opacity:.9;text-align:center;width:92vw;}
+  #musicBtn:not(.playing){animation:musicPulse 1.6s ease-in-out infinite;}
+  @keyframes musicPulse{0%,100%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 0 rgba(255,217,138,.55);}50%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 10px rgba(255,217,138,0);}}
+  .card{position:fixed;z-index:1250;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,400px);
+    background:rgba(38,40,92,.78);border:2px solid rgba(255,255,255,.45);border-radius:18px;color:#fff;
+    padding:20px 22px 18px;text-align:center;backdrop-filter:blur(3px);box-shadow:0 10px 40px rgba(20,20,60,.5);
+    text-shadow:0 2px 0 rgba(60,60,120,.55);}
+  .card h1{margin:0 0 4px;font-size:34px;font-weight:900;letter-spacing:.5px;}
+  .card h2{margin:0 0 6px;font-size:26px;font-weight:900;}
+  .card p{margin:6px 0;font-size:14px;font-weight:700;line-height:1.45;opacity:.95;}
+  .card .big{font-size:21px;font-weight:900;color:#ffe9a8;}
+  .card .row{display:flex;justify-content:space-between;font-size:14px;font-weight:800;padding:2px 4px;}
+  .card .row span:last-child{color:#ffe9a8;}
+  .cardBtn{pointer-events:auto;margin-top:12px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;
+    color:#fff;font-family:inherit;font-size:17px;font-weight:800;letter-spacing:.4px;border-radius:999px;
+    padding:11px 26px;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);}
+  .hidden{display:none !important;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="hudTop">
+  <div class="chip"><small>DISTANCE</small><span id="hudDist">0 m</span></div>
+  <div class="chip" style="text-align:right"><small>SCORE</small><span id="hudScore">0</span></div>
+</div>
+<div class="hud" id="hudMeter">
+  <div id="meterLabel">SPEED 0 km/h</div>
+  <div id="meterBarWrap"><div id="meterBar"></div></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="hint">stick to carve — A tucks for speed, B brakes</div>
+<div class="card" id="titleCard">
+  <h1>🛷 SLEIGH RIDE</h1>
+  <p>One hill. No brakes on the mountain's mind.<br>Carve between the pines, thread the fences,<br>hit the ramps and <b>stick the landing straight</b>.</p>
+  <p>🍬 candy canes +50 · 🎁 presents +100<br>close calls +25 · big air pays by the second</p>
+  <p><b>Stick / ◀ ▶</b> carve &nbsp;·&nbsp; <b>A</b> tuck &nbsp;·&nbsp; <b>B</b> brake</p>
+  <button class="cardBtn" id="startBtn">RIDE!</button>
+</div>
+<div class="card hidden" id="endCard">
+  <h2>💥 YARD SALE!</h2>
+  <p id="endWhy">You clipped a pine.</p>
+  <div class="row"><span>DISTANCE</span><span id="endDist">0 m</span></div>
+  <div class="row"><span>PICKUPS</span><span id="endPick">0</span></div>
+  <div class="row"><span>BEST AIR</span><span id="endAir">0.0 s</span></div>
+  <div class="row"><span>CLOSE CALLS</span><span id="endClose">0</span></div>
+  <p class="big" id="endScore">SCORE 0</p>
+  <p id="endBest" style="font-size:12px;opacity:.85">BEST 0</p>
+  <button class="cardBtn" id="againBtn">RIDE AGAIN</button>
+</div>
+<button id="musicBtn" data-snowmusic-ui onclick="SnowMusic.toggle()" aria-label="toggle music" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 64px);left:50%;transform:translateX(-50%);z-index:1300;padding:10px 20px;border-radius:999px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;font-size:16px;font-weight:800;letter-spacing:.4px;color:#fff;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);">🎵 MUSIC: OFF</button>
+
+<script src="music.js"></script>
+<script>SnowMusic.attach();</script>
+<script>
+  // keep the music button's label honest: it polls the real playing state,
+  // so auto-start on first tap anywhere flips it to ON without a button tap.
+  (function(){
+    var btn = document.getElementById('musicBtn');
+    function sync(){
+      var on = !!(window.SnowMusic && SnowMusic.isPlaying());
+      btn.textContent = on ? '🔊 MUSIC: ON' : '🎵 MUSIC: OFF';
+      btn.classList.toggle('playing', on);
+    }
+    btn.addEventListener('click', function(){ setTimeout(sync, 80); });
+    setInterval(sync, 600); sync();
+  })();
+</script>
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ---------- guards: no double-tap zoom / gestures ----------
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive:false });
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
+
+// ---------- canvas: low internal resolution, chunky pixels ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const buf = document.createElement('canvas');
+const b = buf.getContext('2d');
+let VW = 0, VH = 0;           // screen css px
+let BW = 0, BH = 0;           // internal pixel buffer
+function resize(){
+  VW = innerWidth; VH = innerHeight;
+  cv.width = VW; cv.height = VH;
+  const scale = Math.max(2, Math.round(VW / 150));   // ~150 internal px across a phone
+  BW = Math.ceil(VW / scale); BH = Math.ceil(VH / scale);
+  buf.width = BW; buf.height = BH;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- utils ----------
+const clamp = (v,a,c) => v<a?a:(v>c?c:v);
+const lerp = (a,c,t) => a+(c-a)*t;
+function mulberry32(seed){ let t = seed>>>0; return function(){ t+=0x6D2B79F5; let r=Math.imul(t^t>>>15,1|t); r^=r+Math.imul(r^r>>>7,61|r); return ((r^r>>>14)>>>0)/4294967296; }; }
+let runSeed = (Date.now() % 100000) + 7;
+let rng = mulberry32(runSeed);
+
+// ---------- palette (lavender-blue dusk, from the reference) ----------
+const PAL = {
+  snowA:'#c3c6e8', snowB:'#b7bbdf', snowC:'#cfd2ef', drift:'#d8dbf4',
+  shadow:'rgba(96,102,166,0.42)', track:'rgba(146,152,205,0.55)',
+  pineDark:'#3d4a63', pineMid:'#55688a', pineSnow:'#e8ecff', trunk:'#4a3b47',
+  bare:'#5d4a56', rock:'#8d90b8', rockHi:'#c9cdea',
+  lampGlow:'rgba(255,196,92,', charCoat:'#d84f4f', charHat:'#e8762c'
+};
+
+// ---------- sprites (procedural, drawn once) ----------
+function mkSprite(w,h,fn){ const c=document.createElement('canvas'); c.width=w; c.height=h; fn(c.getContext('2d'),w,h); return c; }
+function silhouette(src, color){
+  const c = document.createElement('canvas'); c.width=src.width; c.height=src.height;
+  const g = c.getContext('2d'); g.drawImage(src,0,0); g.globalCompositeOperation='source-in'; g.fillStyle=color; g.fillRect(0,0,c.width,c.height);
+  return c;
+}
+function pineSprite(s, snowy){
+  return mkSprite(24*s, 30*s, (g) => {
+    const R = mulberry32(s*77+ (snowy?5:9));
+    g.fillStyle = PAL.trunk; g.fillRect(11*s, 26*s, 2*s, 4*s);
+    for (let tier=0; tier<5; tier++){
+      const ty = 26*s - tier*5*s, wdt = (11 - tier*1.7)*s;
+      g.fillStyle = tier%2 ? PAL.pineMid : PAL.pineDark;
+      g.beginPath(); g.moveTo(12*s-wdt/2, ty); g.lineTo(12*s+wdt/2, ty); g.lineTo(12*s, ty-6.5*s); g.closePath(); g.fill();
+      if (snowy){ g.fillStyle = PAL.pineSnow; const n = 3+(R()*4|0);
+        for (let i=0;i<n;i++){ const px = 12*s + (R()-0.5)*wdt*0.8, py = ty - R()*3*s; g.fillRect(px, py, (1.6+R()*2)*s, 1.1*s); } }
+    }
+    g.fillStyle = PAL.pineSnow; g.fillRect(11*s, 0, 2*s, 2.4*s);
+  });
+}
+const SPR = {
+  pineS: [pineSprite(1,true), pineSprite(1,true)], pineM: [pineSprite(2,true), pineSprite(2,true)],
+  pineL: [pineSprite(3,true), pineSprite(3,false)],
+  rock: mkSprite(14,10,(g)=>{ g.fillStyle=PAL.rock; g.beginPath(); g.moveTo(1,9); g.lineTo(3,3); g.lineTo(8,1); g.lineTo(13,4); g.lineTo(13,9); g.closePath(); g.fill(); g.fillStyle=PAL.rockHi; g.beginPath(); g.moveTo(3,3); g.lineTo(8,1); g.lineTo(10,4); g.lineTo(5,5); g.closePath(); g.fill(); g.fillStyle=PAL.pineSnow; g.fillRect(4,1.6,6,1.6); }),
+  cane: mkSprite(10,14,(g)=>{ // candy cane: white hook, red stripes
+    g.strokeStyle = '#f4f6ff'; g.lineWidth = 3.4; g.lineCap='round';
+    g.beginPath(); g.moveTo(4,13); g.lineTo(4,4); g.arc(6.4,4,2.4,Math.PI,0); g.stroke();
+    g.strokeStyle = '#d8402e'; g.lineWidth = 3.4;
+    g.setLineDash([2.6,3.1]); g.beginPath(); g.moveTo(4,13); g.lineTo(4,4); g.arc(6.4,4,2.4,Math.PI,0); g.stroke();
+    g.setLineDash([]);
+  }),
+  gift: [0,1,2].map(v => mkSprite(14,13,(g)=>{ // wrapped present, ribbon cross + bow
+    const cols = ['#c23b4e','#2e9e7b','#3c78d8'];
+    g.fillStyle = 'rgba(30,30,60,0.25)'; g.fillRect(1,11,12,2);
+    g.fillStyle = cols[v]; g.fillRect(1,3,12,9);
+    g.fillStyle = 'rgba(255,255,255,0.16)'; g.fillRect(1,3,12,2);
+    g.fillStyle = '#ffd23e'; g.fillRect(6,3,2.4,9); g.fillRect(1,6.4,12,2.2);
+    g.beginPath(); g.arc(5.4,2.4,1.7,0,7); g.arc(8.8,2.4,1.7,0,7); g.fill();
+  })),
+  ramp: mkSprite(30,16,(g)=>{ // wooden launch ramp, seen from behind-above
+    g.fillStyle = '#7a5a40'; g.beginPath(); g.moveTo(2,15); g.lineTo(28,15); g.lineTo(24,4); g.lineTo(6,4); g.closePath(); g.fill();
+    g.fillStyle = '#8f6c4c'; g.beginPath(); g.moveTo(6,4); g.lineTo(24,4); g.lineTo(26,8); g.lineTo(4,8); g.closePath(); g.fill();
+    g.fillStyle = 'rgba(0,0,0,0.20)'; for (let x=6;x<26;x+=5) g.fillRect(x,4,1.4,11);
+    g.fillStyle = '#eef1ff'; g.fillRect(3,13.6,24,1.6);            // snowy lip
+    g.fillStyle = '#d8402e'; g.fillRect(13.6,1.4,2.8,3);          // little red flag top
+    g.fillStyle = '#5a4232'; g.fillRect(14.8,3.6,1,2.4);
+  }),
+  post: mkSprite(6,12,(g)=>{ // fence post with snow cap
+    g.fillStyle = '#5a4232'; g.fillRect(2,3,2.6,9);
+    g.fillStyle = '#7a5a40'; g.fillRect(2,3,1,9);
+    g.fillStyle = '#eef1ff'; g.fillRect(1.2,1.4,4.4,2);
+  })
+};
+const SHADOWSPR = {};
+for (const k of ['pineS','pineM','pineL']) SHADOWSPR[k] = SPR[k].map(s => silhouette(s, PAL.shadow));
+const SHDX = -1.05, SHDY = 2.3;
+function longShadow(sx, sy, hgtM, radM, ppm, alpha){
+  const ox = SHDX*hgtM*ppm, oy = SHDY*hgtM*ppm, len = Math.hypot(ox, oy);
+  b.save(); b.globalAlpha = alpha; b.fillStyle = PAL.shadow;
+  b.beginPath(); b.ellipse(sx + ox/2, sy + oy/2, len/2 + radM*ppm*0.8, Math.max(1.1, radM*ppm*0.55), Math.atan2(oy, ox), 0, 7); b.fill(); b.restore();
+}
+// ---------- ground tile (dithered snow) ----------
+const tile = mkSprite(128,128,(g)=>{
+  g.fillStyle = PAL.snowA; g.fillRect(0,0,128,128);
+  const R = mulberry32(42);
+  for (let i=0;i<2600;i++){ g.fillStyle = R()<0.5?PAL.snowB:PAL.snowC; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+  for (let i=0;i<46;i++){ g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+});
+
+// ---------- audio (procedural WebAudio, ASMR snow — same kitchen as Big Snowman) ----------
+const AU = { ctx: null, master: null, windGain: null, ready: false };
+function audioInit(){
+  if (AU.ready) return;
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    const c = AU.ctx = new C();
+    AU.master = c.createGain(); AU.master.gain.value = 0.9; AU.master.connect(c.destination);
+    const sb = c.createBuffer(1, 1, 22050), ss = c.createBufferSource(); ss.buffer = sb; ss.connect(c.destination); ss.start(0);
+    const len = 2 * c.sampleRate, nbuf = c.createBuffer(1, len, c.sampleRate), nd = nbuf.getChannelData(0);
+    let last = 0; for (let i=0;i<len;i++){ const w = Math.random()*2-1; last = (last + 0.02*w)/1.02; nd[i] = last*3.2; }
+    const wind = c.createBufferSource(); wind.buffer = nbuf; wind.loop = true;
+    const wf = c.createBiquadFilter(); wf.type='lowpass'; wf.frequency.value = 420;
+    AU.windGain = c.createGain(); AU.windGain.gain.value = 0.04;
+    wind.connect(wf); wf.connect(AU.windGain); AU.windGain.connect(AU.master); wind.start();
+    AU.noiseBuf = nbuf; AU.ready = true;
+  } catch(e) { /* audio is garnish */ }
+}
+addEventListener('pointerdown', () => { audioInit(); if (AU.ctx && AU.ctx.state === 'suspended') AU.ctx.resume(); }, { passive:true });
+function tone(freq, t0, dur, type, vol, slideTo){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime + t0;
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type||'sine'; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t+dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol||0.16, t+0.015);
+  g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t+dur+0.05);
+}
+function spraySnd(hard){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime;
+  const src = c.createBufferSource(); src.buffer = AU.noiseBuf; src.playbackRate.value = 1.1 + Math.random()*0.3;
+  const f = c.createBiquadFilter(); f.type='bandpass'; f.Q.value = 0.8; f.frequency.value = hard ? 900 : 1400;
+  const g = c.createGain(); g.gain.setValueAtTime(hard ? 0.20 : 0.10, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + (hard ? 0.22 : 0.12));
+  src.connect(f); f.connect(g); g.connect(AU.master); src.start(t, Math.random()*1.5, 0.3);
+}
+const chimePickup = (gift) => { tone(gift?659.25:783.99, 0, 0.35, 'triangle', 0.16); tone(gift?987.77:1174.7, 0.06, 0.5, 'sine', 0.13); };
+const launchSnd = () => { tone(300, 0, 0.4, 'sine', 0.14, 880); };
+const landSnd = () => { tone(170, 0, 0.14, 'sine', 0.14, 70); spraySnd(true); };
+const crashSnd = () => { tone(140, 0, 0.4, 'sawtooth', 0.12, 45); spraySnd(true); tone(90, 0.08, 0.3, 'square', 0.08, 40); };
+
+// ---------- input: gptouch stick + A tuck / B brake + keyboard ----------
+const tc = new TouchController({ buttons: [ { id:'a', label:'A' }, { id:'b', label:'B' } ], zIndex: 1100 });
+const keys = {};
+addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (e.key.startsWith('Arrow')) e.preventDefault(); });
+addEventListener('keyup',   e => { keys[e.key.toLowerCase()] = false; });
+function readInput(){
+  let x = 0, tuck = false, brake = false;
+  const ti = tc.getInput();
+  if (ti) { x += ti.x; tuck = !!ti.a; brake = !!ti.b; }
+  if (keys['a'] || keys['arrowleft']) x -= 1;
+  if (keys['d'] || keys['arrowright']) x += 1;
+  if (keys['w'] || keys['arrowup'] || keys[' ']) tuck = true;
+  if (keys['s'] || keys['arrowdown']) brake = true;
+  return { x: clamp(x, -1, 1), tuck, brake };
+}
+
+// ---------- game state ----------
+const HILL_HALF = 11;               // groomed run half-width (m); beyond = deep snow
+const VIEW_W = 26;                  // metres across the screen, Big Snowman opening view
+const game = {
+  state: 'title',                   // title | run | crash | over
+  t: 0, dist: 0, score: 0,
+  pickups: 0, pickupPts: 0, closeCalls: 0, closePts: 0,
+  airPts: 0, bestAir: 0,
+  crashT: 0, why: ''
+};
+const sled = {
+  x: 0, vx: 0, speed: 0, lean: 0,
+  air: 0, airTotal: 0, airTime: 0, landLean: 0,
+  wobble: 0, sprayAcc: 0, carveSndAcc: 0
+};
+let obstacles = [];   // {d, x, type, var, r, hitR, passed, scored}
+let parts = [], popups = [], trail = [];
+let nextRowD = 30, driftSeed = [];
+for (let i=0;i<70;i++) driftSeed.push({ x:(mulberry32(i*3+1)()-0.5)*30, m: i*7.3, rx:2+((i*37)%40)/10, ry:0.8+((i*53)%20)/14, a:0.05+((i*29)%8)/100 });
+function popup(x, y, text, col, big){ popups.push({ x, y, text, col: col||'#fff', t: 0, big: !!big }); }
+function burst(x, y, n, col, spd){
+  for (let i=0;i<n;i++){ const a = rng()*Math.PI*2, s = (0.4+rng()*0.6)*(spd||2.4);
+    parts.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s - 0.8, life: 0.7+rng()*0.5, col: col||'#ffffff', r: 0.05+rng()*0.09 }); }
+}
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(text, ms){
+  toastEl.textContent = text; toastEl.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=> toastEl.style.opacity = 0, ms||1400);
+}
+
+// ---------- hill generation: rows of trouble with a threaded gap ----------
+const OBST_DEF = {
+  pineS:{ r:0.55, w:2.2 }, pineM:{ r:0.8, w:3.6 }, pineL:{ r:1.05, w:5.2 },
+  rock:{ r:0.65, w:1.3 }, snowman:{ r:0.85, w:1.9 }, post:{ r:0.30, w:0.75 }
+};
+function diffAt(d){ return clamp(d / 1400, 0, 1); }        // difficulty 0..1 over ~1.4 km
+function spawnRow(d){
+  const diff = diffAt(d);
+  const gapW = lerp(7.5, 4.6, diff) + rng()*1.6;          // the threadable gap
+  const gapX = (rng()*2-1) * (HILL_HALF - gapW/2 - 0.6);
+  const n = 2 + (rng() < 0.45 + diff*0.4 ? 1 : 0) + (rng() < diff*0.6 ? 1 : 0);
+  const used = [];
+  for (let i=0;i<n;i++){
+    let x = 0, ok = false;
+    for (let t=0;t<14 && !ok;t++){
+      x = (rng()*2-1) * (HILL_HALF - 0.8);
+      if (Math.abs(x - gapX) < gapW/2 + 0.9) continue;                    // keep the gap clean
+      if (used.some(u => Math.abs(u - x) < 2.4)) continue;
+      ok = true;
+    }
+    if (!ok) continue;
+    used.push(x);
+    const roll = rng();
+    const type = roll < 0.52 ? (rng()<0.5?'pineS':(rng()<0.6?'pineM':'pineL'))
+               : roll < 0.68 ? 'rock' : roll < 0.84 ? 'snowman' : 'post';
+    obstacles.push({ d: d + (rng()-0.5)*1.6, x, type, var:(rng()*3)|0, r: OBST_DEF[type].r, passed:false, scored:false });
+    if (type === 'post'){ // a fence run: 2-4 posts in a line with rails
+      const dir = x < 0 ? 1 : -1, cnt = 2 + (rng()*2|0);
+      for (let k=1;k<=cnt;k++) obstacles.push({ d, x: x + dir*k*1.9, type:'post', var:0, r:0.30, fence:true, passed:false, scored:false });
+    }
+  }
+  // ramp: sometimes IN the gap (the fun line), sometimes beside it
+  if (rng() < 0.30){
+    const rx = rng() < 0.65 ? gapX : clamp(gapX + (rng()<0.5?-1:1)*(gapW/2+1.8), -HILL_HALF+1.6, HILL_HALF-1.6);
+    // a ramp needs a clean run-up: clear solids from its lane for a few metres before it
+    for (let i=obstacles.length-1;i>=0;i--){ const o = obstacles[i];
+      if (o.type !== 'cane' && o.type !== 'gift' && o.type !== 'ramp' && Math.abs(o.x - rx) < 1.8 && o.d > d - 3.2 && o.d < d + 2.4) obstacles.splice(i,1); }
+    obstacles.push({ d: d + 2.2, x: rx, type:'ramp', var:0, r:1.15, passed:false, scored:false });
+  }
+  // pickups: a little arc/line of candy + the odd present, favouring the gap
+  if (rng() < 0.55){
+    const px = clamp(gapX + (rng()-0.5)*2.4, -HILL_HALF+1, HILL_HALF-1);
+    const cnt = 3 + (rng()*3|0), gift = rng() < 0.22;
+    for (let k=0;k<cnt;k++) obstacles.push({ d: d + 3.4 + k*1.7, x: px + Math.sin(k*0.9)*0.7, type: gift && k===cnt-1 ? 'gift' : 'cane', var:(rng()*3)|0, r:0.5, passed:false, scored:false });
+  }
+}
+function resetRun(){
+  runSeed = (Date.now() % 100000) + 7;
+  rng = mulberry32(runSeed);
+  obstacles = []; parts = []; popups = []; trail = [];
+  nextRowD = 26;
+  game.state = 'run'; game.dist = 0; game.score = 0;
+  game.pickups = 0; game.pickupPts = 0; game.closeCalls = 0; game.closePts = 0;
+  game.airPts = 0; game.bestAir = 0; game.crashT = 0; game.why = '';
+  sled.x = 0; sled.vx = 0; sled.speed = 5.5; sled.lean = 0;
+  sled.air = 0; sled.airTotal = 0; sled.airTime = 0; sled.wobble = 0;
+  document.getElementById('endCard').classList.add('hidden');
+  document.getElementById('titleCard').classList.add('hidden');
+  document.getElementById('hint').style.opacity = 0.9;
+  toast('🛷 DOWN YOU GO!', 1300);
+}
+
+// ---------- update ----------
+function crash(why){
+  if (game.state !== 'run') return;
+  game.state = 'crash'; game.crashT = 0; game.why = why;
+  crashSnd();
+  burst(sled.x, game.dist, 30, '#ffffff', 4);
+  burst(sled.x, game.dist, 12, '#a03c2e', 3);      // sleigh planks
+  burst(sled.x, game.dist, 10, PAL.charCoat, 3);   // rider
+  if (AU.windGain) AU.windGain.gain.value = 0.03;
+}
+function endRun(){
+  game.state = 'over';
+  const finalScore = Math.floor(game.score);
+  const prevBest = Math.floor(+(localStorage.getItem('sleighRideBest') || 0));
+  const best = Math.max(finalScore, prevBest);
+  localStorage.setItem('sleighRideBest', best);
+  document.getElementById('endWhy').textContent = game.why;
+  document.getElementById('endDist').textContent = Math.floor(game.dist) + ' m';
+  document.getElementById('endPick').textContent = game.pickups + '  (+' + game.pickupPts + ')';
+  document.getElementById('endAir').textContent = game.bestAir.toFixed(1) + ' s  (+' + Math.round(game.airPts) + ')';
+  document.getElementById('endClose').textContent = game.closeCalls + '  (+' + game.closePts + ')';
+  document.getElementById('endScore').textContent = 'SCORE ' + Math.floor(game.score);
+  document.getElementById('endBest').textContent = 'BEST ' + best + (finalScore >= best && finalScore > prevBest && finalScore > 0 ? '  ★ NEW!' : '');
+  document.getElementById('endCard').classList.remove('hidden');
+}
+function update(dt){
+  game.t += dt;
+  // falling-snow + ambient particles always tick
+  for (let i=parts.length-1;i>=0;i--){ const p = parts[i]; p.life -= dt; if (p.life<=0){ parts.splice(i,1); continue; } p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 1.6*dt; }
+  for (let i=popups.length-1;i>=0;i--){ const p = popups[i]; p.t += dt; if (p.t > 1.5) popups.splice(i,1); }
+  if (game.state === 'title'){ game.dist += dt * 3.2; return; }        // attract scroll
+  if (game.state === 'crash'){ game.crashT += dt; if (game.crashT > 1.05) endRun(); return; }
+  if (game.state !== 'run') return;
+
+  const inp = readInput();
+  const diff = diffAt(game.dist);
+  const airborne = sled.air > 0;
+
+  // --- speed: the hill keeps pulling; tuck feeds it, brake + carving shed it ---
+  const topSpeed = lerp(11.5, 17.5, diff) * (inp.tuck && !airborne ? 1.28 : 1);
+  sled.speed += (inp.tuck && !airborne ? 2.6 : 1.15) * dt;
+  if (inp.brake && !airborne) sled.speed -= 9.5 * dt;
+  const deep = Math.abs(sled.x) > HILL_HALF;
+  if (deep && !airborne) sled.speed -= 6.5 * dt;                       // powder drag
+  if (!inp.tuck && sled.speed > topSpeed) sled.speed = Math.max(topSpeed, sled.speed - 3.2*dt);
+  sled.speed = clamp(sled.speed, 3.5, 23);
+  game.dist += sled.speed * dt;
+  game.score += sled.speed * dt;                                      // distance points, 1/m
+
+  // --- carving: lean into it; wobble makes everything sloppy ---
+  const wob = sled.wobble > 0 ? 1.9 : 1;
+  const steerAuth = (inp.tuck ? 0.45 : 1) * (inp.brake ? 1.5 : 1) * (airborne ? 0.35 : 1);
+  sled.vx += inp.x * 15.5 * steerAuth * wob * dt;
+  sled.vx *= Math.exp(-(airborne ? 1.2 : 3.4) * dt);
+  sled.x += sled.vx * dt;
+  sled.x = clamp(sled.x, -HILL_HALF-3.4, HILL_HALF+3.4);
+  if (Math.abs(sled.x) >= HILL_HALF+3.39) sled.vx = 0;
+  const targetLean = clamp(sled.vx * 0.085 + inp.x * 0.22, -0.62, 0.62) * (sled.wobble > 0 ? (1 + Math.sin(game.t*26)*0.5) : 1);
+  sled.lean = lerp(sled.lean, targetLean, 1 - Math.exp(-10*dt));
+  if (sled.wobble > 0) sled.wobble -= dt;
+
+  // carve spray + sound
+  const carving = Math.abs(sled.vx) > 1.6 && !airborne;
+  if (carving || (inp.brake && !airborne)){
+    sled.sprayAcc += dt * (inp.brake ? 26 : 12);
+    while (sled.sprayAcc > 1){ sled.sprayAcc -= 1;
+      parts.push({ x: sled.x - Math.sign(sled.vx)*0.5, y: game.dist - 0.4, vx: -sled.vx*0.24 + (rng()-0.5)*0.6, vy: -0.6-rng()*0.7, life: 0.4+rng()*0.25, col:'#eef1ff', r: 0.04+rng()*0.05 }); }
+    sled.carveSndAcc += dt;
+    if (sled.carveSndAcc > 0.24){ sled.carveSndAcc = 0; spraySnd(inp.brake); }
+  }
+  // runner trail
+  trail.push({ x: sled.x, d: game.dist, life: 7 });
+  if (trail.length > 420) trail.splice(0, trail.length - 420);
+  for (let i=trail.length-1;i>=0;i--){ trail[i].life -= dt; if (trail[i].life <= 0) trail.splice(i,1); }
+
+  // wind rises with speed
+  if (AU.windGain) AU.windGain.gain.value = 0.03 + clamp(sled.speed/23, 0, 1) * 0.075;
+
+  // --- spawn ahead, reap behind ---
+  while (nextRowD < game.dist + 95){ spawnRow(nextRowD); nextRowD += lerp(11.5, 7.2, diffAt(nextRowD)) + rng()*2.5; }
+  obstacles = obstacles.filter(o => o.d > game.dist - 14);
+
+  // --- airtime ---
+  if (airborne){
+    sled.air -= dt; sled.airTime += dt;
+    const pts = 130 * dt; game.airPts += pts; game.score += pts;
+    if (sled.air <= 0){
+      // LANDING: straight = stomped; crossed-up = wobble; sideways = yard sale
+      const la = Math.abs(sled.lean), lv = Math.abs(sled.vx);
+      game.bestAir = Math.max(game.bestAir, sled.airTime);
+      if (la > 0.52 || lv > 6.4) crash('You landed sideways. The hill keeps the sled.');
+      else {
+        landSnd();
+        burst(sled.x, game.dist, 16, '#ffffff', 2.6);
+        if (la > 0.30 || lv > 4.2){ sled.wobble = 0.85; toast('😬 WOBBLY LANDING!', 1100); popup(sled.x, game.dist, 'AIR ' + sled.airTime.toFixed(1) + 's', '#aee3ff'); }
+        else { popup(sled.x, game.dist, 'STOMPED IT! +' + Math.round(sled.airTime*130), '#ffe9a8', true); toast('🛷 STOMPED IT!', 1000); }
+      }
+      sled.airTime = 0;
+    }
+  }
+
+  // --- obstacle interactions at the sled's plane ---
+  for (const o of obstacles){
+    const dd = o.d - game.dist;
+    if (dd > 2.2) continue;
+    if (!o.passed && dd < -0.4){
+      o.passed = true;
+      // near-miss: threaded it close on the ground
+      if (!airborne && game.state === 'run' && o.type !== 'cane' && o.type !== 'gift' && o.type !== 'ramp'){
+        const gap = Math.abs(o.x - sled.x) - (o.r + 0.55);
+        if (gap > 0 && gap < 0.85){ game.closeCalls++; game.closePts += 25; game.score += 25; popup(sled.x, game.dist, 'CLOSE! +25', '#aee3ff'); }
+      }
+      continue;
+    }
+    if (Math.abs(dd) > 0.75) continue;
+    const dx = Math.abs(o.x - sled.x);
+    if (o.type === 'cane' || o.type === 'gift'){
+      if (!o.scored && dx < 0.95 && !airborne){
+        o.scored = true; o.passed = true;
+        const pts = o.type === 'gift' ? 100 : 50;
+        game.pickups++; game.pickupPts += pts; game.score += pts;
+        chimePickup(o.type === 'gift');
+        popup(o.x, o.d, '+' + pts, o.type === 'gift' ? '#ffd23e' : '#ff9d9d');
+        burst(o.x, o.d, 7, o.type === 'gift' ? '#ffd23e' : '#ffffff', 1.6);
+      }
+      continue;
+    }
+    if (o.type === 'ramp'){
+      if (!airborne && !o.scored && dx < 1.05){
+        o.scored = true;
+        sled.airTotal = sled.air = clamp(0.42 + sled.speed * 0.052, 0.6, 1.6);
+        sled.airTime = 0;
+        launchSnd();
+        burst(sled.x, game.dist, 10, '#ffffff', 2);
+      }
+      continue;
+    }
+    // solid obstacle
+    if (!airborne && dx < o.r + 0.5){
+      if (sled.wobble > 0) crash('The wobble won. Yard sale!');
+      else crash(o.type === 'pineS' || o.type === 'pineM' || o.type === 'pineL' ? 'You clipped a pine. It did not move.'
+               : o.type === 'rock' ? 'A rock. At speed. Enough said.'
+               : o.type === 'snowman' ? 'You flattened a snowman. His family saw.'
+               : 'Fence post, meet face.');
+    }
+  }
+}
+
+// ---------- rendering ----------
+const flakes = [];
+for (let i=0;i<90;i++) flakes.push({ x: Math.random(), y: Math.random(), s: 0.3+Math.random()*0.8, o: Math.random()*7 });
+function drawSnowmanObstacle(x, y, ppm, v){
+  const r1 = 0.52*ppm, r2 = 0.36*ppm;
+  b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y+1, r1*1.05, r1*0.34, 0, 0, 7); b.fill();
+  const ball = (cx, cy, r) => { b.fillStyle = '#f4f6ff'; b.beginPath(); b.arc(cx, cy, r, 0, 7); b.fill();
+    b.save(); b.beginPath(); b.arc(cx, cy, r, 0, 7); b.clip();
+    b.fillStyle = 'rgba(158,166,216,0.55)'; b.beginPath(); b.ellipse(cx, cy + r*0.78, r*1.02, r*0.5, 0, 0, 7); b.fill(); b.restore();
+    b.strokeStyle = 'rgba(120,128,190,0.5)'; b.lineWidth = 1; b.beginPath(); b.arc(cx, cy, r-0.5, 0, 7); b.stroke(); };
+  ball(x, y - r1*0.8, r1);
+  const hy = y - r1*1.55 - r2*0.8;
+  ball(x, hy, r2);
+  b.fillStyle = '#d84f4f'; b.fillRect(x - r2*0.85, hy + r2*0.55, r2*1.7, r2*0.3);       // scarf
+  b.fillStyle = '#26263e';
+  b.beginPath(); b.arc(x - r2*0.3, hy - r2*0.15, Math.max(0.8, r2*0.1), 0, 7); b.fill();
+  b.beginPath(); b.arc(x + r2*0.3, hy - r2*0.15, Math.max(0.8, r2*0.1), 0, 7); b.fill();
+  b.fillStyle = '#ef7d1a'; b.beginPath(); b.moveTo(x + r2*0.05, hy + r2*0.05); b.lineTo(x + r2*1.3, hy + r2*0.25); b.lineTo(x, hy + r2*0.32); b.closePath(); b.fill();
+  b.fillStyle = '#3a2c22'; b.fillRect(x - r2*0.7, hy - r2*1.25, r2*1.4, r2*0.28); b.fillRect(x - r2*0.45, hy - r2*1.55, r2*0.9, r2*0.34); // hat
+}
+function drawSleigh(sx, sy, ppm, airH){
+  const w = 1.5*ppm, l = 2.0*ppm;
+  // ground shadow (stays on the snow while you fly)
+  b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(sx, sy + l*0.32, w*0.62, l*0.20, 0, 0, 7); b.fill();
+  const y = sy - airH*ppm;
+  b.save(); b.translate(sx, y); b.rotate(game.state === 'crash' ? 1.85 : sled.lean * 0.85);
+  if (game.state === 'crash') b.translate(w*0.5, l*0.2);
+  const sc = 1 + airH*0.10; b.scale(sc, sc);
+  // runners
+  b.strokeStyle = '#3a3f55'; b.lineWidth = Math.max(1, ppm*0.07); b.lineCap = 'round';
+  for (const sgn of [-1, 1]){
+    b.beginPath(); b.moveTo(sgn*w*0.34, -l*0.52); b.quadraticCurveTo(sgn*w*0.36, -l*0.30, sgn*w*0.34, l*0.46); b.stroke();
+  }
+  // wooden bed slats
+  b.fillStyle = '#a03c2e'; b.fillRect(-w*0.44, -l*0.30, w*0.88, l*0.72);
+  b.fillStyle = '#c4523a'; for (let i=0;i<4;i++) b.fillRect(-w*0.44, -l*0.30 + i*l*0.19, w*0.88, l*0.075);
+  b.fillStyle = '#8a3226'; b.fillRect(-w*0.44, -l*0.38, w*0.88, l*0.09);   // back board
+  // rider: legs stretched forward, red coat, orange hat (the Big Snowman kid, grown bolder)
+  b.fillStyle = '#3c3f66'; b.fillRect(-w*0.20, -l*0.26, w*0.15, l*0.30); b.fillRect(w*0.06, -l*0.26, w*0.15, l*0.30);
+  b.fillStyle = PAL.charCoat; b.fillRect(-w*0.27, l*0.02, w*0.54, l*0.34);
+  b.fillStyle = 'rgba(0,0,0,0.15)'; b.fillRect(-w*0.27, l*0.30, w*0.54, l*0.06);
+  b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, l*0.47, w*0.155, 0, 7); b.fill();          // head (from behind)
+  b.fillStyle = PAL.charHat; b.fillRect(-w*0.17, l*0.50, w*0.34, l*0.075);                    // hat band
+  b.fillStyle = '#fff'; b.beginPath(); b.arc(0, l*0.60, w*0.05, 0, 7); b.fill();               // pompom
+  // arms out to the ropes when carving
+  b.strokeStyle = PAL.charCoat; b.lineWidth = Math.max(1, ppm*0.09);
+  const reach = 0.30 + Math.abs(sled.lean)*0.25;
+  b.beginPath(); b.moveTo(-w*0.25, l*0.10); b.lineTo(-w*reach, -l*0.10); b.stroke();
+  b.beginPath(); b.moveTo(w*0.25, l*0.10); b.lineTo(w*reach, -l*0.10); b.stroke();
+  b.restore();
+  // landing wobble dust ring
+  if (sled.wobble > 0 && game.state === 'run'){
+    b.strokeStyle = 'rgba(255,233,168,0.8)'; b.lineWidth = 1;
+    b.beginPath(); b.ellipse(sx, sy + l*0.3, w*0.7*(1+Math.sin(game.t*26)*0.08), l*0.24, 0, 0, 7); b.stroke();
+  }
+}
+function render(){
+  const ppm = BW / VIEW_W;
+  const viewAhead = (BH*0.66) / ppm, viewBehind = (BH*0.34) / ppm;
+  const sxOf = (x) => BW/2 + x*ppm;
+  const syOf = (d) => BH*0.66 - (d - game.dist)*ppm;
+  // ground: dithered snow tile, scrolled by distance
+  const pat = b.createPattern(tile, 'repeat');
+  b.save(); b.translate(-((0) % 128), -(((game.dist*ppm) % 128 + 128) % 128));
+  b.fillStyle = pat; b.fillRect(0, -128, BW, BH+256); b.restore();
+  b.fillStyle = PAL.snowA; b.fillRect(0, 0, BW, 2);
+  // drifts (world-locked, repeating)
+  for (const ds of driftSeed){
+    const rel = ((ds.m - game.dist) % 500 + 500) % 500;
+    if (rel > viewAhead + 6) continue;
+    b.fillStyle = PAL.drift; b.globalAlpha = ds.a;
+    b.beginPath(); b.ellipse(sxOf(ds.x), syOf(game.dist + rel), ds.rx*ppm, ds.ry*ppm, 0, 0, 7); b.fill();
+  }
+  b.globalAlpha = 1;
+  // deep-snow shading beyond the groomed run
+  b.fillStyle = 'rgba(120,128,190,0.20)';
+  b.fillRect(0, 0, Math.max(0, sxOf(-HILL_HALF)), BH); b.fillRect(Math.min(BW, sxOf(HILL_HALF)), 0, BW, BH);
+  // runner trail
+  b.fillStyle = PAL.track;
+  for (const t of trail){
+    if (t.d < game.dist - viewBehind || t.d > game.dist + 2) continue;
+    const a = clamp(t.life/7, 0, 1) * 0.8; b.globalAlpha = a;
+    b.fillRect(sxOf(t.x - 0.34) - 0.6, syOf(t.d), 1.3, 2.2);
+    b.fillRect(sxOf(t.x + 0.34) - 0.6, syOf(t.d), 1.3, 2.2);
+  }
+  b.globalAlpha = 1;
+  // edge pine walls (hash-scattered per 3 m band) — the speed sensation
+  const band0 = Math.floor((game.dist - viewBehind) / 3);
+  for (let n = band0; n < band0 + 26; n++){
+    const R = mulberry32(n*991 + 17);
+    for (const sgn of [-1, 1]){
+      if (R() < 0.24) continue;
+      const ex = sgn * (HILL_HALF + 1.8 + R()*3.6), ed = n*3 + R()*2.2;
+      const spr = SPR.pineL[Math.abs(n + (sgn>0?1:0)) % 2], w = 5.2*ppm, h = w*spr.height/spr.width;
+      const x = sxOf(ex), y = syOf(ed);
+      if (y < -h || y > BH + h) continue;
+      b.drawImage(spr, x - w/2, y - h, w, h);
+    }
+  }
+  // obstacles sorted far -> near
+  const vis = obstacles.filter(o => o.d > game.dist - viewBehind - 3 && o.d < game.dist + viewAhead + 6)
+                       .sort((p,q) => q.d - p.d);
+  for (const o of vis){
+    const x = sxOf(o.x), y = syOf(o.d);
+    if (o.type === 'cane' || o.type === 'gift'){
+      if (o.scored) continue;
+      const bob = Math.sin(game.t*3 + o.d)*1.2, spr = o.type === 'cane' ? SPR.cane : SPR.gift[o.var % 3];
+      const w = (o.type === 'cane' ? 0.8 : 1.05) * ppm, h = w * spr.height/spr.width;
+      b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y+2, w*0.4, 2, 0, 0, 7); b.fill();
+      b.drawImage(spr, x - w/2, y - h + bob*0.4, w, h);
+      continue;
+    }
+    if (o.type === 'ramp'){
+      const w = 2.6*ppm, h = w * SPR.ramp.height/SPR.ramp.width;
+      b.drawImage(SPR.ramp, x - w/2, y - h*0.55, w, h);
+      continue;
+    }
+    if (o.type === 'post'){
+      if (o.fence){ b.fillStyle = '#7a5a40'; b.fillRect(x - 0.95*ppm, y - 0.52*ppm, 1.9*ppm, Math.max(1, ppm*0.09)); }
+      const w = 0.75*ppm, h = w * SPR.post.height/SPR.post.width;
+      b.drawImage(SPR.post, x - w/2, y - h + 2, w, h);
+      continue;
+    }
+    if (o.type === 'snowman'){ drawSnowmanObstacle(x, y, ppm, o.var); continue; }
+    if (o.type === 'rock'){
+      const w = 1.3*ppm, h = w * SPR.rock.height/SPR.rock.width;
+      b.drawImage(SPR.rock, x - w/2, y - h + 2, w, h);
+      continue;
+    }
+    // pines: long shadow silhouette, then the tree
+    const sprArr = SPR[o.type], spr = sprArr[o.var % sprArr.length];
+    const w = OBST_DEF[o.type].w * ppm, h = w * spr.height/spr.width;
+    const shArr = SHADOWSPR[o.type];
+    if (shArr){ const sh = shArr[o.var % shArr.length];
+      b.save(); b.translate(x, y); b.transform(1, 0.30, 1.05, -2.3, 0, 0); b.globalAlpha = 0.75;
+      b.drawImage(sh, -w/2, -h, w, h); b.restore(); b.globalAlpha = 1; }
+    b.drawImage(spr, x - w/2, y - h, w, h);
+  }
+  // particles (world-locked: stored at x + absolute distance y)
+  for (const p of parts){
+    const y = syOf(p.y);
+    if (y < -6 || y > BH + 6) continue;
+    b.fillStyle = p.col; b.fillRect(sxOf(p.x) - 1, y - 1, Math.max(1.4, p.r*ppm*2), Math.max(1.4, p.r*ppm*2));
+  }
+  // the sled (title card: gentle auto-carve sway)
+  let drawX = sled.x;
+  if (game.state === 'title') drawX = Math.sin(game.t*0.55)*3.4;
+  const airH = sled.air > 0 ? Math.sin((1 - sled.air/sled.airTotal) * Math.PI) * 1.35 : 0;
+  drawSleigh(sxOf(drawX), syOf(game.dist), ppm, airH);
+  if (game.state === 'crash'){
+    // rider, ejected, doing the snow-angel of shame nearby
+    const rx = sxOf(sled.x + 1.6), ry = syOf(game.dist) + 8;
+    b.fillStyle = PAL.charCoat; b.fillRect(rx-3, ry-2, 7, 4);
+    b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(rx+5, ry-1, 2, 0, 7); b.fill();
+    b.fillStyle = PAL.charHat; b.fillRect(rx+3.6, ry-3.4, 3, 1.6);
+  }
+  // popups
+  b.textAlign = 'center';
+  for (const p of popups){
+    const y = syOf(p.y) - 14 - p.t*8;
+    b.globalAlpha = clamp(1.4 - p.t, 0, 1);
+    b.font = 'bold ' + (p.big ? 8 : 6) + 'px monospace';
+    b.fillStyle = p.col; b.fillText(p.text, sxOf(p.x), y);
+  }
+  b.globalAlpha = 1;
+  // falling snow, faster as you fly
+  b.fillStyle = '#ffffff';
+  const fallV = 0.05 + (game.state === 'run' ? sled.speed*0.006 : 0.01);
+  for (const f of flakes){
+    f.y += fallV * f.s * 0.016 * 3; f.x += Math.sin(game.t*0.7 + f.o)*0.0006 - (game.state==='run' ? sled.vx*0.0004 : 0);
+    if (f.y > 1) { f.y = 0; f.x = Math.random(); }
+    if (f.x < 0) f.x += 1; if (f.x > 1) f.x -= 1;
+    b.globalAlpha = 0.35 + f.s*0.5;
+    b.fillRect(f.x*BW, f.y*BH, Math.max(1, f.s*1.6), Math.max(1, f.s*1.6));
+  }
+  b.globalAlpha = 1;
+  // blit
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = '#8f96c8'; ctx.fillRect(0, 0, VW, VH);
+  ctx.drawImage(buf, 0, 0, VW, VH);
+}
+
+// ---------- HUD ----------
+const hudDist = document.getElementById('hudDist'), hudScore = document.getElementById('hudScore');
+const meterLabel = document.getElementById('meterLabel'), meterBar = document.getElementById('meterBar');
+let hintT = 0;
+function updateHUD(){
+  hudDist.textContent = Math.floor(game.dist) + ' m';
+  hudScore.textContent = Math.floor(game.score);
+  if (sled.air > 0){ meterLabel.textContent = '✈ AIR ' + sled.airTime.toFixed(1) + ' s — land it STRAIGHT!'; meterBar.style.width = clamp(sled.airTime/1.6*100, 0, 100) + '%'; }
+  else if (sled.wobble > 0){ meterLabel.textContent = '😬 WOBBLE! ride it out…'; meterBar.style.width = clamp(sled.wobble/0.85*100, 0, 100) + '%'; }
+  else { meterLabel.textContent = 'SPEED ' + Math.round(sled.speed*3.6) + ' km/h'; meterBar.style.width = clamp(sled.speed/23*100, 0, 100) + '%'; }
+  if (game.state === 'run'){ hintT += 1/60; if (hintT > 7) document.getElementById('hint').style.opacity = 0; }
+}
+
+// ---------- main loop + buttons ----------
+document.getElementById('startBtn').addEventListener('click', () => { audioInit(); resetRun(); });
+document.getElementById('againBtn').addEventListener('click', () => { audioInit(); resetRun(); });
+addEventListener('keydown', e => {
+  if ((game.state === 'title' || game.state === 'over') && (e.key === 'Enter' || e.key === ' ')) { audioInit(); resetRun(); }
+});
+let lastTs = 0;
+function loop(ts){
+  const dt = Math.min(0.05, ((ts - lastTs) / 1000) || 0.016);
+  lastTs = ts;
+  update(dt); render(); updateHUD();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// QA / harness handle (state reads only)
+window.__SLED__ = { game, sled, resetRun, obstacles: () => obstacles };
+</script>
+</body>
+</html>
