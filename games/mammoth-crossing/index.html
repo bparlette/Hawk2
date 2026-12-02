@@ -32,7 +32,7 @@
       linear-gradient(180deg, #0a2a5e 0%, #061a3d 48%, #04122e 100%);
   }
   #stageWrap { position: fixed; inset: 0; z-index: 1; }
-  canvas#gameCanvas { display: block; background: #0a2a5e; }
+  canvas#gameCanvas { display: block; background: #0a2a5e; image-rendering: pixelated; }
   #hud {
     position: fixed; top: 0; left: 0; right: 0; z-index: 1250;
     display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
@@ -50,7 +50,7 @@
   .stat {
     display: flex; align-items: center; gap: 4px;
     background: var(--panel); border: 1px solid rgba(124,238,255,0.35);
-    border-radius: 8px; padding: 2px 7px;
+    border-radius: 3px; padding: 2px 7px;
   }
   .stat-label { color: #8faae0; font-size: 10px; }
   .stat-val { color: var(--gold); min-width: 18px; }
@@ -62,7 +62,7 @@
     box-shadow: 0 3px 0 #081226;
     min-width: 38px; height: 32px; padding: 2px 7px;
     font-family: inherit; font-size: 13px; font-weight: 700;
-    border-radius: 8px; cursor: pointer;
+    border-radius: 3px; cursor: pointer;
   }
   button.px-btn:active { transform: translateY(2px); box-shadow: 0 1px 0 #081226; }
   button.px-btn.active { background: #1e6080; border-color: var(--accent); }
@@ -89,7 +89,7 @@
     background: linear-gradient(180deg, #ffb347 0%, #e07b1e 100%);
     border: 3px solid #ffe1a8;
     color: #fff; font-family: inherit; font-weight: 900; font-size: 16px;
-    padding: 12px 26px; border-radius: 10px; cursor: pointer;
+    padding: 12px 26px; border-radius: 4px; cursor: pointer;
     box-shadow: 0 4px 0 #7a3c08;
     letter-spacing: 1px;
   }
@@ -1089,445 +1089,544 @@
   }
   function ellipse(g, cx, cy, rx, ry) { g.beginPath(); g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2); g.fill(); }
 
-  function buildBackground(def) {
-    const bg = document.createElement('canvas');
-    bg.width = W * SCALE; bg.height = H * SCALE;
-    const g = bg.getContext('2d');
-    g.setTransform(SCALE, 0, 0, SCALE, 0, 0);
-    const rnd = mulberry32(state.level * 7919 + 13);
+  // ============ Pixel rendering — Sample P reskin ============
+  // The whole scene is drawn on a 132x288 pixel canvas (1 px = 2 logical px)
+  // and blitted up with smoothing off, so hero, animals, shores, blocks and
+  // fusion frost all share ONE chunky pixel grid — no mixed pixel sizes.
+  const PW = 132, PH = 288, GT = 12; // pixel-canvas size; grid px per cell
+  const pcv = document.createElement('canvas'); pcv.width = PW; pcv.height = PH;
+  const pg = pcv.getContext('2d'); pg.imageSmoothingEnabled = false;
 
-    // painted snowfield (cool far shore -> warm home shore)
-    const snow = g.createLinearGradient(0, 0, 0, H);
-    snow.addColorStop(0, '#e9f2fd');
-    snow.addColorStop(0.45, '#f2f8ff');
-    snow.addColorStop(1, '#ffefd2');
-    g.fillStyle = snow;
-    g.fillRect(0, 0, W, H);
-    // soft painted drifts
-    for (let i = 0; i < 70; i++) {
-      const x = rnd() * W, y = rnd() * H, r = 14 + rnd() * 34;
-      const dg = g.createRadialGradient(x, y, 1, x, y, r);
-      const warm = y > H * 0.6;
-      dg.addColorStop(0, warm ? 'rgba(255,255,255,0.5)' : 'rgba(255,255,255,0.42)');
-      dg.addColorStop(1, 'rgba(160,190,230,0)');
-      g.fillStyle = dg;
-      g.fillRect(x - r, y - r, r * 2, r * 2);
-    }
-    // drift shadows (soft blue crescents)
-    g.fillStyle = 'rgba(140,175,225,0.20)';
-    for (let i = 0; i < 26; i++) {
-      const x = rnd() * W, y = rnd() * H;
-      ellipse(g, x, y, 12 + rnd() * 18, 3.5 + rnd() * 3);
-    }
+  const PCOL = {
+    snowHi: '#ffffff', snow: '#e8f1fc', snowSh: '#b9d2ef', snowWarm: '#ffedbe',
+    watHi: '#2f7fd0', wat: '#1555a8', watDk: '#0b3a80', foam: '#cfeeff',
+    iceMid: '#8ec9ec', iceDk: '#5ea8d8', iceHi: '#eafaff', iceDeep: '#6db3e0',
+    berg: '#dff2ff', bergSh: '#7fb6dd', outline: '#27567f'
+  };
+  function phash(x, y) {
+    let n = (Math.round(x) * 374761393 + Math.round(y) * 668265263) | 0;
+    n = Math.imul(n ^ (n >> 13), 1274126177);
+    return ((n ^ (n >> 16)) >>> 0) / 4294967295;
+  }
+  function prect(x, y, w, h, c) { pg.fillStyle = c; pg.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h)); }
 
-    // the channel: deep painted water, column by column (it winds)
-    const wTop = Math.min(...def.top) * TILE, wBot = (Math.max(...def.bot) + 1) * TILE;
-    const water = g.createLinearGradient(0, wTop, 0, wBot);
-    water.addColorStop(0, '#0e4a9e');
-    water.addColorStop(0.5, '#0a3a80');
-    water.addColorStop(1, '#072c66');
-    for (let c = 0; c < COLS; c++) {
-      g.fillStyle = water;
-      g.fillRect(c * TILE, def.top[c] * TILE, TILE, (def.bot[c] - def.top[c] + 1) * TILE);
-    }
-    // painted currents
-    g.lineCap = 'round';
-    for (let i = 0; i < 42; i++) {
-      const c = Math.floor(rnd() * COLS);
-      const y = (def.top[c] + rnd() * (def.bot[c] - def.top[c])) * TILE + 6;
-      const x = c * TILE + rnd() * TILE;
-      g.strokeStyle = rnd() < 0.5 ? 'rgba(140,220,255,0.13)' : 'rgba(30,140,190,0.16)';
-      g.lineWidth = 1.6 + rnd() * 1.6;
-      g.beginPath();
-      g.moveTo(x - 9, y);
-      g.quadraticCurveTo(x, y - 3.5, x + 9, y);
-      g.stroke();
-    }
-    // drifting floes
-    for (let i = 0; i < 24; i++) {
-      const c = Math.floor(rnd() * COLS);
-      const r = def.top[c] + Math.floor(rnd() * (def.bot[c] - def.top[c] + 1));
-      if (state.grid[r][c] !== 'W') continue;
-      const x = c * TILE + 5 + rnd() * 14, y = r * TILE + 6 + rnd() * 12;
-      g.fillStyle = 'rgba(225,244,255,0.75)';
-      ellipse(g, x, y, 3.5 + rnd() * 4.5, 2 + rnd() * 2.4);
-      g.fillStyle = 'rgba(255,255,255,0.85)';
-      ellipse(g, x - 1, y - 1, 2 + rnd() * 2, 1.2 + rnd() * 1.2);
-    }
-    // shore rims: bright ice lip on the water, soft highlight on the snow
-    for (let c = 0; c < COLS; c++) {
-      for (const edgeRow of [def.top[c], def.bot[c] + 1]) {
-        const y = edgeRow * TILE;
-        g.fillStyle = 'rgba(190,240,255,0.85)';
-        g.fillRect(c * TILE, y - 1.5, TILE, 3);
-        g.fillStyle = 'rgba(255,255,255,0.55)';
-        if (edgeRow === def.top[c]) g.fillRect(c * TILE, y - 4.5, TILE, 2.5);
-        else g.fillRect(c * TILE, y + 2, TILE, 2.5);
+  // ---- hand-authored pixel sprites (from the approved Sample P sheet) ----
+  const HERO_PAL = { f:'#f7ead2', s:'#f2c79b', h:'#4a2f1d', o:'#e8642e', m:'#b23f16', b:'#20242c', k:'#20242c' };
+  const HERO_FRONT_A = [
+  "............",
+  "...ffffff...",
+  "..ffffffff..",
+  "..fssssssf..",
+  "..fskssksf..",
+  "..fssssssf..",
+  "...oooooo...",
+  "..oooooooo..",
+  ".moooooooom.",
+  ".moooooooom.",
+  "...oooooo...",
+  "...o....o...",
+  "..bb....bb..",
+  "..bbb...bbb."];
+  const HERO_FRONT_B = [
+  "............",
+  "...ffffff...",
+  "..ffffffff..",
+  "..fssssssf..",
+  "..fskssksf..",
+  "..fssssssf..",
+  "...oooooo...",
+  "..oooooooo..",
+  ".moooooooom.",
+  ".moooooooom.",
+  "...oooooo...",
+  "....o..o....",
+  "....b..b....",
+  "...bbb..bb.."];
+  const HERO_BACK_A = [
+  "............",
+  "...ffffff...",
+  "..ffffffff..",
+  "..foooooof..",
+  "..foooooof..",
+  "..foooooof..",
+  "...oooooo...",
+  "..oooooooo..",
+  ".moooooooom.",
+  ".moooooooom.",
+  "...oooooo...",
+  "...o....o...",
+  "..bb....bb..",
+  "..bbb...bbb."];
+  const HERO_BACK_B = [
+  "............",
+  "...ffffff...",
+  "..ffffffff..",
+  "..foooooof..",
+  "..foooooof..",
+  "..foooooof..",
+  "...oooooo...",
+  "..oooooooo..",
+  ".moooooooom.",
+  ".moooooooom.",
+  "...oooooo...",
+  "....o..o....",
+  "....b..b....",
+  "...bbb..bb.."];
+  const HERO_SIDE_A = [
+  "............",
+  "....ffffff..",
+  "...ffffffff.",
+  "...fsssssf..",
+  "...fskssf...",
+  "...fssssss..",
+  "....oooooo..",
+  "...oooooooo.",
+  "...oooooom..",
+  "...oooooooo.",
+  "....oooooo..",
+  "....o...o...",
+  "....b...b...",
+  "...bb....b.."];
+  const HERO_SIDE_B = [
+  "............",
+  "....ffffff..",
+  "...ffffffff.",
+  "...fsssssf..",
+  "...fskssf...",
+  "...fssssss..",
+  "....oooooo..",
+  "...oooooooo.",
+  "...oooooom..",
+  "...oooooooo.",
+  "....oooooo..",
+  ".....o.o....",
+  ".....b.b....",
+  "....bb..b..."];
+
+  const MAM_PAL = { B:'#8a5a33', L:'#b3814a', D:'#5f3d20', E:'#6e4525', T:'#f7efdc', K:'#20140a' };
+  const MAM_PAL_FRZ = { B:'#8a5a33', L:'#d29a55', D:'#40260f', E:'#5f3a1c', T:'#fff6dd', K:'#100a06' };
+  const MAM_SIDE_A = [
+  "........................",
+  ".....LLLLL..............",
+  "...LLBBBBBBB............",
+  "..LBBBBBBBBBB...........",
+  ".BBBBBBBBBBBBB.EE.......",
+  ".BBBBBBBBBBBBBEEE..T....",
+  ".BBBBBBBBBBBBBBEK.TT....",
+  "..BBBBBBBBBBBB...BT.....",
+  "...BBBBBBBBBB....BT.....",
+  "...DDDDDDDDDD....DD.....",
+  "...D..D..D..D...........",
+  "...D..D..D..D..........."];
+  const MAM_SIDE_B = [
+  "........................",
+  ".....LLLLL..............",
+  "...LLBBBBBBB............",
+  "..LBBBBBBBBBB...........",
+  ".BBBBBBBBBBBBB.EE.......",
+  ".BBBBBBBBBBBBBEEE..T....",
+  ".BBBBBBBBBBBBBBEK.TT....",
+  "..BBBBBBBBBBBB...BT.....",
+  "...BBBBBBBBBB....BT.....",
+  "...DDDDDDDDDD....DD.....",
+  "....D..D..D..D..........",
+  "....D..D..D..D.........."];
+  const MAM_FRONT = [
+  ".....LLLLLLLL.......",
+  "...LLBBBBBBBBLL.....",
+  "..LBBBBBBBBBBBBL....",
+  "...BBBBBBBBBBBB.....",
+  "..EBBBKBBBBBKBBBE...",
+  "..EEBBBBBBBBBBEE....",
+  "..EEBBBBBBBBBBEE....",
+  ".....BBBBBBBB.......",
+  ".....BBBTTBBB.......",
+  ".....BB.TT.BB.......",
+  "....T.B.TT.B.T......",
+  "....T..TTTT..T......",
+  ".....DDDDDDDD.......",
+  ".....DD....DD.......",
+  ".....DD....DD.......",
+  ".....DD....DD......."];
+  const MAM_BACK = [
+  ".....LLLLLLLL.......",
+  "...LLBBBBBBBBLL.....",
+  "..LBBBBBBBBBBBBL....",
+  "..DDBBBBBBBBBBDD....",
+  "..DDBBBBBBBBBBDD....",
+  ".....BBBBBBBB.......",
+  ".....BBBBBBBB.......",
+  ".....BBBBBBBB.......",
+  ".....BBBDDBBB.......",
+  ".....BBBDD.BB.......",
+  ".....BBBDD.BB.......",
+  ".....BBBBBBBB.......",
+  ".....DDDDDDDD.......",
+  ".....DD....DD.......",
+  ".....DD....DD.......",
+  ".....DD....DD......."];
+
+  const WAL_PAL = { W:'#8d7c6a', L:'#cbb59c', D:'#66584a', T:'#fbf3df', K:'#241a10' };
+  const WAL_PAL_FRZ = { W:'#77644e', L:'#e0c9a8', D:'#3d2f22', T:'#fff6dd', K:'#100a06' };
+  const WAL_SIDE_A = [
+  "..................",
+  ".....WWWWWW.......",
+  "...WWWWWWWWWW.....",
+  "..WWWWWWWWWWWW....",
+  "..WWWWWWWWWWWLL...",
+  "..WWWWWWWWWKLLLL..",
+  "...WWWWWWWW.LLL...",
+  "....WWWDWW..T.T...",
+  ".....W..W...T.T...",
+  "....DD..DD........"];
+  const WAL_SIDE_B = [
+  "..................",
+  ".....WWWWWW.......",
+  "...WWWWWWWWWW.....",
+  "..WWWWWWWWWWWW....",
+  "..WWWWWWWWWWWLL...",
+  "..WWWWWWWWWKLLLL..",
+  "...WWWWWWWW.LLL...",
+  "....WWWDWW..T.T...",
+  "....DD..DD..T.T...",
+  "....DD..DD........"];
+  const WAL_FRONT = [
+  ".....LLLLLL.....",
+  "...LLWWWWWWLL...",
+  "..LWWWWWWWWWWL..",
+  "..WWWKWWWWKWWW..",
+  "..WWWWLLLLWWWW..",
+  "..WWWLLKKLLWWW..",
+  "...WWLLLLLLWW...",
+  "...WWWWWWWWWW...",
+  "..DWWWWWWWWWW...",
+  "..D.WWTTTTWW....",
+  "..D.WT....TW....",
+  "....DD....DD...."];
+  const WAL_BACK = [
+  ".....LLLLLL.....",
+  "...LLWWWWWWLL...",
+  "..LWWWWWWWWWWL..",
+  "..WWWWWWWWWWWW..",
+  "..WWWWWWWWWWWW..",
+  "...WWWWWWWWWW...",
+  "...WWWWWWWWWW...",
+  "....WWWWWWWW....",
+  "...DWWWWWWWWD...",
+  "...D.WWWWWW.D...",
+  "....DD.DD.DD....",
+  ".....D....D....."];
+
+  const BEAR_PAL = { W:'#ffffff', S:'#ccd9ea', K:'#20242c' };
+  const BEAR_PAL_FRZ = { W:'#f4f9ff', S:'#7ea6cf', K:'#0d141d' };
+  const BEAR_SIDE_A = [
+  "....................",
+  "...............W.W..",
+  "......WW....WWWWWWW.",
+  "....WWWWWWWWWWWKWWWW",
+  "...WWWWWWWWWWWWWWSSS",
+  "..WWWWWWWWWWWWWWWSSK",
+  "..WWWWWWWWWWWWWWWW..",
+  "..SWWWWWWWWWWWWWW...",
+  "...SSSSSSSSSSSSSS...",
+  "....SS..SS..SS..S..."];
+  const BEAR_SIDE_B = [
+  "....................",
+  "...............W.W..",
+  "......WW....WWWWWWW.",
+  "....WWWWWWWWWWWKWWWW",
+  "...WWWWWWWWWWWWWWSSS",
+  "..WWWWWWWWWWWWWWWSSK",
+  "..WWWWWWWWWWWWWWWW..",
+  "..SWWWWWWWWWWWWWW...",
+  "...SSSSSSSSSSSSSS...",
+  ".....SS..SS..SS.S..."];
+  const BEAR_FRONT = [
+  ".WW.......WW.",
+  ".WWW.....WWW.",
+  "..WWWWWWWWW..",
+  "..WWWWWWWWW..",
+  "..WKWWWWKWW..",
+  "..WWWSSSWWW..",
+  "...WSSKSWW...",
+  "....WWWWW....",
+  "...WWWWWWW...",
+  "..WWWWWWWWW..",
+  "..WWWWWWWWW..",
+  "..SS.....SS..",
+  "..SS.....SS.."];
+  const BEAR_BACK = [
+  ".WW.......WW.",
+  ".WWW.....WWW.",
+  "..WWWWWWWWW..",
+  "..WWWWWWWWW..",
+  "..WWWWWWWWW..",
+  "..WWWWWWWWW..",
+  "...WWWWWWW...",
+  "....WWWWW....",
+  "...WWWWWWW...",
+  "..WWWWSSWWW..",
+  "..WWWWWWWWW..",
+  "..SS.....SS..",
+  "..SS.....SS.."];
+
+  function drawMap(rows, pal, ox, oy, flip) {
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      for (let c = 0; c < row.length; c++) {
+        const col = pal[flip ? row[row.length - 1 - c] : row[c]];
+        if (col) { pg.fillStyle = col; pg.fillRect(ox + c, oy + r, 1, 1); }
       }
     }
-    // bergs / cliffs
+  }
+  function drawMapSilhouette(rows, ox, oy, flip, color) {
+    pg.fillStyle = color;
+    for (let r = 0; r < rows.length; r++) {
+      const row = rows[r];
+      for (let c = 0; c < row.length; c++) {
+        if (row[flip ? row.length - 1 - c : c] !== '.') pg.fillRect(ox + c, oy + r, 1, 1);
+      }
+    }
+  }
+  // frozen animals get a deep-navy outline pass + punched-up palette so the
+  // encased animal reads BOLD inside the ice (the sample's faint look, beaten)
+  function drawFrozenSprite(rows, pal, ox, oy, flip) {
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) drawMapSilhouette(rows, ox + dx, oy + dy, flip, PCOL.outline);
+    drawMap(rows, pal, ox, oy, flip);
+  }
+
+  const POSES = {
+    mammoth: { side: [MAM_SIDE_A, MAM_SIDE_B], front: MAM_FRONT, back: MAM_BACK, pal: MAM_PAL, palFrz: MAM_PAL_FRZ },
+    walrus: { side: [WAL_SIDE_A, WAL_SIDE_B], front: WAL_FRONT, back: WAL_BACK, pal: WAL_PAL, palFrz: WAL_PAL_FRZ },
+    bear: { side: [BEAR_SIDE_A, BEAR_SIDE_B], front: BEAR_FRONT, back: BEAR_BACK, pal: BEAR_PAL, palFrz: BEAR_PAL_FRZ }
+  };
+  const HERO_POSES = { down: [HERO_FRONT_A, HERO_FRONT_B], up: [HERO_BACK_A, HERO_BACK_B], side: [HERO_SIDE_A, HERO_SIDE_B] };
+  // real authored poses per facing — vertical animals are true front/back
+  // views, never rotations of the side view
+  function poseFor(type, dir, anim, frozen) {
+    const P = POSES[type];
+    let rows, flip = false;
+    if (dir === 'left' || dir === 'right') { rows = P.side[frozen ? 0 : Math.floor(anim / 2) % 2]; flip = dir === 'left'; }
+    else if (dir === 'up') rows = P.back;
+    else rows = P.front;
+    return { rows, pal: frozen ? P.palFrz : P.pal, flip };
+  }
+
+  function buildBackground(def) {
+    const bg = document.createElement('canvas');
+    bg.width = PW; bg.height = PH;
+    const g = bg.getContext('2d');
+    const R = (x, y, w, h, c) => { g.fillStyle = c; g.fillRect(x, y, w, h); };
+    const lvl = state.level;
+
+    // snowfield: flat snow + hash dither (2 extra tones, sample-style)
+    R(0, 0, PW, PH, PCOL.snow);
+    for (let y = 0; y < PH; y++) for (let x = 0; x < PW; x++) {
+      const hv = phash(x, y);
+      if (hv > 0.93) { g.fillStyle = PCOL.snowHi; g.fillRect(x, y, 1, 1); }
+      else if (hv < 0.05) { g.fillStyle = PCOL.snowSh; g.fillRect(x, y, 1, 1); }
+    }
+    // warm tint creeping over the home shore
+    const homeTop = (Math.max(...def.bot) + 1) * GT;
+    for (let y = homeTop; y < PH; y++) for (let x = 0; x < PW; x++) {
+      if (phash(x + 999, y) < 0.03 + 0.09 * ((y - homeTop) / Math.max(1, PH - homeTop))) { g.fillStyle = PCOL.snowWarm; g.fillRect(x, y, 1, 1); }
+    }
+    // the channel: deep water, column by column (it winds)
+    for (let c = 0; c < COLS; c++) {
+      const y0 = def.top[c] * GT, hh = (def.bot[c] - def.top[c] + 1) * GT;
+      R(c * GT, y0, GT, hh, PCOL.wat);
+      for (let y = y0; y < y0 + hh; y++) for (let x = c * GT; x < c * GT + GT; x++) {
+        const hv = phash(x, y + lvl * 131);
+        if (hv > 0.96) { g.fillStyle = PCOL.watHi; g.fillRect(x, y, 1, 1); }
+        else if (hv < 0.035) { g.fillStyle = PCOL.watDk; g.fillRect(x, y, 1, 1); }
+      }
+      // current dashes
+      for (let r = def.top[c]; r <= def.bot[c]; r++) {
+        if (phash(c * 31 + lvl, r * 7) > 0.45) R(c * GT + 2 + Math.floor(phash(c, r) * 6), r * GT + 6, 4, 1, 'rgba(170,230,255,0.20)');
+      }
+      // shore treatment: pale ice lip on the water + foam flecks on the snow
+      R(c * GT, y0, GT, 1, 'rgba(234,250,255,0.55)');
+      R(c * GT, y0 + hh - 1, GT, 1, 'rgba(234,250,255,0.55)');
+      for (let x = c * GT; x < c * GT + GT; x++) {
+        if (phash(x, y0) > 0.3) { g.fillStyle = PCOL.foam; g.fillRect(x, y0 - 1, 1, 1); }
+        if (phash(x, y0 + hh) > 0.3) { g.fillStyle = PCOL.foam; g.fillRect(x, y0 + hh, 1, 1); }
+      }
+    }
+    // bergs / cliffs on 'C' cells
     for (let r = 0; r < ROWS; r++) for (let c = 0; c < COLS; c++) {
       if (state.grid[r][c] !== 'C') continue;
-      const x = c * TILE, y = r * TILE;
-      const j = () => (rnd() - 0.5) * 5;
-      const grad = g.createLinearGradient(x, y, x, y + TILE);
-      grad.addColorStop(0, '#eaf7ff'); grad.addColorStop(0.6, '#a9d6f2'); grad.addColorStop(1, '#5f9fd0');
-      g.fillStyle = grad;
-      g.beginPath();
-      g.moveTo(x + 3 + j(), y + TILE - 2);
-      g.lineTo(x + 6 + j(), y + 9 + j());
-      g.lineTo(x + 12 + j(), y + 3 + j());
-      g.lineTo(x + 19 + j(), y + 8 + j());
-      g.lineTo(x + TILE - 3 + j(), y + TILE - 2);
-      g.closePath(); g.fill();
-      g.fillStyle = 'rgba(255,255,255,0.8)';
-      g.beginPath();
-      g.moveTo(x + 12 + j(), y + 3 + j());
-      g.lineTo(x + 16 + j(), y + 10 + j());
-      g.lineTo(x + 9 + j(), y + 10 + j());
-      g.closePath(); g.fill();
+      const x = c * GT, y = r * GT;
+      R(x + 1, y + 7, 10, 5, PCOL.bergSh);
+      R(x + 2, y + 4, 8, 4, PCOL.berg);
+      R(x + 4, y + 2, 4, 3, PCOL.berg);
+      R(x + 5, y + 1, 2, 1, PCOL.snowHi);
+      R(x + 3, y + 4, 2, 1, PCOL.snowHi);
+      R(x + 2, y + 10, 8, 1, PCOL.bergSh);
     }
-
-    // far-shore dressing: igloo with a warm window + the goal flag pole
-    const igX = 1.2 * TILE, igY = 1.0 * TILE;
-    g.fillStyle = 'rgba(150,185,230,0.35)';
-    ellipse(g, igX + 18, igY + 21, 24, 6);
-    const igGrad = g.createLinearGradient(igX, igY, igX, igY + 24);
-    igGrad.addColorStop(0, '#ffffff'); igGrad.addColorStop(1, '#cfe2f6');
-    g.fillStyle = igGrad;
-    g.beginPath(); g.arc(igX + 18, igY + 21, 17, Math.PI, 0); g.fill();
-    g.strokeStyle = 'rgba(160,195,235,0.7)'; g.lineWidth = 1;
-    for (const yy of [8, 14]) { g.beginPath(); g.arc(igX + 18, igY + 21, 17 - yy * 0.4, Math.PI, 0); g.stroke(); }
-    g.fillStyle = '#33507c';
-    rr(g, igX + 14, igY + 15, 8, 7, 3); g.fill();
-    g.fillStyle = '#ffca6a';
-    ellipse(g, igX + 27, igY + 12, 2.4, 2.4);
-    // flag pole on the far shore (flag itself is drawn live)
-    const poleX = 5 * TILE + 12, poleBase = def.top[5] * TILE;
-    g.strokeStyle = '#7a5a38'; g.lineWidth = 2.4;
-    g.beginPath(); g.moveTo(poleX, poleBase); g.lineTo(poleX, poleBase - 30); g.stroke();
-    // home dressing: hunter's tent + warm lantern glow
-    const tX = 8.4 * TILE, tY = 21.2 * TILE;
-    const glow = g.createRadialGradient(tX + 14, tY + 12, 2, tX + 14, tY + 12, 44);
-    glow.addColorStop(0, 'rgba(255,180,80,0.4)'); glow.addColorStop(1, 'rgba(255,180,80,0)');
-    g.fillStyle = glow; g.fillRect(tX - 30, tY - 32, 88, 88);
-    g.fillStyle = '#b5502e';
-    g.beginPath(); g.moveTo(tX, tY + 20); g.lineTo(tX + 14, tY - 4); g.lineTo(tX + 28, tY + 20); g.closePath(); g.fill();
-    g.fillStyle = '#8d3c20';
-    g.beginPath(); g.moveTo(tX + 10, tY + 20); g.lineTo(tX + 14, tY + 8); g.lineTo(tX + 18, tY + 20); g.closePath(); g.fill();
-    g.fillStyle = '#ffd98a';
-    ellipse(g, tX + 14, tY + 15, 2.2, 2.8);
-    // snow sparkle
+    // far-shore igloo with a warm window
+    const igX = 16, igY = 13;
+    R(igX - 2, igY + 10, 24, 2, PCOL.snowSh);
+    const dome = [[6, 8], [4, 12], [3, 14], [2, 16], [2, 16], [1, 18], [1, 18], [1, 18], [1, 18], [1, 18]];
+    dome.forEach(([off, w], i) => R(igX + off, igY + i, w, 1, i < 2 ? PCOL.snowHi : PCOL.snow));
+    R(igX + 6, igY + 4, 8, 1, PCOL.snowSh);
+    R(igX + 4, igY + 7, 12, 1, PCOL.snowSh);
+    R(igX + 8, igY + 6, 4, 4, '#33507c');
+    R(igX + 9, igY + 7, 2, 3, '#1d3355');
+    R(igX + 14, igY + 4, 2, 2, '#ffca6a');
+    // goal flag pole (flag itself is drawn live)
+    const poleBase = def.top[5] * GT;
+    R(66, poleBase - 15, 1, 15, '#7a5a38');
+    R(66, poleBase - 16, 1, 1, '#7a5a38');
+    // home dressing: hunter's tent + sparse warm glow pixels + lantern
+    const tX = 100, tY = 254;
+    for (let y = tY - 8; y < tY + 14; y++) for (let x = tX - 8; x < tX + 22; x++) {
+      const d = Math.hypot(x - (tX + 7), y - (tY + 6));
+      if (d < 13 && phash(x * 3, y * 5) < 0.30 * (1 - d / 13)) { g.fillStyle = '#ffd9a0'; g.fillRect(x, y, 1, 1); }
+    }
+    for (let i = 0; i < 8; i++) R(tX + 7 - i, tY + i, 2 * i + 1, 1, i % 2 ? '#b5502e' : '#c25a33');
+    R(tX + 6, tY + 5, 3, 3, '#8d3c20');
+    R(tX + 7, tY + 6, 1, 1, '#ffd98a');
+    // snow sparkle on land
     g.fillStyle = 'rgba(255,255,255,0.9)';
     for (let i = 0; i < 130; i++) {
-      const x = rnd() * W, y = rnd() * H;
-      const c = Math.floor(x / TILE), r = Math.floor(y / TILE);
-      if (state.grid[r] && state.grid[r][c] === 'L') g.fillRect(x, y, 1.4, 1.4);
+      const x = Math.floor(phash(i * 7, lvl * 3 + i) * PW), y = Math.floor(phash(i * 13, lvl * 7 + i) * PH);
+      const c = Math.floor(x / GT), r = Math.floor(y / GT);
+      if (state.grid[r] && state.grid[r][c] === 'L') g.fillRect(x, y, 1, 1);
     }
     state.bg = bg;
-    state.flagPole = { x: poleX, base: poleBase };
+    state.flagPole = { x: 5 * TILE + 12, base: def.top[5] * TILE }; // logical coords, as before
   }
-
-  // ---- animal painters (profile, facing right; rotated/flipped by caller) ----
-  function paintMammoth(g, w, h, frozen, anim) {
-    const P = frozen
-      ? { body: '#63a3cd', light: '#93c2e2', dark: '#3c6f96', tusk: '#eaf7ff' }
-      : { body: '#8a5a33', light: '#a9743f', dark: '#5f3d20', tusk: '#f7efdc' };
-    const bob = Math.sin(anim * 2) * 0.8;
-    g.fillStyle = P.dark;
-    for (const lx of [8, 24, w - 32, w - 17]) g.fillRect(lx, h - 11 + bob * 0.3, 9, 11);
-    g.fillStyle = P.body;
-    ellipse(g, w / 2 - 3, h / 2 - 3 + bob, w / 2 - 3, h / 2 - 1);
-    g.fillStyle = P.light;
-    ellipse(g, w * 0.36, h * 0.3 + bob, 15, 10.5);
-    // shaggy fringe along the belly
-    g.fillStyle = P.dark;
-    for (let x = 8; x < w - 14; x += 6) ellipse(g, x, h - 13 + bob, 3.4, 4.2);
-    // head, trunk, tusks
-    g.fillStyle = P.body;
-    ellipse(g, w - 12, h * 0.5 + bob, 11.5, 11);
-    g.fillStyle = P.dark;
-    ellipse(g, w - 19, h * 0.38 + bob, 4.6, 5.4);
-    g.strokeStyle = P.dark; g.lineWidth = 5.6; g.lineCap = 'round';
-    g.beginPath(); g.moveTo(w - 5, h * 0.56 + bob); g.quadraticCurveTo(w + 1, h * 0.78 + bob, w - 3, h - 3); g.stroke();
-    g.strokeStyle = P.tusk; g.lineWidth = 4.2;
-    g.beginPath(); g.moveTo(w - 12, h * 0.62 + bob); g.quadraticCurveTo(w + 4, h * 0.82 + bob, w + 5, h * 0.4 + bob); g.stroke();
-    g.lineWidth = 3.2;
-    g.beginPath(); g.moveTo(w - 17, h * 0.64 + bob); g.quadraticCurveTo(w - 3, h * 0.86 + bob, w - 2, h * 0.48 + bob); g.stroke();
-    g.fillStyle = frozen ? '#1d3d55' : '#20140a';
-    ellipse(g, w - 9, h * 0.46 + bob, 1.7, 1.7);
-  }
-  function paintWalrus(g, w, h, frozen, anim) {
-    const P = frozen
-      ? { body: '#6da6c6', light: '#9cc3de', dark: '#466e89', muzzle: '#b3cfe4', tusk: '#eefaff' }
-      : { body: '#8d7c6a', light: '#a8927a', dark: '#66584a', muzzle: '#cbb59c', tusk: '#fbf3df' };
-    const bob = Math.sin(anim * 2 + 1) * 0.7;
-    g.fillStyle = P.dark;
-    ellipse(g, 11, h - 6, 8, 4.4);
-    ellipse(g, w - 15, h - 5, 7, 4);
-    g.fillStyle = P.body;
-    ellipse(g, w / 2 - 2, h / 2 + 1 + bob, w / 2 - 2, h / 2 - 3);
-    g.fillStyle = P.light;
-    ellipse(g, w / 2 - 4, h / 2 - 3 + bob, w / 2 - 9, h / 2 - 8);
-    g.fillStyle = P.body;
-    ellipse(g, w - 12, h / 2 - 1 + bob, 10.5, 9.5);
-    g.fillStyle = P.muzzle;
-    ellipse(g, w - 5, h / 2 + 3 + bob, 7, 5.6);
-    g.fillStyle = P.dark;
-    ellipse(g, w - 3, h / 2 + 0.5 + bob, 2.2, 1.6);
-    // tusks
-    g.fillStyle = P.tusk;
-    for (const tx of [w - 10, w - 5.5]) {
-      g.beginPath();
-      g.moveTo(tx - 1.8, h / 2 + 6 + bob);
-      g.lineTo(tx + 1.8, h / 2 + 6 + bob);
-      g.lineTo(tx, h / 2 + 16 + bob);
-      g.closePath(); g.fill();
-    }
-    // whiskers
-    g.strokeStyle = 'rgba(255,255,255,0.75)'; g.lineWidth = 0.8;
-    for (let i = 0; i < 5; i++) {
-      g.beginPath();
-      g.moveTo(w - 6, h / 2 + 2 + i * 1.6 + bob);
-      g.lineTo(w + 1.5, h / 2 + 0.5 + i * 2 + bob);
-      g.stroke();
-    }
-    g.fillStyle = frozen ? '#1d3d55' : '#241a10';
-    ellipse(g, w - 13, h / 2 - 3.5 + bob, 1.6, 1.6);
-    // speckles
-    g.fillStyle = 'rgba(0,0,0,0.10)';
-    for (const [sx, sy] of [[14, 14], [24, 22], [18, 30], [30, 12]]) ellipse(g, sx, sy + bob, 1.6, 1.2);
-  }
-  function paintBear(g, w, h, frozen, anim) {
-    const P = frozen
-      ? { body: '#8fb9d9', shade: '#6798bb', dark: '#2b4a63', snout: '#c0d9ec' }
-      : { body: '#f8f3e8', shade: '#d3dde9', dark: '#20242c', snout: '#efe7d6' };
-    const bob = Math.sin(anim * 2.4) * 0.6;
-    const cy = h / 2 + bob;
-    // legs with paws
-    g.fillStyle = P.shade;
-    for (const lx of [8, 19, w - 27, w - 16]) {
-      g.beginPath(); g.ellipse(lx, h - 3.4, 4.4, 3.2, 0, 0, Math.PI * 2); g.fill();
-    }
-    // body: long capsule with a shaded underbelly and a shoulder hump
-    g.fillStyle = P.body;
-    ellipse(g, w / 2 - 4, cy, w / 2 - 3, h / 2 - 1.6);
-    g.fillStyle = P.shade;
-    g.beginPath(); g.ellipse(w / 2 - 4, cy + h * 0.22, w / 2 - 7, h * 0.26, 0, 0, Math.PI); g.fill();
-    g.fillStyle = P.body;
-    ellipse(g, w * 0.34, cy - h * 0.2, 9, 5.6); // shoulder hump
-    // head: distinct circle with ears, snout and nose
-    const hx = w - 10.5, hy = cy - 0.5;
-    g.fillStyle = P.shade;
-    ellipse(g, hx - 5.5, hy - 7.6, 3.4, 3.4);
-    ellipse(g, hx + 3.4, hy - 7.8, 3.4, 3.4);
-    g.fillStyle = P.body;
-    ellipse(g, hx - 5.5, hy - 7.6, 2.5, 2.5);
-    ellipse(g, hx + 3.4, hy - 7.8, 2.5, 2.5);
-    ellipse(g, hx, hy, 8.6, 7.8);
-    g.fillStyle = P.snout;
-    ellipse(g, hx + 5.4, hy + 2.6, 4.6, 3.4);
-    g.fillStyle = P.dark;
-    ellipse(g, hx + 8.2, hy + 1.2, 2.1, 1.7);   // nose
-    ellipse(g, hx + 2.2, hy - 2.4, 1.55, 1.55); // eye
-    // tail nub
-    g.fillStyle = P.body;
-    ellipse(g, 3.4, cy - 1, 3, 2.6);
-  }
-  const PAINTERS = { mammoth: paintMammoth, walrus: paintWalrus, bear: paintBear };
 
   function drawAnimal(a, frozen) {
-    const painter = PAINTERS[a.type];
-    const horiz = a.w >= a.h;
-    const pw = horiz ? a.w : a.h;   // paint in horizontal frame
-    const ph = horiz ? a.h : a.w;
-    ctx.save();
-    ctx.translate(Math.round(a.x + a.w / 2), Math.round(a.y + a.h / 2));
-    if (!horiz) ctx.rotate(a.dir === 'up' ? -Math.PI / 2 : Math.PI / 2);
-    else if (a.dir === 'left') ctx.scale(-1, 1);
-    ctx.translate(-pw / 2, -ph / 2);
-    if (frozen) ctx.globalAlpha = 0.88;
-    painter(ctx, pw, ph, frozen, a.anim || 0);
-    ctx.restore();
+    const pose = poseFor(a.type, a.dir, a.anim || 0, frozen);
+    const rows = pose.rows, sw = rows[0].length, sh = rows.length;
+    const gx = a.x / 2, gy = a.y / 2, gw = a.w / 2, gh = a.h / 2;
+    const ox = Math.round(gx + (gw - sw) / 2);
+    const oy = frozen ? Math.round(gy + (gh - sh) / 2) : Math.round(gy + gh - sh);
+    if (frozen) drawFrozenSprite(rows, pose.pal, ox, oy, pose.flip);
+    else drawMap(rows, pose.pal, ox, oy, pose.flip);
   }
 
   function drawIceBlock(b) {
-    const wpx = b.wc * TILE, hpx = b.hc * TILE;
+    const gw = b.wc * GT, gh = b.hc * GT;
     let x = b.x, y = b.y;
     if (b.placed) y += blockBobY(b);
     if (!b.placed && !b.sliding && (b.thaw < 2.5 || b.pushShake)) x += Math.sin(state.tick * 32) * 1.1;
+    const gx = Math.round(x / 2), gy = Math.round(y / 2);
     // shadow / water shadow
-    ctx.fillStyle = b.placed ? 'rgba(3,30,70,0.4)' : 'rgba(90,130,190,0.35)';
-    ellipse(ctx, x + wpx / 2, y + hpx - 2, wpx / 2 - 1, 4.5);
-    // the animal, visible inside
-    ctx.save();
-    rr(ctx, x + 2.5, y + 2.5, wpx - 5, hpx - 5, 5);
-    ctx.clip();
-    drawAnimal({ type: b.type, x: x + 3, y: y + 3, w: wpx - 6, h: hpx - 6, wc: b.wc, hc: b.hc, dir: b.wc >= b.hc ? 'right' : 'down', anim: b.bob }, true);
-    ctx.restore();
-    // the ice itself
-    const grad = ctx.createLinearGradient(x, y, x, y + hpx);
-    grad.addColorStop(0, 'rgba(228,250,255,0.88)');
-    grad.addColorStop(0.55, 'rgba(158,216,245,0.78)');
-    grad.addColorStop(1, 'rgba(94,168,216,0.88)');
-    ctx.fillStyle = grad;
-    rr(ctx, x + 1, y + 1, wpx - 2, hpx - 2, 6); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.85)'; ctx.lineWidth = 1.4;
-    rr(ctx, x + 1, y + 1, wpx - 2, hpx - 2, 6); ctx.stroke();
-    // shine + frost cracks
-    ctx.fillStyle = 'rgba(255,255,255,0.5)';
-    ctx.beginPath();
-    ctx.moveTo(x + 5, y + hpx - 4);
-    ctx.lineTo(x + 15, y + 3);
-    ctx.lineTo(x + 21, y + 3);
-    ctx.lineTo(x + 11, y + hpx - 4);
-    ctx.closePath(); ctx.fill();
+    prect(gx + 2, gy + gh - 1, gw - 4, 1, b.placed ? 'rgba(3,30,70,0.4)' : 'rgba(90,130,190,0.35)');
+    // sliding trail
+    if (b.sliding) { pg.fillStyle = 'rgba(200,240,255,0.35)'; pg.fillRect(Math.round(gx - b.dx * 3.5), Math.round(gy - b.dy * 3.5), gw, gh); }
+    // the ice: dark rim, mid body, bright top lip, deep bottom shade
+    prect(gx, gy, gw, gh, PCOL.iceDk);
+    prect(gx + 1, gy + 1, gw - 2, gh - 2, PCOL.iceMid);
+    prect(gx + 1, gy + 1, gw - 2, 2, PCOL.iceHi);
+    prect(gx + 1, gy + gh - 3, gw - 2, 2, PCOL.iceDeep);
+    // the encased animal, bold inside the ice
+    drawAnimal({ type: b.type, x, y, w: b.wc * TILE, h: b.hc * TILE, dir: b.wc >= b.hc ? 'right' : 'down', anim: 0 }, true);
+    // ice sparkles
+    for (let i = 0; i < 3; i++) {
+      const sx = gx + 2 + Math.floor(phash(b.x + i * 13, b.y + i * 29) * Math.max(1, gw - 4));
+      const sy = gy + 2 + Math.floor(phash(b.x + i * 17, b.y + i * 7) * Math.max(1, gh - 4));
+      prect(sx, sy, 1, 1, 'rgba(255,255,255,0.8)');
+    }
+    // thaw cracks (pixel steps) once the block is half-thawed
     if (!b.placed && b.thaw < ANIMAL_TYPES[b.type].thaw * 0.5) {
-      ctx.strokeStyle = 'rgba(255,255,255,0.65)'; ctx.lineWidth = 0.9;
-      const cxk = x + wpx * 0.3, cyk = y + hpx * 0.25;
-      ctx.beginPath();
-      ctx.moveTo(cxk, cyk); ctx.lineTo(cxk + 6, cyk + 7); ctx.lineTo(cxk + 3, cyk + 13);
-      ctx.moveTo(cxk + 6, cyk + 7); ctx.lineTo(cxk + 12, cyk + 9);
-      ctx.stroke();
+      const cxk = gx + Math.floor(gw * 0.3), cyk = gy + Math.floor(gh * 0.2);
+      prect(cxk, cyk, 2, 1, PCOL.iceHi); prect(cxk + 2, cyk + 1, 1, 2, PCOL.iceHi);
+      prect(cxk + 1, cyk + 3, 2, 1, PCOL.iceHi); prect(cxk + 3, cyk + 4, 2, 1, PCOL.iceHi);
     }
+    // waterline foam on placed blocks
     if (b.placed) {
-      // waterline + foam
-      ctx.fillStyle = 'rgba(38,110,170,0.5)';
-      ctx.fillRect(x + 2, y + hpx - 6, wpx - 4, 4);
-      ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      for (let fx = x + 3; fx < x + wpx - 3; fx += 6) {
-        ctx.moveTo(fx, y + hpx - 2.5);
-        ctx.quadraticCurveTo(fx + 3, y + hpx - 5, fx + 6, y + hpx - 2.5);
+      for (let fx = gx + 1; fx < gx + gw - 1; fx += 3) {
+        if (phash(fx, b.y + Math.floor(state.tick * 2)) > 0.35) prect(fx, gy + gh - 1, 2, 1, PCOL.foam);
       }
-      ctx.stroke();
-    }
-    if (b.sliding) {
-      ctx.fillStyle = 'rgba(200,240,255,0.35)';
-      rr(ctx, x - b.dx * 7 + 1, y - b.dy * 7 + 1, wpx - 2, hpx - 2, 6); ctx.fill();
     }
   }
 
   function drawHero() {
     const p = state.player;
     if (state.invuln > 0 && Math.floor(state.tick * 14) % 2 === 0) return;
-    const x = p.x;
     let y = p.y;
     // standing on the bridge: ride the fused deck's bob, solid underfoot
     const ub = blockAtCell(Math.floor((p.x + TILE / 2) / TILE), Math.floor((p.y + TILE / 2) / TILE));
     if (ub && ub.placed) y += blockBobY(ub);
-    const walk = p.moving ? Math.sin(p.anim * 2.4) * 1.6 : 0;
-    ctx.fillStyle = 'rgba(90,130,190,0.4)';
-    ellipse(ctx, x + 12, y + 22.5, 9.5, 3);
-    ctx.fillStyle = '#3a2c22';
-    ctx.fillRect(x + 6 + walk, y + 19, 4.6, 4.4);
-    ctx.fillRect(x + 13.5 - walk, y + 19, 4.6, 4.4);
-    // parka
-    const pg = ctx.createLinearGradient(x, y + 6, x, y + 21);
-    pg.addColorStop(0, '#e8642e'); pg.addColorStop(1, '#c2481d');
-    ctx.fillStyle = pg;
-    rr(ctx, x + 4, y + 7, 16, 13.5, 5.5); ctx.fill();
-    ctx.fillStyle = '#f3e6cf';
-    ctx.fillRect(x + 4, y + 17.8, 16, 2.6);
-    // mittens
-    ellipse(ctx, x + 3.4, y + 15.5 + walk * 0.4, 2.7, 2.7);
-    ellipse(ctx, x + 20.6, y + 15.5 - walk * 0.4, 2.7, 2.7);
-    // hood + face
-    ctx.fillStyle = '#f3e6cf';
-    ellipse(ctx, x + 12, y + 7.6, 7.6, 7.2);
-    if (p.dir === 'up') {
-      ctx.fillStyle = '#e8642e';
-      ellipse(ctx, x + 12, y + 7.6, 5, 4.8);
-    } else {
-      ctx.fillStyle = '#f2c79b';
-      ellipse(ctx, x + 12, y + 8, 5.1, 5);
-      ctx.fillStyle = '#4a2f1d';
-      ctx.beginPath(); ctx.arc(x + 12, y + 5.6, 4.9, Math.PI, 0); ctx.fill();
-      ctx.fillStyle = '#26221e';
-      const look = p.dir === 'left' ? -1.6 : p.dir === 'right' ? 1.6 : 0;
-      ellipse(ctx, x + 10.2 + look, y + 8.2, 0.95, 1.15);
-      ellipse(ctx, x + 13.8 + look, y + 8.2, 0.95, 1.15);
-      ctx.fillStyle = '#d98a5f';
-      ellipse(ctx, x + 12 + look, y + 10.6, 1.5, 0.9);
-    }
-    // frost breath
+    const gx = Math.round(p.x / 2), gy = Math.round(y / 2) - 2; // sprite is 14 tall in a 12 cell: feet at cell bottom
+    prect(gx + 2, gy + 13, 8, 1, 'rgba(90,130,190,0.4)');
+    const frame = p.moving ? Math.floor(p.anim / 2.2) % 2 : 0;
+    let rows, flip = false;
+    if (p.dir === 'up') rows = HERO_POSES.up[frame];
+    else if (p.dir === 'left') { rows = HERO_POSES.side[frame]; flip = true; }
+    else if (p.dir === 'right') rows = HERO_POSES.side[frame];
+    else rows = HERO_POSES.down[frame];
+    drawMap(rows, HERO_PAL, gx, gy, flip);
+    // frost breath: a stepped pixel cone + sparkle pixels
     if (state.breathFx) {
       const bf = state.breathFx;
       const d = DIRS[bf.dir];
       const a = (bf.life / bf.max) * 0.85;
-      const len = 46;
-      const gx = bf.x + d.dx * len, gy = bf.y + d.dy * len;
-      const grad = ctx.createLinearGradient(bf.x, bf.y, gx, gy);
-      grad.addColorStop(0, `rgba(210,248,255,${a})`);
-      grad.addColorStop(1, 'rgba(160,230,255,0)');
-      ctx.fillStyle = grad;
-      ctx.beginPath();
-      ctx.moveTo(bf.x, bf.y);
-      ctx.lineTo(bf.x + d.dx * len - d.dy * 11, bf.y + d.dy * len + d.dx * 11);
-      ctx.lineTo(bf.x + d.dx * len + d.dy * 11, bf.y + d.dy * len - d.dx * 11);
-      ctx.closePath(); ctx.fill();
-      ctx.fillStyle = `rgba(255,255,255,${a})`;
+      const ox = bf.x / 2, oy = bf.y / 2, len = 23;
+      for (let i = 1; i <= 7; i++) {
+        const t = i / 7;
+        const cx = ox + d.dx * len * t, cy = oy + d.dy * len * t;
+        const half = 1 + t * 4;
+        const col = `rgba(210,248,255,${(a * (1 - t * 0.4)).toFixed(3)})`;
+        if (d.dx !== 0) prect(cx, cy - half, 1, half * 2 + 1, col);
+        else prect(cx - half, cy, half * 2 + 1, 1, col);
+      }
       for (let i = 1; i <= 5; i++) {
         const t = i / 5;
-        ellipse(ctx, bf.x + d.dx * len * t + (Math.sin(state.tick * 40 + i * 2) * 4), bf.y + d.dy * len * t + (Math.cos(state.tick * 37 + i) * 4), 1.6, 1.6);
+        prect(ox + d.dx * len * t + Math.sin(state.tick * 40 + i * 2) * 2, oy + d.dy * len * t + Math.cos(state.tick * 37 + i) * 2, 1, 1, `rgba(255,255,255,${a.toFixed(3)})`);
       }
     }
   }
 
   function drawFusion() {
-    // near-gap tendrils: frost reaching partway across a 1-cell gap — close, not connected
-    ctx.strokeStyle = 'rgba(200,240,255,0.5)';
-    ctx.lineWidth = 1.3; ctx.lineCap = 'round';
+    // near-gap tendrils: frost pixels reaching partway across a 1-cell gap
     for (const gp of state.gaps) {
-      const bx = gp.c * TILE + TILE / 2 + gp.dx * (TILE / 2);
-      const by = gp.r * TILE + TILE / 2 + gp.dy * (TILE / 2) + blockBobY(blockAtCell(gp.c, gp.r) || { placed: false });
-      const reach = TILE * 0.38 * (0.8 + 0.2 * Math.sin(state.tick * 3 + gp.c * 2 + gp.r));
-      for (const off of [-6, 0, 6]) {
-        ctx.globalAlpha = 0.3 + 0.18 * Math.sin(state.tick * 3 + gp.c + off);
-        ctx.beginPath();
-        ctx.moveTo(bx - gp.dy * off * 0.4, by + gp.dx * off * 0.4);
-        ctx.lineTo(bx + gp.dx * reach - gp.dy * off * 0.4, by + gp.dy * reach + gp.dx * off * 0.4);
-        ctx.stroke();
+      const bob = blockBobY(blockAtCell(gp.c, gp.r) || { placed: false });
+      const bx = gp.c * GT + GT / 2 + gp.dx * (GT / 2);
+      const by = gp.r * GT + GT / 2 + gp.dy * (GT / 2) + Math.round(bob / 2);
+      const reach = Math.floor(GT * 0.38 * (0.8 + 0.2 * Math.sin(state.tick * 3 + gp.c * 2 + gp.r)));
+      pg.globalAlpha = Math.max(0.1, 0.55 + 0.18 * Math.sin(state.tick * 3 + gp.c));
+      pg.fillStyle = '#c8f0ff';
+      for (const off of [-3, 0, 3]) {
+        for (let k = 1; k <= reach; k += 2) {
+          pg.fillRect(Math.round(bx + gp.dx * k - gp.dy * off * 0.4), Math.round(by + gp.dy * k + gp.dx * off * 0.4), 1, 1);
+        }
       }
     }
-    ctx.globalAlpha = 1;
+    pg.globalAlpha = 1;
     // fused seams: a frost band that grows from the middle of the shared edge,
-    // with crystal spikes — the pair visibly becomes one deck
+    // with crystal sparkle pixels — the pair visibly becomes one deck
     for (const s of state.seams.values()) {
       const horiz = s.r1 === s.r2; // neighbours side by side -> vertical seam
-      const ex = Math.max(s.c1, s.c2) * TILE, ey = Math.max(s.r1, s.r2) * TILE;
+      const ex = Math.max(s.c1, s.c2) * GT, ey = Math.max(s.r1, s.r2) * GT;
       const b1 = blockAtCell(s.c1, s.r1), b2 = blockAtCell(s.c2, s.r2);
-      const bob = ((b1 && b1.placed ? blockBobY(b1) : 0) + (b2 && b2.placed ? blockBobY(b2) : 0)) / 2;
-      const mid = horiz ? s.r1 * TILE + TILE / 2 + bob : s.c1 * TILE + TILE / 2;
-      const half = s.fuseT * (TILE / 2);
-      if (half <= 0.2) continue;
-      const x1 = horiz ? ex : mid - half, x2 = horiz ? ex : mid + half;
-      const y1 = horiz ? mid - half : ey + bob, y2 = horiz ? mid + half : ey + bob;
-      ctx.strokeStyle = 'rgba(160,225,255,0.30)';
-      ctx.lineWidth = 7;
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-      ctx.strokeStyle = 'rgba(238,252,255,0.95)';
-      ctx.lineWidth = 3.2;
-      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
-      // crystal spikes along the seam
-      ctx.fillStyle = 'rgba(220,248,255,0.9)';
-      const n = 3;
-      for (let i = 0; i < n; i++) {
-        const t = (i + 0.5) / n;
+      const bob = Math.round((((b1 && b1.placed ? blockBobY(b1) : 0) + (b2 && b2.placed ? blockBobY(b2) : 0)) / 2) / 2);
+      const mid = horiz ? s.r1 * GT + GT / 2 + bob : s.c1 * GT + GT / 2;
+      const half = s.fuseT * (GT / 2);
+      if (half <= 0.3) continue;
+      pg.fillStyle = 'rgba(160,225,255,0.22)';
+      if (horiz) pg.fillRect(ex - 1, Math.round(mid - half), 3, Math.round(half * 2));
+      else pg.fillRect(Math.round(mid - half), ey - 1 + bob, Math.round(half * 2), 3);
+      // dashed frost core — creeping frost, not a laser line through the animal
+      pg.fillStyle = 'rgba(220,245,255,0.75)';
+      const span = Math.round(half * 2);
+      for (let k = 0; k < span; k += 3) {
+        if (horiz) pg.fillRect(ex, Math.round(mid - half) + k, 1, 2);
+        else pg.fillRect(Math.round(mid - half) + k, ey + bob, 2, 1);
+      }
+      // crystal sparkles along the grown part of the seam
+      pg.fillStyle = 'rgba(220,248,255,0.8)';
+      for (let i = 0; i < 3; i++) {
+        const t = (i + 0.5) / 3;
         if (Math.abs(t - 0.5) * 2 > s.fuseT) continue;
-        const px = x1 + (x2 - x1) * t, py = y1 + (y2 - y1) * t;
-        const len = 3 + s.fuseT * 2.4;
-        for (const sgn of [-1, 1]) {
-          ctx.beginPath();
-          if (horiz) {
-            ctx.moveTo(px + sgn * len, py);
-            ctx.lineTo(px, py - 2.2); ctx.lineTo(px, py + 2.2);
-          } else {
-            ctx.moveTo(px, py + sgn * len);
-            ctx.lineTo(px - 2.2, py); ctx.lineTo(px + 2.2, py);
-          }
-          ctx.closePath(); ctx.fill();
-        }
+        const px = horiz ? ex : Math.round(mid - half + half * 2 * t);
+        const py = horiz ? Math.round(mid - half + half * 2 * t) : ey + bob;
+        pg.fillRect(px, py, 1, 1);
+        if (horiz) { pg.fillRect(px - 1, py, 1, 1); pg.fillRect(px + 1, py, 1, 1); }
+        else { pg.fillRect(px, py - 1, 1, 1); pg.fillRect(px, py + 1, 1, 1); }
       }
     }
     // celebration: frost wave racing the path + a lasting glint once it lands
@@ -1535,39 +1634,45 @@
     if (state.celebration && path.length) {
       const cel = state.celebration;
       const front = (cel.t / cel.dur) * (path.length + 4);
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
+      pg.save();
+      pg.globalCompositeOperation = 'lighter';
       path.forEach(([c, r], i) => {
         if (i > front) return;
         const a = 0.42 * Math.max(0.22, 1 - (front - i) / 7);
-        ctx.fillStyle = `rgba(170,240,255,${a})`;
-        rr(ctx, c * TILE + 1, r * TILE + 1, TILE - 2, TILE - 2, 5); ctx.fill();
+        pg.fillStyle = `rgba(170,240,255,${a})`;
+        pg.fillRect(c * GT + 1, r * GT + 1, GT - 2, GT - 2);
       });
-      ctx.restore();
+      pg.restore();
     } else if (state.bridge.ready && path.length) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      const a = 0.05 + 0.035 * Math.sin(state.tick * 2.4);
-      ctx.fillStyle = `rgba(190,245,255,${a})`;
-      for (const [c, r] of path) { rr(ctx, c * TILE + 1, r * TILE + 1, TILE - 2, TILE - 2, 5); ctx.fill(); }
-      ctx.restore();
+      pg.save();
+      pg.globalCompositeOperation = 'lighter';
+      pg.fillStyle = `rgba(190,245,255,${0.05 + 0.035 * Math.sin(state.tick * 2.4)})`;
+      for (const [c, r] of path) pg.fillRect(c * GT + 1, r * GT + 1, GT - 2, GT - 2);
+      pg.restore();
     }
   }
 
   function render() {
-    ctx.clearRect(0, 0, W, H);
-    if (state.bg) ctx.drawImage(state.bg, 0, 0, W, H);
+    // ---- draw the scene on the pixel canvas ----
+    pg.clearRect(0, 0, PW, PH);
+    pg.fillStyle = PCOL.watDk; pg.fillRect(0, 0, PW, PH);
+    if (state.bg) pg.drawImage(state.bg, 0, 0);
 
-    // live water shimmer
-    ctx.strokeStyle = 'rgba(170,230,255,0.20)';
-    ctx.lineWidth = 1.4; ctx.lineCap = 'round';
+    // live water shimmer + snow twinkle
     for (let i = 0; i < 9; i++) {
       const c = (i * 37 + Math.floor(state.tick * 0.7)) % COLS;
       const top = state.topEdge[c], bot = state.botEdge[c];
       const r = top + ((i * 13 + Math.floor(state.tick * 1.3)) % Math.max(1, bot - top));
-      const x = c * TILE + 5 + Math.sin(state.tick * 1.7 + i * 2.1) * 3;
-      const y = r * TILE + 12;
-      ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + 6, y - 2.5, x + 12, y); ctx.stroke();
+      const x = c * GT + 2 + Math.round(Math.sin(state.tick * 1.7 + i * 2.1) * 1.5);
+      prect(x, r * GT + 6, 5, 1, 'rgba(170,230,255,0.25)');
+    }
+    if (state.grid) {
+      for (let i = 0; i < 6; i++) {
+        const x = Math.floor(phash(i * 31, Math.floor(state.tick * 2) + i * 7) * PW);
+        const y = Math.floor(phash(i * 17, Math.floor(state.tick * 2) + i * 3) * PH);
+        const c = Math.floor(x / GT), r = Math.floor(y / GT);
+        if (state.grid[r] && state.grid[r][c] === 'L') prect(x, y, 1, 1, 'rgba(255,255,255,0.85)');
+      }
     }
 
     // bridge blocks first (they bob in the water), then land blocks
@@ -1578,65 +1683,74 @@
     // animals, then the hunter
     const animals = state.animals.slice().sort((a, b) => a.y - b.y);
     for (const a of animals) {
-      ctx.fillStyle = 'rgba(90,130,190,0.30)';
-      ellipse(ctx, a.x + a.w / 2, a.y + a.h - 1.5, a.w / 2 - 3, 3.6);
+      prect(a.x / 2 + 2, (a.y + a.h) / 2 - 1, a.w / 2 - 4, 1, 'rgba(90,130,190,0.30)');
       drawAnimal(a, false);
     }
     if (state.player) drawHero();
 
-    // particles
+    // particles as chunky pixels
     for (const pt of state.particles) {
-      ctx.globalAlpha = Math.max(0, pt.life / pt.maxLife);
-      ctx.fillStyle = pt.color;
-      ellipse(ctx, pt.x, pt.y, pt.size, pt.size);
+      pg.globalAlpha = Math.max(0, pt.life / pt.maxLife);
+      const s = pt.size >= 2.8 ? 2 : 1;
+      prect(pt.x / 2 - s / 2, pt.y / 2 - s / 2, s, s, pt.color);
     }
-    ctx.globalAlpha = 1;
+    pg.globalAlpha = 1;
 
-    // aurora shimmer cast across the far snow
-    ctx.save();
-    ctx.globalCompositeOperation = 'screen';
+    // aurora shimmer cast across the far snow (smooth light over pixels)
+    pg.save();
+    pg.globalCompositeOperation = 'screen';
     for (let i = 0; i < 2; i++) {
-      const ay = 8 + i * 26 + Math.sin(state.tick * 0.6 + i * 2) * 5;
-      const ag = ctx.createLinearGradient(0, ay, W, ay + 26);
+      const ay = 4 + i * 13 + Math.sin(state.tick * 0.6 + i * 2) * 2.5;
+      const ag = pg.createLinearGradient(0, ay, PW, ay + 13);
       ag.addColorStop(0, 'rgba(64,255,180,0)');
       ag.addColorStop(0.5, i ? 'rgba(150,110,255,0.10)' : 'rgba(64,255,180,0.12)');
       ag.addColorStop(1, 'rgba(64,255,180,0)');
-      ctx.fillStyle = ag;
-      ctx.fillRect(0, ay, W, 26);
+      pg.fillStyle = ag;
+      pg.fillRect(0, ay, PW, 13);
     }
-    ctx.restore();
+    pg.restore();
     // warm lantern light on the home shore
-    const wg = ctx.createRadialGradient(W / 2, H - 16, 4, W / 2, H - 16, 130);
+    const wg = pg.createRadialGradient(PW / 2, PH - 8, 2, PW / 2, PH - 8, 65);
     wg.addColorStop(0, 'rgba(255,176,84,0.13)');
     wg.addColorStop(1, 'rgba(255,176,84,0)');
-    ctx.fillStyle = wg;
-    ctx.fillRect(0, H - 140, W, 140);
+    pg.fillStyle = wg;
+    pg.fillRect(0, PH - 70, PW, 70);
 
     // goal flag (waves gold when the bridge is ready)
     if (state.flagPole) {
-      const { x, base } = state.flagPole;
-      const wave = Math.sin(state.tick * 6) * 2;
-      ctx.fillStyle = state.bridge.ready ? '#ffd84d' : '#e2483d';
-      ctx.beginPath();
-      ctx.moveTo(x, base - 30);
-      ctx.lineTo(x + 13, base - 26 + wave);
-      ctx.lineTo(x, base - 20);
-      ctx.closePath(); ctx.fill();
+      const fx = state.flagPole.x / 2, fbase = state.flagPole.base / 2;
+      const wave = Math.sin(state.tick * 6) > 0 ? 1 : 0;
+      const fc = state.bridge.ready ? '#ffd84d' : '#e2483d';
+      prect(fx + 1, fbase - 15, 6, 3, fc);
+      prect(fx + 1, fbase - 12, 5 - wave, 2, fc);
       if (state.bridge.ready) {
-        ctx.fillStyle = 'rgba(255,216,77,0.9)';
         for (let i = 0; i < 4; i++) {
-          const sx = (i * 61 + Math.floor(state.tick * 20) * 7) % Math.floor(W);
-          ellipse(ctx, sx, state.topEdge[Math.floor(sx / TILE)] * TILE - 3, 1.7, 1.7);
+          const sx = (i * 61 + Math.floor(state.tick * 20) * 7) % PW;
+          prect(sx, state.topEdge[Math.floor(sx / GT)] * GT - 2, 1, 1, 'rgba(255,216,77,0.9)');
         }
       }
     }
 
-    // hint pill
+    // ---- blit to the main canvas, crisp pixels ----
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(pcv, 0, 0, W, H);
+
+    // hint pill (text stays crisp on the main canvas, squared retro styling)
     if (state.hintT > 0 && state.hint) {
-      ctx.font = '700 12px "Trebuchet MS", sans-serif';
-      const tw = ctx.measureText(state.hint).width + 22;
-      ctx.fillStyle = 'rgba(5,16,38,0.78)';
-      rr(ctx, (W - tw) / 2, 64, tw, 22, 11); ctx.fill();
+      ctx.font = '700 12px "Courier New", monospace';
+      let tw = ctx.measureText(state.hint).width + 22;
+      if (tw > W - 8) { // long hints shrink to fit the screen, never overflow it
+        const fs = Math.max(8, Math.floor(12 * (W - 8) / tw));
+        ctx.font = `700 ${fs}px "Courier New", monospace`;
+        tw = ctx.measureText(state.hint).width + 22;
+      }
+      ctx.fillStyle = '#07122b';
+      ctx.fillRect((W - tw) / 2 + 2, 66, tw, 22);
+      ctx.fillStyle = 'rgba(5,16,38,0.85)';
+      ctx.fillRect((W - tw) / 2, 64, tw, 22);
+      ctx.strokeStyle = '#7ceeff'; ctx.lineWidth = 1;
+      ctx.strokeRect((W - tw) / 2 + 0.5, 64.5, tw - 1, 21);
       ctx.fillStyle = '#c9f2ff';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText(state.hint, W / 2, 75.5);
