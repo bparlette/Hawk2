@@ -259,7 +259,8 @@
     blocks: [],      // {type,c,r,wc,hc,x,y,sliding,dx,dy,thaw,placed,bob}
     particles: [],
     breathFx: null,
-    bridge: { connected: false, blocks: 0, ready: false },
+    bridge: { connected: false, blocks: 0, ready: false, path: [] },
+    seams: new Map(), gaps: [], celebration: null,
     spawnT: { walrus: 0, bear: 0, mammoth: 6 },
     tick: 0,
     invuln: 0,
@@ -370,7 +371,9 @@
       spawnAnimal(type, c, r);
     });
     buildBackground(def);
+    state.celebration = null;
     computeBridge();
+    rebuildFusion();
     updateHud();
   }
 
@@ -438,13 +441,16 @@
     let distinct = new Set();
     if (farCell) {
       let k = key(farCell[0], farCell[1]);
+      const path = [];
       while (prev.has(k)) {
         const c = k % COLS, r = Math.floor(k / COLS);
+        path.push([c, r]);
         const b = blockAtCell(c, r);
         if (b && b.placed) distinct.add(b);
         k = prev.get(k);
       }
-      state.bridge = { connected: true, blocks: distinct.size, ready: distinct.size >= MIN_BRIDGE_BLOCKS };
+      path.reverse();
+      state.bridge = { connected: true, blocks: distinct.size, ready: distinct.size >= MIN_BRIDGE_BLOCKS, path };
     } else {
       // progress metric: placed blocks reachable from the home shore
       for (const k of seen) {
@@ -452,9 +458,97 @@
         const b = blockAtCell(c, r);
         if (b && b.placed) distinct.add(b);
       }
-      state.bridge = { connected: false, blocks: distinct.size, ready: false };
+      state.bridge = { connected: false, blocks: distinct.size, ready: false, path: [] };
     }
     return state.bridge;
+  }
+
+  // ============ Fusion: adjacent placed blocks lock into one deck ============
+  // The connection graph IS the bridge: placed blocks that touch edge-to-edge
+  // (or touch a shore) form a component. A component bobs as ONE body — the
+  // bigger it grows, the steadier it rides. Seams between fused cells grow
+  // frost crystals over ~0.7s; a 1-cell gap only earns frost tendrils
+  // reaching partway — close, but NOT connected, and it reads that way.
+  function rebuildFusion() {
+    const placed = state.blocks.filter(b => b.placed);
+    // union-find over placed blocks by cell adjacency
+    const parent = new Map(placed.map(b => [b, b]));
+    const find = (b) => { while (parent.get(b) !== b) { parent.set(b, parent.get(parent.get(b))); b = parent.get(b); } return b; };
+    const cellOwner = new Map();
+    for (const b of placed) for (const [c, r] of blockCells(b)) cellOwner.set(r * COLS + c, b);
+    for (const b of placed) for (const [c, r] of blockCells(b)) {
+      for (const d of Object.values(DIRS)) {
+        const o = cellOwner.get((r + d.dy) * COLS + (c + d.dx));
+        if (o && o !== b) { const rb = find(b), ro = find(o); if (rb !== ro) parent.set(rb, ro); }
+      }
+    }
+    const comps = new Map();
+    for (const b of placed) {
+      const root = find(b);
+      if (!comps.has(root)) comps.set(root, []);
+      comps.get(root).push(b);
+    }
+    let ci = 0;
+    for (const members of comps.values()) {
+      const phase = Math.min(...members.map(b => b.bob));
+      for (const b of members) { b.comp = ci; b.compSize = members.length; b.compPhase = phase; }
+      ci++;
+    }
+    // seams: every shared edge between two fused cells, or a block cell and shore land
+    const old = state.seams || new Map();
+    const seams = new Map();
+    const addSeam = (c1, r1, c2, r2) => {
+      const k = [c1, r1, c2, r2].join(',');
+      if (!seams.has(k)) {
+        const prevSeam = old.get(k);
+        seams.set(k, { c1, r1, c2, r2, fuseT: prevSeam ? prevSeam.fuseT : 0, sparkT: 0 });
+      }
+    };
+    for (const b of placed) for (const [c, r] of blockCells(b)) {
+      for (const d of [DIRS.right, DIRS.down]) {
+        const nc = c + d.dx, nr = r + d.dy;
+        const o = blockAtCell(nc, nr);
+        if (o && o.placed) addSeam(c, r, nc, nr);
+        else if (terrainAt(nc, nr) === 'L') addSeam(c, r, nc, nr);
+      }
+      for (const d of [DIRS.left, DIRS.up]) {
+        const nc = c + d.dx, nr = r + d.dy;
+        if (terrainAt(nc, nr) === 'L' && !blockAtCell(nc, nr)) addSeam(nc, nr, c, r);
+      }
+    }
+    state.seams = seams;
+    // near-gaps: exactly one water cell between a block and another block/shore
+    const gaps = [];
+    for (const b of placed) for (const [c, r] of blockCells(b)) {
+      for (const d of Object.values(DIRS)) {
+        const mc = c + d.dx, mr = r + d.dy, fc = c + d.dx * 2, fr = r + d.dy * 2;
+        if (terrainAt(mc, mr) !== 'W' || blockAtCell(mc, mr)) continue;
+        const o = blockAtCell(fc, fr);
+        if ((o && o.placed) || terrainAt(fc, fr) === 'L') gaps.push({ c, r, dx: d.dx, dy: d.dy });
+      }
+    }
+    state.gaps = gaps;
+  }
+  function blockBobY(b) {
+    if (!b.placed) return 0;
+    const amp = 1.6 / (1 + ((b.compSize || 1) - 1) * 0.35);
+    return Math.sin(state.tick * 2 + (b.compPhase !== undefined ? b.compPhase : b.bob)) * amp;
+  }
+  // called whenever a block lands in the water: rebuild graph + fusion,
+  // and if the bridge just became ready, fire the completion celebration
+  function onBridgeChanged() {
+    const wasReady = state.bridge.ready;
+    computeBridge();
+    rebuildFusion();
+    updateHud();
+    if (state.bridge.ready && !wasReady) {
+      state.celebration = { t: 0, dur: 1.7, path: state.bridge.path || [], front: 0 };
+      SFX.clear();
+      setTimeout(() => playTone(1318, 0.5, 'sine', 0.05, 1760), 250);
+      showHint('BRIDGE COMPLETE — CROSS! 🦣', 2.8);
+    } else if (state.bridge.connected && !state.bridge.ready) {
+      showHint(`LINKED! ${state.bridge.blocks}/5 BLOCKS — NEED MORE`, 2.2);
+    }
   }
 
   function updateHud() {
@@ -779,10 +873,8 @@
       state.score += ANIMAL_TYPES[b.type].score;
       SFX.place(); SFX.splash();
       addParticles(b.x + b.wc * TILE / 2, b.y + b.hc * TILE / 2, '#aee9ff', 16, 80);
-      computeBridge();
+      onBridgeChanged();
       updateHud();
-      if (state.bridge.ready) showHint('BRIDGE COMPLETE — CROSS! 🦣', 2.6);
-      else if (state.bridge.connected) showHint(`LINKED! ${state.bridge.blocks}/5 BLOCKS — NEED MORE`, 2.2);
     }
   }
 
@@ -816,6 +908,36 @@
     if (state.mode !== 'play') return;
     if (state.invuln > 0) state.invuln -= dt;
     if (state.hintT > 0) state.hintT -= dt;
+
+    // fusion animation: frost crystals creep across fresh seams
+    for (const s of state.seams.values()) {
+      if (s.fuseT < 1) {
+        s.fuseT = Math.min(1, s.fuseT + dt / 0.7);
+        s.sparkT -= dt;
+        if (s.sparkT <= 0) {
+          s.sparkT = 0.09;
+          const ex = (Math.max(s.c1, s.c2)) * TILE, ey = (Math.max(s.r1, s.r2)) * TILE;
+          const horiz = s.r1 === s.r2;
+          addParticles(
+            horiz ? ex : s.c1 * TILE + 4 + Math.random() * (TILE - 8),
+            horiz ? s.r1 * TILE + 4 + Math.random() * (TILE - 8) : ey,
+            '#dff8ff', 2, 26);
+        }
+      }
+    }
+    // completion celebration: a frost wave races the whole path, shore to shore
+    if (state.celebration) {
+      const cel = state.celebration;
+      cel.t += dt;
+      const front = (cel.t / cel.dur) * (cel.path.length + 4);
+      while (cel.front < Math.min(cel.path.length, Math.floor(front))) {
+        const [c, r] = cel.path[cel.front];
+        addParticles(c * TILE + TILE / 2, r * TILE + TILE / 2, '#ffe98a', 5, 55);
+        addParticles(c * TILE + TILE / 2, r * TILE + TILE / 2, '#c9f6ff', 4, 45);
+        cel.front++;
+      }
+      if (cel.t > cel.dur + 0.4) state.celebration = null;
+    }
 
     const p = state.player;
     if (p.breathCd > 0) p.breathCd -= dt;
@@ -1150,7 +1272,7 @@
   function drawIceBlock(b) {
     const wpx = b.wc * TILE, hpx = b.hc * TILE;
     let x = b.x, y = b.y;
-    if (b.placed) y += Math.sin(state.tick * 2 + b.bob) * 1.6;
+    if (b.placed) y += blockBobY(b);
     if (!b.placed && !b.sliding && b.thaw < 2.5) x += Math.sin(state.tick * 32) * 1.1;
     // shadow / water shadow
     ctx.fillStyle = b.placed ? 'rgba(3,30,70,0.4)' : 'rgba(90,130,190,0.35)';
@@ -1207,7 +1329,11 @@
   function drawHero() {
     const p = state.player;
     if (state.invuln > 0 && Math.floor(state.tick * 14) % 2 === 0) return;
-    const x = p.x, y = p.y;
+    const x = p.x;
+    let y = p.y;
+    // standing on the bridge: ride the fused deck's bob, solid underfoot
+    const ub = blockAtCell(Math.floor((p.x + TILE / 2) / TILE), Math.floor((p.y + TILE / 2) / TILE));
+    if (ub && ub.placed) y += blockBobY(ub);
     const walk = p.moving ? Math.sin(p.anim * 2.4) * 1.6 : 0;
     ctx.fillStyle = 'rgba(90,130,190,0.4)';
     ellipse(ctx, x + 12, y + 22.5, 9.5, 3);
@@ -1266,6 +1392,86 @@
     }
   }
 
+  function drawFusion() {
+    // near-gap tendrils: frost reaching partway across a 1-cell gap — close, not connected
+    ctx.strokeStyle = 'rgba(200,240,255,0.5)';
+    ctx.lineWidth = 1.3; ctx.lineCap = 'round';
+    for (const gp of state.gaps) {
+      const bx = gp.c * TILE + TILE / 2 + gp.dx * (TILE / 2);
+      const by = gp.r * TILE + TILE / 2 + gp.dy * (TILE / 2) + blockBobY(blockAtCell(gp.c, gp.r) || { placed: false });
+      const reach = TILE * 0.38 * (0.8 + 0.2 * Math.sin(state.tick * 3 + gp.c * 2 + gp.r));
+      for (const off of [-6, 0, 6]) {
+        ctx.globalAlpha = 0.3 + 0.18 * Math.sin(state.tick * 3 + gp.c + off);
+        ctx.beginPath();
+        ctx.moveTo(bx - gp.dy * off * 0.4, by + gp.dx * off * 0.4);
+        ctx.lineTo(bx + gp.dx * reach - gp.dy * off * 0.4, by + gp.dy * reach + gp.dx * off * 0.4);
+        ctx.stroke();
+      }
+    }
+    ctx.globalAlpha = 1;
+    // fused seams: a frost band that grows from the middle of the shared edge,
+    // with crystal spikes — the pair visibly becomes one deck
+    for (const s of state.seams.values()) {
+      const horiz = s.r1 === s.r2; // neighbours side by side -> vertical seam
+      const ex = Math.max(s.c1, s.c2) * TILE, ey = Math.max(s.r1, s.r2) * TILE;
+      const b1 = blockAtCell(s.c1, s.r1), b2 = blockAtCell(s.c2, s.r2);
+      const bob = ((b1 && b1.placed ? blockBobY(b1) : 0) + (b2 && b2.placed ? blockBobY(b2) : 0)) / 2;
+      const mid = horiz ? s.r1 * TILE + TILE / 2 + bob : s.c1 * TILE + TILE / 2;
+      const half = s.fuseT * (TILE / 2);
+      if (half <= 0.2) continue;
+      const x1 = horiz ? ex : mid - half, x2 = horiz ? ex : mid + half;
+      const y1 = horiz ? mid - half : ey + bob, y2 = horiz ? mid + half : ey + bob;
+      ctx.strokeStyle = 'rgba(160,225,255,0.30)';
+      ctx.lineWidth = 7;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(238,252,255,0.95)';
+      ctx.lineWidth = 3.2;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+      // crystal spikes along the seam
+      ctx.fillStyle = 'rgba(220,248,255,0.9)';
+      const n = 3;
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.5) / n;
+        if (Math.abs(t - 0.5) * 2 > s.fuseT) continue;
+        const px = x1 + (x2 - x1) * t, py = y1 + (y2 - y1) * t;
+        const len = 3 + s.fuseT * 2.4;
+        for (const sgn of [-1, 1]) {
+          ctx.beginPath();
+          if (horiz) {
+            ctx.moveTo(px + sgn * len, py);
+            ctx.lineTo(px, py - 2.2); ctx.lineTo(px, py + 2.2);
+          } else {
+            ctx.moveTo(px, py + sgn * len);
+            ctx.lineTo(px - 2.2, py); ctx.lineTo(px + 2.2, py);
+          }
+          ctx.closePath(); ctx.fill();
+        }
+      }
+    }
+    // celebration: frost wave racing the path + a lasting glint once it lands
+    const path = state.bridge.path || [];
+    if (state.celebration && path.length) {
+      const cel = state.celebration;
+      const front = (cel.t / cel.dur) * (path.length + 4);
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      path.forEach(([c, r], i) => {
+        if (i > front) return;
+        const a = 0.42 * Math.max(0.22, 1 - (front - i) / 7);
+        ctx.fillStyle = `rgba(170,240,255,${a})`;
+        rr(ctx, c * TILE + 1, r * TILE + 1, TILE - 2, TILE - 2, 5); ctx.fill();
+      });
+      ctx.restore();
+    } else if (state.bridge.ready && path.length) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      const a = 0.05 + 0.035 * Math.sin(state.tick * 2.4);
+      ctx.fillStyle = `rgba(190,245,255,${a})`;
+      for (const [c, r] of path) { rr(ctx, c * TILE + 1, r * TILE + 1, TILE - 2, TILE - 2, 5); ctx.fill(); }
+      ctx.restore();
+    }
+  }
+
   function render() {
     ctx.clearRect(0, 0, W, H);
     if (state.bg) ctx.drawImage(state.bg, 0, 0, W, H);
@@ -1285,6 +1491,7 @@
     // bridge blocks first (they bob in the water), then land blocks
     const sorted = state.blocks.slice().sort((a, b) => (a.placed === b.placed ? a.r - b.r : a.placed ? -1 : 1));
     for (const b of sorted) drawIceBlock(b);
+    drawFusion();
 
     // animals, then the hunter
     const animals = state.animals.slice().sort((a, b) => a.y - b.y);
@@ -1385,7 +1592,7 @@
       placeBlock(type, c, r, wc, hc) {
         const b = { type, c, r, wc, hc, x: c * TILE, y: r * TILE, sliding: false, dx: 0, dy: 0, thaw: 999, placed: true, bob: Math.random() * 6 };
         state.blocks.push(b);
-        computeBridge(); updateHud();
+        onBridgeChanged();
         return b;
       },
       bridge() { return computeBridge(); },
