@@ -19,6 +19,8 @@
   #meterBar{height:100%;width:0%;border-radius:6px;background:linear-gradient(90deg,#aee3ff,#fff);transition:width .15s;}
   #toast{top:22%;left:50%;transform:translateX(-50%);font-size:30px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
   #hint{bottom:calc(64px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:13px;font-weight:700;opacity:.9;text-align:center;width:92vw;}
+  #musicBtn:not(.playing){animation:musicPulse 1.6s ease-in-out infinite;}
+  @keyframes musicPulse{0%,100%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 0 rgba(255,217,138,.55);}50%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 10px rgba(255,217,138,0);}}
 </style>
 </head>
 <body>
@@ -33,10 +35,24 @@
 </div>
 <div class="hud" id="toast"></div>
 <div class="hud" id="hint">drag anywhere to walk — push the ball over fresh snow to grow it</div>
-<button data-snowmusic-ui onclick="SnowMusic.toggle()" aria-label="toggle music" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 10px);left:50%;transform:translateX(-50%);z-index:1200;width:42px;height:42px;border-radius:50%;background:rgba(38,42,84,.55);border:2px solid rgba(255,255,255,.35);font-size:19px;color:#fff;cursor:pointer;">🔊</button>
+<button id="musicBtn" data-snowmusic-ui onclick="SnowMusic.toggle()" aria-label="toggle music" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 64px);left:50%;transform:translateX(-50%);z-index:1300;padding:10px 20px;border-radius:999px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;font-size:16px;font-weight:800;letter-spacing:.4px;color:#fff;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);">🎵 MUSIC: OFF</button>
 
 <script src="music.js"></script>
 <script>SnowMusic.attach();</script>
+<script>
+  // keep the music button's label honest: it polls the real playing state,
+  // so auto-start on first tap anywhere flips it to ON without a button tap.
+  (function(){
+    var btn = document.getElementById('musicBtn');
+    function sync(){
+      var on = !!(window.SnowMusic && SnowMusic.isPlaying());
+      btn.textContent = on ? '🔊 MUSIC: ON' : '🎵 MUSIC: OFF';
+      btn.classList.toggle('playing', on);
+    }
+    btn.addEventListener('click', function(){ setTimeout(sync, 80); });
+    setInterval(sync, 600); sync();
+  })();
+</script>
 <script type="module">
 import { TouchController } from './gptouch.js';
 
@@ -80,9 +96,9 @@ const PAL = {
 };
 
 // ---------- world ----------
-const WORLD_R = 280;                       // metres, soft round world
-const VILLAGE = { x: -52, y: -38 };        // the Christmas village, out west
-const SLED = { x1: VILLAGE.x + 15, y1: VILLAGE.y - 7, x2: VILLAGE.x + 24, y2: VILLAGE.y + 5 };  // sled run, top -> bottom
+const WORLD_RX = 280, WORLD_RY = 140;      // metres — wide ellipse world, HALF the old height (Cherie, Dec 1: "can be half the height")
+const VILLAGE = { x: -5, y: -5.5 };        // the Christmas village: tucked into the UPPER-LEFT CORNER of the spawn view (Cherie, Dec 1: "in the corner of current view")
+const SLED = { x1: -12.3, y1: -12.5, x2: -11.9, y2: -1.2 };  // sled run: down the left edge of the starting screen, past the village
 const objects = [];                        // {x,y,type,var,r,alive,seed}
 const ABSORB = {                           // type -> {minBallD, radiusGain}
   pile:{ minD:0.0, gain:0.070 }, bush:{ minD:0.8, gain:0.045 },
@@ -96,7 +112,7 @@ function scatter(){
     for (let i=0;i<n;i++){
       for (let t=0;t<24;t++){
         const a = rng()*Math.PI*2, d = rMin + Math.sqrt(rng())*(rMax-rMin);
-        const x = Math.cos(a)*d, y = Math.sin(a)*d;
+        const x = Math.cos(a)*d, y = Math.sin(a)*d*(WORLD_RY/WORLD_RX);   // squash the ring into the half-height ellipse
         if (Math.hypot(x,y) < clearR) continue;
         let nearSite = false;
         for (const s of sites){ if (dist2(x,y,s.x,s.y) < 4.2*4.2) { nearSite = true; break; } }
@@ -115,19 +131,19 @@ function scatter(){
       }
     }
   };
-  put('pineL', 440, 12, WORLD_R, 7);
-  put('pineM', 350, 10, WORLD_R, 7);
-  put('pineS', 390,  9, WORLD_R, 6);
-  put('bare',  260, 10, WORLD_R, 7);
-  put('rock',  130,  7, WORLD_R, 6);
-  put('bush',  260,  7, WORLD_R, 6);
-  put('pile',  200,  5, WORLD_R, 5);
+  put('pineL', 440, 12, WORLD_RX, 7);
+  put('pineM', 350, 10, WORLD_RX, 7);
+  put('pineS', 390,  9, WORLD_RX, 6);
+  put('bare',  260, 10, WORLD_RX, 7);
+  put('rock',  130,  7, WORLD_RX, 6);
+  put('bush',  260,  7, WORLD_RX, 6);
+  put('pile',  200,  5, WORLD_RX, 5);
   // lamps near the middle, like the reference's warm glow pool
   objects.push({x:6,y:4,type:'lamp',var:0,r:0.3,alive:true,seed:1});
   objects.push({x:-14,y:-9,type:'lamp',var:0,r:0.3,alive:true,seed:2});
   objects.push({x:20,y:-16,type:'lamp',var:0,r:0.3,alive:true,seed:3});
   // ---- the Christmas village: chalets around a green, one big tree in the middle ----
-  const chaletSpots = [ [-8.5,-4.5,0], [7.5,-6,1], [-9.5,4.5,2], [8.5,3.5,0], [0.5,-11,1] ];
+  const chaletSpots = [ [-3.9,-3.4,0], [3.6,-3.8,1], [-4.2,2.4,2], [3.9,2.0,0], [-0.3,-6.6,1] ];   // compact ring: whole village fits one corner of the view
   for (const [ox, oy, v] of chaletSpots)
     objects.push({ x: VILLAGE.x+ox, y: VILLAGE.y+oy, type:'chalet', var:v, r:1.8, alive:true, seed:rng()*1000,
                    chim:{ dx: v === 1 ? -0.9 : 1.0, dy: -3.7 } });
@@ -135,7 +151,7 @@ function scatter(){
 }
 scatter();
 const drifts = [];
-for (let i=0;i<260;i++){ const a=rng()*Math.PI*2, d=Math.sqrt(rng())*WORLD_R; drifts.push({x:Math.cos(a)*d, y:Math.sin(a)*d, rx:2+rng()*6, ry:1+rng()*2.5, a:0.05+rng()*0.10}); }
+for (let i=0;i<260;i++){ const a=rng()*Math.PI*2, d=Math.sqrt(rng())*WORLD_RX; drifts.push({x:Math.cos(a)*d, y:Math.sin(a)*d*(WORLD_RY/WORLD_RX), rx:2+rng()*6, ry:1+rng()*2.5, a:0.05+rng()*0.10}); }
 
 // ---------- sprites (procedural, drawn once) ----------
 function mkSprite(w,h,fn){ const c=document.createElement('canvas'); c.width=w; c.height=h; fn(c.getContext('2d'),w,h); return c; }
@@ -316,8 +332,8 @@ const people = [];
 function pickTarget(p){
   if (p.role === 'watch'){          // stroll out to the build site and watch it grow
     const a = rng()*Math.PI*2, d = 5 + rng()*2.5;
-    p.tx = clamp(game.site.x + Math.cos(a)*d, -WORLD_R+4, WORLD_R-4);
-    p.ty = clamp(game.site.y + Math.sin(a)*d, -WORLD_R+4, WORLD_R-4);
+    p.tx = clamp(game.site.x + Math.cos(a)*d, -WORLD_RX+4, WORLD_RX-4);
+    p.ty = clamp(game.site.y + Math.sin(a)*d, -WORLD_RY+4, WORLD_RY-4);
   } else if (p.role === 'tree'){    // gather around the big Christmas tree
     const a = rng()*Math.PI*2, d = 2.7 + rng()*1.7;
     p.tx = VILLAGE.x + Math.cos(a)*d; p.ty = VILLAGE.y + 1.5 + Math.sin(a)*d*0.8;
@@ -514,7 +530,7 @@ function findSpawnSpot(){
   if (game.placed.length) discs.push({ x: game.site.x, y: game.site.y, r: Math.max(...game.placed) });
   for (const sm of game.snowmen) discs.push({ x: sm.x, y: sm.y, r: sm.pieces[0] });
   const clearOf = (x, y) => {
-    if (Math.hypot(x, y) > WORLD_R - 1.2) return false;
+    if (Math.hypot(x/(WORLD_RX-1.2), y/(WORLD_RY-1.2)) > 1) return false;
     for (const d of discs){
       if (Math.hypot(x - d.x, y - d.y) < d.r + 0.55) return false;                    // hugging the base
       if (Math.hypot(x - d.x, (y - d.y) + 0.82*d.r) < d.r + 0.40) return false;     // under the drawn figure
@@ -587,8 +603,8 @@ function update(dt){
   }
   player.vx = inp.x * speed * inp.mag; player.vy = inp.y * speed * inp.mag;
   player.x += player.vx*dt; player.y += player.vy*dt;
-  const pd = Math.hypot(player.x, player.y);
-  if (pd > WORLD_R) { player.x *= WORLD_R/pd; player.y *= WORLD_R/pd; }
+  const pd = Math.hypot(player.x/WORLD_RX, player.y/WORLD_RY);
+  if (pd > 1) { player.x /= pd; player.y /= pd; }
   if (inp.mag > 0.1){ player.face = Math.atan2(inp.y, inp.x); player.walk += dt * (4 + inp.mag*6); }
   player.strain = touching && inp.mag > 0.1 ? clamp(ball.r*0.5, 0, 1) : Math.max(0, player.strain - dt*3);
 
@@ -606,8 +622,8 @@ function update(dt){
     const prevX = ball.x, prevY = ball.y;
     ball.x += ball.vx*dt; ball.y += ball.vy*dt;
     const damp = Math.exp(-2.0*dt); ball.vx *= damp; ball.vy *= damp;
-    const bd = Math.hypot(ball.x, ball.y);
-    if (bd > WORLD_R){ ball.x *= WORLD_R/bd; ball.y *= WORLD_R/bd; ball.vx *= -0.3; ball.vy *= -0.3; }
+    const bd = Math.hypot(ball.x/WORLD_RX, ball.y/WORLD_RY);
+    if (bd > 1){ ball.x /= bd; ball.y /= bd; ball.vx *= -0.3; ball.vy *= -0.3; }
     // growth is driven by REAL distance rolled (incl. the player's shove), not just free velocity
     const travel = Math.hypot(ball.x - prevX, ball.y - prevY);
     if (travel > 0.001){
