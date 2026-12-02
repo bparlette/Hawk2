@@ -169,6 +169,7 @@
     const maxRadius = opts.maxRadius || 56;
     const deadzone = opts.deadzone || 0.20;
     const diagThresh = opts.diagThresh || 0.36;
+    const restBottom = opts.restBottom || 134;
 
     // Build DOM overlay
     const root = document.createElement('div');
@@ -208,7 +209,7 @@
     // Position resting floating stick hint at comfortable bottom-left thumb spot
     function resetStickVisual() {
       const restX = Math.max(76, Math.round(window.innerWidth * 0.20));
-      const restY = Math.max(180, window.innerHeight - 134);
+      const restY = Math.max(180, window.innerHeight - restBottom);
       stickBase.style.left = `${restX}px`;
       stickBase.style.top = `${restY}px`;
       stickNub.style.transform = 'translate3d(0, 0, 0)';
