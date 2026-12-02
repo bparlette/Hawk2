@@ -302,6 +302,41 @@ function toast(text, ms){
   clearTimeout(toastTimer); toastTimer = setTimeout(()=> toastEl.style.opacity = 0, ms||1600);
 }
 let placeAnim = 0;
+// Where the next ball appears. The original code spawned it 0.9 m in front of
+// the player — i.e. straight at the snowman the player had just pushed in.
+// The fresh ball (r 0.20, white) landed inside the placed piece's DRAWN disc
+// (a base of radius R is painted as a disc centred 0.82R above the site point)
+// and, being north of the site, was painted BEFORE the snowman in y-sort
+// order — the figure drew over it and the ball effectively did not exist.
+// Spawn instead on open snow near the player: never inside/behind any
+// snowman's drawn figure, never hugging its base, never inside a solid.
+function findSpawnSpot(){
+  const discs = [];
+  if (game.placed.length) discs.push({ x: game.site.x, y: game.site.y, r: Math.max(...game.placed) });
+  for (const sm of game.snowmen) discs.push({ x: sm.x, y: sm.y, r: sm.pieces[0] });
+  const clearOf = (x, y) => {
+    if (Math.hypot(x, y) > WORLD_R - 1.2) return false;
+    for (const d of discs){
+      if (Math.hypot(x - d.x, y - d.y) < d.r + 0.55) return false;                    // hugging the base
+      if (Math.hypot(x - d.x, (y - d.y) + 0.82*d.r) < d.r + 0.40) return false;     // under the drawn figure
+    }
+    for (const o of objects){
+      if (!o.alive || o.type === 'pile' || o.type === 'bush') continue;
+      if (Math.hypot(x - o.x, y - o.y) < (OBJ_R[o.type] || 0.5) + 0.35) return false;
+    }
+    return true;
+  };
+  // prefer the far side of the player from the build site, then sweep around
+  const away = Math.atan2(player.y - game.site.y, player.x - game.site.x);
+  for (const ring of [1.1, 1.8, 2.6, 3.6, 4.8]){
+    for (let k = 0; k < 16; k++){
+      const a = away + (k === 0 ? 0 : (k % 2 ? 1 : -1) * Math.ceil(k/2) * Math.PI/8);
+      const x = player.x + Math.cos(a)*ring, y = player.y + Math.sin(a)*ring;
+      if (clearOf(x, y)) return { x, y };
+    }
+  }
+  return { x: player.x + Math.cos(away)*4.8, y: player.y + Math.sin(away)*4.8 };
+}
 function tryPlace(){
   const need = targetD(), have = ball.r*2;
   if (have < need*0.98) return;
@@ -330,9 +365,10 @@ function tryPlace(){
   } else {
     game.piece++;
   }
-  // pat a fresh ball next to the player
+  // pat a fresh ball next to the player — at a spot that is actually VISIBLE
   setTimeout(() => {
-    ball.x = player.x + Math.cos(player.face)*0.9; ball.y = player.y + Math.sin(player.face)*0.9;
+    const s = findSpawnSpot();
+    ball.x = s.x; ball.y = s.y;
     ball.vx = 0; ball.vy = 0; ball.r = 0.20; ball.active = true; ball.spawnAnim = 1;
     burst(ball.x, ball.y, 10, '#ffffff', 1.4); poofSnd();
   }, 450);

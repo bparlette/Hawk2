@@ -182,8 +182,8 @@
     .splash-art {
       position: absolute; inset: 0;
       width: 100%; height: 100%;
-      object-fit: contain; object-position: center;
-      background: radial-gradient(circle at 50% 45%, #1d263d 0%, #070a12 80%);
+      object-fit: cover; object-position: center;
+      image-rendering: pixelated;
       animation: splashZoom 3.5s ease-out forwards;
     }
     @keyframes splashZoom {
@@ -235,6 +235,7 @@
   <header class="hdr">
     <div class="hdr-left">
       <button id="btn-sound" class="icon-btn on" type="button" title="Toggle Sound">🔊</button>
+      <button id="btn-crt" class="icon-btn" type="button" title="Toggle CRT Scanlines">📺</button>
       <button id="btn-zoom" class="icon-btn" type="button" title="Zoom screen to fill">🔍</button>
       <button id="btn-timer" class="icon-btn" type="button" title="45s Auto-Advance Medley">⏱</button>
       <button id="btn-pin" class="icon-btn" type="button" title="Save this moment as Start">📌</button>
@@ -278,7 +279,7 @@
   <script src="./couch-controls.js?v=16"></script>
   <script>
     const DATA_PATH = 'https://cdn.emulatorjs.org/stable/data/';
-    const ORDERED_30_SLUGS = [
+    const ORDERED_20_SLUGS = [
       'sonic-the-hedgehog-2',
       'teenage-mutant-ninja-turtles-iv-turtles-in-time-usa',
       'super-mario-kart-usa',
@@ -299,16 +300,6 @@
       'kirby-super-star-usa',
       'super-ghouls-n-ghosts-usa',
       'u-n-squadron-usa',
-      'aladdin',
-      'sonic-the-hedgehog-3',
-      'shinobi-iii',
-      'rocket-knight-adventures',
-      'ristar',
-      'contra-hard-corps',
-      'castlevania-bloodlines',
-      'vectorman',
-      'super-mario-land-2-6-golden-coins-usa-europe',
-      'wario-land-super-mario-land-3-world',
     ];
 
     const GAME_META = {
@@ -332,16 +323,6 @@
       'kirby-super-star-usa': { name: 'Kirby Super Star', sys: 'SNES', hint: 'A: JUMP · B: INHALE' },
       'super-ghouls-n-ghosts-usa': { name: "Super Ghouls 'N Ghosts", sys: 'SNES', hint: 'A: JUMP · B: THROW' },
       'u-n-squadron-usa': { name: 'U.N. Squadron', sys: 'SNES', hint: 'A: SPECIAL · B: FIRE' },
-      'aladdin': { name: 'Disney\'s Aladdin', sys: 'SEGA GENESIS', hint: 'A: JUMP · B: SWORD' },
-      'sonic-the-hedgehog-3': { name: 'Sonic the Hedgehog 3', sys: 'SEGA GENESIS', hint: 'A/B: SPIN JUMP' },
-      'shinobi-iii': { name: 'Shinobi III', sys: 'SEGA GENESIS', hint: 'A: JUMP · B: SHURIKEN' },
-      'rocket-knight-adventures': { name: 'Rocket Knight Adventures', sys: 'SEGA GENESIS', hint: 'A: JUMP · B: JETPACK / SWORD' },
-      'ristar': { name: 'Ristar', sys: 'SEGA GENESIS', hint: 'A: JUMP · B: GRAB' },
-      'contra-hard-corps': { name: 'Contra: Hard Corps', sys: 'SEGA GENESIS', hint: 'A: JUMP · B: FIRE' },
-      'castlevania-bloodlines': { name: 'Castlevania: Bloodlines', sys: 'SEGA GENESIS', hint: 'A: JUMP · B: WHIP' },
-      'vectorman': { name: 'Vectorman', sys: 'SEGA GENESIS', hint: 'A: JUMP · B: FIRE' },
-      'super-mario-land-2-6-golden-coins-usa-europe': { name: 'Super Mario Land 2', sys: 'GAME BOY', hint: 'A: JUMP · B: RUN' },
-      'wario-land-super-mario-land-3-world': { name: 'Wario Land', sys: 'GAME BOY', hint: 'A: JUMP · B: BASH' },
     };
 
     if ('serviceWorker' in navigator) {
@@ -393,7 +374,7 @@
         const g = orderedGames[(currentIndex + off) % orderedGames.length];
         if (!g) continue;
         const im = new Image();
-        im.src = `/thumbs/${encodeURIComponent(g.slug)}.jpg?v=3`;
+        im.src = `/thumbs/${encodeURIComponent(g.slug)}.jpg?v=2`;
         fetch(buildRomUrl(g.sys, g.slug, g.file)).catch(() => {});
       }
     }
@@ -445,7 +426,7 @@
       document.getElementById('splash-num').textContent = `${idx + 1} / ${total}`;
       document.getElementById('splash-hint').textContent = meta.hint;
       art.style.animation = 'none';
-      art.src = `/thumbs/${encodeURIComponent(g.slug)}.jpg?v=3`;
+      art.src = `/thumbs/${encodeURIComponent(g.slug)}.jpg?v=2`;
       void art.offsetWidth;
       art.style.animation = '';
       sp.classList.remove('hidden');
@@ -495,26 +476,24 @@
           emu.frontend.showResumePrompt = () => null;
           if (typeof emu.frontend.closePopup === 'function') emu.frontend.closePopup();
         }
-        // Wait for pre-fetched save state bytes, loadState at 220ms, and retry at 550ms if needed so 1/5/9/17 NEVER black-screen!
+        // Wait for pre-fetched save state bytes + 180ms core settle, then loadState GUARANTEED!
         let stateBuf = null;
         if (statePromise) {
           try { stateBuf = await statePromise; } catch {}
         }
-        const applyStateAndReveal = () => {
+        setTimeout(() => {
           const curEmu = window.EJS_emulator;
-          if (!curEmu) return;
-          if (stateBuf && stateBuf.length > 100 && curEmu.gameManager && typeof curEmu.gameManager.loadState === 'function') {
+          if (stateBuf && stateBuf.length > 100 && curEmu && curEmu.gameManager && typeof curEmu.gameManager.loadState === 'function') {
             try { curEmu.gameManager.loadState(stateBuf); } catch {}
           }
           const bar2 = document.querySelector('.ejs_menu_bar');
           if (bar2) bar2.classList.add('ejs_menu_bar_hidden');
-          if (curEmu.frontend && typeof curEmu.frontend.closePopup === 'function') curEmu.frontend.closePopup();
+          if (curEmu && curEmu.frontend && typeof curEmu.frontend.closePopup === 'function') curEmu.frontend.closePopup();
           applySoundState();
-          if (curEmu.paused && typeof curEmu.play === 'function') curEmu.play();
+          if (curEmu && curEmu.paused && typeof curEmu.play === 'function') curEmu.play();
           requestAnimationFrame(() => requestAnimationFrame(hideSplash));
           if (medleyOn) medleyRem = 45;
-        };
-        setTimeout(applyStateAndReveal, 240);
+        }, 200);
       };
     }
 
@@ -593,9 +572,9 @@
       const targetIdx = (currentIndex + 1) % orderedGames.length;
       const nextG = orderedGames[targetIdx];
       if (nextG) playConsoleChime(nextG.sys);
-      // Flush WASM heap cleanly every 10 swaps (instead of 4, eliminating the 5/9/13/17 reload stalls!)
-      if (swapsInTab >= 10) {
-        location.replace(`./quick.html?idx=${targetIdx}&v=24`);
+      // Flush WASM heap cleanly every 4 swaps so iOS Safari NEVER hits its Jetsam OOM browser crash!
+      if (swapsInTab >= 4) {
+        location.replace(`./quick.html?idx=${targetIdx}&v=20`);
         return;
       }
       CouchControls.autoResumeEmulator();
@@ -613,6 +592,12 @@
     document.getElementById('btn-sound').addEventListener('click', () => {
       soundOn = !soundOn;
       applySoundState();
+    });
+
+    document.getElementById('btn-crt').addEventListener('click', () => {
+      const g = document.getElementById('crt-glass');
+      const on = g.classList.toggle('scanlines');
+      document.getElementById('btn-crt').classList.toggle('on', on);
     });
 
     document.getElementById('btn-zoom').addEventListener('click', () => {
@@ -658,16 +643,6 @@
           headers: { 'Content-Type': 'application/octet-stream' },
           body: raw,
         });
-        // Also capture a fresh live screenshot of this exact moment for the in-TV loading screen!
-        try {
-          const cv = document.querySelector('#game canvas');
-          if (cv) {
-            const blob = await new Promise((r) => cv.toBlob(r, 'image/jpeg', 0.82));
-            if (blob && blob.size > 500) {
-              await fetch(`/api/save-thumb?slug=${encodeURIComponent(currentGame.slug)}`, { method: 'POST', body: blob });
-            }
-          }
-        } catch {}
         pinBtn.textContent = res.ok ? '✅' : '❌';
         pinBtn.classList.toggle('saved', res.ok);
       } catch {
@@ -681,7 +656,7 @@
 
     (async function init() {
       const list = await (await fetch('./api/roms')).json();
-      orderedGames = ORDERED_30_SLUGS.map((s) => list.find((g) => g.slug === s)).filter(Boolean);
+      orderedGames = ORDERED_20_SLUGS.map((s) => list.find((g) => g.slug === s)).filter(Boolean);
       if (orderedGames.length < 2) orderedGames = list.filter((g) => g.hasState).slice(0, 10);
       const startIdx = p.has('idx') ? parseInt(p.get('idx'), 10) : 0;
       const first = nextInOrder(Number.isNaN(startIdx) ? 0 : startIdx);
