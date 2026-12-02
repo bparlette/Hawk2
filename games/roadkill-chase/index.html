@@ -335,6 +335,21 @@ let barrelTimer = 3, spawnAcc = 0;
 const ROAD_W = 324; // 3 tile columns of 108
 const TILE_W = 108, TILE_H = 101;
 
+/* CAMERA ZOOM (Cherie spec): the whole world renders at 0.25x — every car
+   is 1/4 its former on-screen size and far more road is visible. All game
+   logic stays in world units (speeds, ranges, radii unchanged); only the
+   draw transform and the visible world extent (spawn / cull / mouse-aim)
+   know about the zoom. HUD, title and sticks draw outside the transform. */
+const ZOOM = 0.25;
+const PROP_N = 110; // was 26 — scaled up so cactus density matches the 16x visible area
+const anchX = () => W/2, anchY = () => H*0.62; // world point pinned to its old screen spot
+const visL = () => anchX() - anchX()/ZOOM;
+const visR = () => anchX() + (W-anchX())/ZOOM;
+const visT = () => anchY() - anchY()/ZOOM;
+const visB = () => anchY() + (H-anchY())/ZOOM;
+const w2sX = x => anchX() + (x-anchX())*ZOOM;
+const w2sY = y => anchY() + (y-anchY())*ZOOM;
+
 function roadX(){ return (W-ROAD_W)/2; }
 
 function reset(){
@@ -343,7 +358,7 @@ function reset(){
   player.x=W/2; player.y=H*0.62; player.hp=player.maxhp; player.invuln=0; player.dmg=0; player.dead=false;
   player.sdx=0; player.sdy=0; player.turret=-Math.PI/2; player.heading=-Math.PI/2;
   barrelTimer=2.5; spawnAcc=0;
-  for (let i=0;i<26;i++) addProp(true);
+  for (let i=0;i<PROP_N;i++) addProp(true);
 }
 function startGame(){
   reset(); game.state='play'; __dbg.state='play';
@@ -357,19 +372,23 @@ function spawnEnemy(){
   const spr = SPR.enemies[(Math.random()*SPR.enemies.length)|0];
   const front = Math.random()<0.3;
   const e = { spr, hp:spr.hp, maxhp:spr.hp, x: roadX()+30+Math.random()*(ROAD_W-60),
-              y: front ? -70 : H+70, vx:0, vy:0, heading:-Math.PI/2,
+              y: front ? visT()-70 : visB()+70, vx:0, vy:0, heading:-Math.PI/2,
               slot: SLOTS[(Math.random()*SLOTS.length)|0], slotT: 2+Math.random()*4,
               fireCd: 1+Math.random()*1.6, flash:0, ramCd:0 };
   e.sx = (Math.random()<0.5?-1:1) * (55+Math.random()*75);   // slot x offset
   e.sy = e.slot==='front' ? -(170+Math.random()*120) : e.slot==='side' ? (Math.random()*70-35) : (150+Math.random()*170);
   enemies.push(e);
 }
+function propX(){
+  // scatter across the whole visible desert, clear of the road
+  if (Math.random()<0.5) return visL()+16 + Math.random()*Math.max(4,(roadX()-46)-(visL()+16));
+  return roadX()+ROAD_W+6 + Math.random()*Math.max(4,(visR()-46)-(roadX()+ROAD_W+6));
+}
 function addProp(anywhere){
   if (!SPR.cacti.length) return;
-  const left = Math.random()<0.5;
   props.push({ spr: SPR.cacti[(Math.random()*SPR.cacti.length)|0],
-               x: left ? Math.random()*Math.max(4,roadX()-46) : roadX()+ROAD_W+6+Math.random()*Math.max(4,W-roadX()-ROAD_W-46),
-               y: anywhere ? Math.random()*H : -70 });
+               x: propX(),
+               y: anywhere ? visT()+Math.random()*(visB()-visT()) : visT()-70 });
 }
 function explode(x, y, big){
   booms.push({ x, y, t:0, big:!!big, scale: big?2.3:1.15 });
@@ -450,7 +469,7 @@ function update(dt){
   let want = null;
   const aimMag = Math.hypot(aim.dx, aim.dy);
   if (aimMag > 0.2) want = Math.atan2(aim.dy, aim.dx);
-  else if (aim.id===null && mouse.seen) want = Math.atan2(mouse.y-player.y, mouse.x-player.x);
+  else if (aim.id===null && mouse.seen) want = Math.atan2(mouse.y-w2sY(player.y), mouse.x-w2sX(player.x));
   if (want !== null){
     let da = want - player.turret;
     while (da > Math.PI) da -= Math.PI*2;
@@ -479,7 +498,7 @@ function update(dt){
   barrelTimer -= dt;
   if (barrelTimer<=0 && barrels.length<3 && SPR.barrel){
     barrelTimer = 4+Math.random()*3.5;
-    barrels.push({ x: roadX()+36+Math.random()*(ROAD_W-72), y:-50, hp:20, dead:false, chain:0 });
+    barrels.push({ x: roadX()+36+Math.random()*(ROAD_W-72), y:visT()-50, hp:20, dead:false, chain:0 });
   }
 
   // enemies AI
@@ -519,20 +538,20 @@ function update(dt){
     if (pd<52 && !e.dead && !(e.ramCd>0)){ e.ramCd = 0.7; hurtEnemy(e, 30); hurtPlayer(7);
       e.vx -= (player.x-e.x)*2.2; e.vy -= (player.y-e.y)*2.2; }
   }
-  enemies = enemies.filter(e=>!e.dead && e.y>-320 && e.y<H+340);
+  enemies = enemies.filter(e=>!e.dead && e.y>visT()-340 && e.y<visB()+340);
 
   // world-scrolling things
   for (const b of barrels){ b.y += scrollStep; if (b.chain>0){ b.chain-=dt; if (b.chain<=0 && b.dead) explode(b.x,b.y,true); } }
-  barrels = barrels.filter(b=>b.y<H+70 && !(b.dead && b.chain<=0));
+  barrels = barrels.filter(b=>b.y<visB()+70 && !(b.dead && b.chain<=0));
   for (const w of wrecks){ w.y += scrollStep; w.t += dt; }
-  wrecks = wrecks.filter(w=>w.y<H+90 && w.t<6);
+  wrecks = wrecks.filter(w=>w.y<visB()+90 && w.t<6);
   for (const p of pickups){ p.y += scrollStep; p.t += dt;
     const d = Math.hypot(player.x-p.x, player.y-p.y);
     if (d<110){ p.x += (player.x-p.x)*dt*4.5; p.y += (player.y-p.y)*dt*4.5; }
     if (d<42 && !p.got && !player.dead){ p.got=true; player.hp = Math.min(player.maxhp, player.hp + (p.type==='heart'?30:55)); }
   }
-  pickups = pickups.filter(p=>!p.got && p.y<H+60);
-  for (const p of props){ p.y += scrollStep; if (p.y>H+80){ p.y=-70; p.x = Math.random()<0.5 ? Math.random()*Math.max(4,roadX()-46) : roadX()+ROAD_W+6+Math.random()*Math.max(4,W-roadX()-ROAD_W-46); } }
+  pickups = pickups.filter(p=>!p.got && p.y<visB()+60);
+  for (const p of props){ p.y += scrollStep; if (p.y>visB()+80){ p.y=visT()-70; p.x = propX(); } }
   // wreck collision
   for (const w of wrecks){ if (Math.hypot(player.x-w.x, player.y-w.y)<46) hurtPlayer(6); }
 
@@ -543,10 +562,10 @@ function update(dt){
     if (b.t<9) for (const bl of barrels){ if (!bl.dead && Math.hypot(b.x-bl.x,b.y-bl.y)<30){
       b.t=9; bl.hp-=30; if (bl.hp<=0){ bl.dead=true; explode(bl.x,bl.y,true); } break; } }
   }
-  bullets = bullets.filter(b=>b.t<1.1 && b.x>-30 && b.x<W+30 && b.y>-30 && b.y<H+30);
+  bullets = bullets.filter(b=>b.t<1.1 && b.x>visL()-30 && b.x<visR()+30 && b.y>visT()-30 && b.y<visB()+30);
   for (const b of ebullets){ b.x+=b.vx*dt; b.y+=b.vy*dt; b.t+=dt;
     if (Math.hypot(b.x-player.x,b.y-player.y)<30){ b.t=9; hurtPlayer(6); } }
-  ebullets = ebullets.filter(b=>b.t<2.4 && b.x>-30 && b.x<W+30 && b.y>-30 && b.y<H+30);
+  ebullets = ebullets.filter(b=>b.t<2.4 && b.x>visL()-30 && b.x<visR()+30 && b.y>visT()-30 && b.y<visB()+30);
 
   // fx
   for (const b of booms) b.t += dt;
@@ -573,18 +592,22 @@ function draw(){
   const shx = game.shake ? (Math.random()-0.5)*game.shake : 0;
   const shy = game.shake ? (Math.random()-0.5)*game.shake : 0;
   ctx.save(); ctx.translate(shx, shy);
-  // desert base (sand + dirt tiles)
+  // camera zoom: world renders at ZOOM around the player-home anchor
+  ctx.translate(anchX(), anchY()); ctx.scale(ZOOM, ZOOM); ctx.translate(-anchX(), -anchY());
+  // desert base (sand + dirt tiles) across the whole visible world extent
   const off = game.scroll % TILE_H;
-  for (let y=-TILE_H; y<H+TILE_H; y+=TILE_H){
+  const tyStart = Math.floor(visT()/TILE_H)*TILE_H - TILE_H;
+  const txStart = Math.floor(visL()/TILE_W)*TILE_W;
+  for (let y=tyStart; y<visB()+TILE_H; y+=TILE_H){
     const row = Math.floor((y+game.scroll)/TILE_H);
-    for (let x=0; x<W; x+=TILE_W){
+    for (let x=txStart; x<visR(); x+=TILE_W){
       const t = ((x/TILE_W + row) % 5 === 0) ? SPR.dirtTile : SPR.sandTile;
       ctx.drawImage(t.img, x, y+off-TILE_H, TILE_W, TILE_H);
     }
   }
   // road: 3 columns of asphalt tile
   const rx = roadX();
-  for (let y=-TILE_H; y<H+TILE_H; y+=TILE_H)
+  for (let y=tyStart; y<visB()+TILE_H; y+=TILE_H)
     for (let c=0;c<3;c++)
       ctx.drawImage(SPR.roadTile.img, rx+c*TILE_W, y+off-TILE_H, TILE_W, TILE_H);
   // roadside props
@@ -675,7 +698,7 @@ requestAnimationFrame(frame);
 extractSprites().then(()=>{
   __dbg.ready = true; game.state='title'; __dbg.state='title';
   player.x = W/2; player.y = H*0.62;
-  for (let i=0;i<26;i++) addProp(true);
+  for (let i=0;i<PROP_N;i++) addProp(true);
   document.getElementById('loadMsg').textContent = 'SPRITES READY';
   draw();
 }).catch(err=>{ __dbg.errors.push('extract: '+err); document.getElementById('loadMsg').textContent = 'SPRITE LOAD FAILED'; });
