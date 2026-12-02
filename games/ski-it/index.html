@@ -1,0 +1,836 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Ski It! — carve the gates</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#8f96c8;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;image-rendering:pixelated;image-rendering:crisp-edges;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;text-shadow:0 2px 0 rgba(60,60,120,.55),0 0 12px rgba(80,80,160,.6);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;}
+  .chip{background:rgba(38,40,92,.55);border:2px solid rgba(255,255,255,.35);border-radius:14px;padding:5px 11px;font-weight:800;font-size:17px;letter-spacing:.3px;backdrop-filter:blur(2px);}
+  .chip small{display:block;font-size:10px;font-weight:700;opacity:.85;letter-spacing:1.2px;}
+  #hudMeter{left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));width:min(88vw,430px);text-align:center;}
+  #meterLabel{font-size:15px;font-weight:800;margin-bottom:5px;}
+  #meterBarWrap{height:14px;border-radius:8px;background:rgba(30,32,80,.55);border:2px solid rgba(255,255,255,.4);overflow:hidden;}
+  #meterBar{height:100%;width:0%;border-radius:6px;background:linear-gradient(90deg,#aee3ff,#fff);transition:width .15s;}
+  #toast{top:22%;left:50%;transform:translateX(-50%);font-size:29px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
+  #hint{bottom:calc(64px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:13px;font-weight:700;opacity:.9;text-align:center;width:92vw;}
+  #musicBtn:not(.playing){animation:musicPulse 1.6s ease-in-out infinite;}
+  @keyframes musicPulse{0%,100%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 0 rgba(255,217,138,.55);}50%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 10px rgba(255,217,138,0);}}
+  .card{position:fixed;z-index:1250;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88vw,400px);
+    background:rgba(38,40,92,.78);border:2px solid rgba(255,255,255,.45);border-radius:18px;color:#fff;
+    padding:20px 22px 18px;text-align:center;backdrop-filter:blur(3px);box-shadow:0 10px 40px rgba(20,20,60,.5);
+    text-shadow:0 2px 0 rgba(60,60,120,.55);}
+  .card h1{margin:0 0 4px;font-size:34px;font-weight:900;letter-spacing:.5px;}
+  .card h2{margin:0 0 6px;font-size:26px;font-weight:900;}
+  .card p{margin:6px 0;font-size:14px;font-weight:700;line-height:1.45;opacity:.95;}
+  .card .big{font-size:21px;font-weight:900;color:#ffe9a8;}
+  .card .row{display:flex;justify-content:space-between;font-size:14px;font-weight:800;padding:2px 4px;}
+  .card .row span:last-child{color:#ffe9a8;}
+  .cardBtn{pointer-events:auto;margin-top:12px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;
+    color:#fff;font-family:inherit;font-size:17px;font-weight:800;letter-spacing:.4px;border-radius:999px;
+    padding:11px 26px;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);}
+  .cardBtn.alt{background:linear-gradient(180deg,#3c78d8,#2a56a0);border-color:#bcd8ff;box-shadow:0 3px 14px rgba(10,30,90,.45);margin-left:8px;}
+  .hidden{display:none !important;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="hudTop">
+  <div class="chip"><small id="hudLeftLbl">TIME</small><span id="hudLeft">0:00.0</span></div>
+  <div class="chip" style="text-align:right"><small>GATES</small><span id="hudGates">0/30</span></div>
+</div>
+<div class="hud" id="hudMeter">
+  <div id="meterLabel">SPEED 0 km/h</div>
+  <div id="meterBarWrap"><div id="meterBar"></div></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="hint">stick carves — thread the gates! A tucks, B hockey-stops</div>
+<div class="card" id="titleCard">
+  <h1>⛷️ SKI IT!</h1>
+  <p>One mountain, thirty gates, no lift back up.<br>Carve edge to edge to build <b>FLOW</b>,<br>thread every gate — a miss costs <b>+3 s</b>.</p>
+  <p>🎿 rhythm carving = speed · rollers = air<br>stick the landing straight or yard-sale</p>
+  <p><b>Stick / ◀ ▶</b> carve &nbsp;·&nbsp; <b>A</b> tuck &nbsp;·&nbsp; <b>B</b> hockey stop</p>
+  <button class="cardBtn" id="courseBtn">⏱ COURSE</button><button class="cardBtn alt" id="endlessBtn">♾ ENDLESS</button>
+</div>
+<div class="card hidden" id="endCard">
+  <h2 id="endTitle">🏁 FINISH!</h2>
+  <p id="endWhy"></p>
+  <div id="endRows"></div>
+  <p class="big" id="endBig">0:00.0</p>
+  <p id="endBest" style="font-size:12px;opacity:.85"></p>
+  <button class="cardBtn" id="againBtn">SKI AGAIN</button><button class="cardBtn alt" id="menuBtn">MENU</button>
+</div>
+<button id="musicBtn" data-snowmusic-ui onclick="SnowMusic.toggle()" aria-label="toggle music" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 64px);left:50%;transform:translateX(-50%);z-index:1300;padding:10px 20px;border-radius:999px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;font-size:16px;font-weight:800;letter-spacing:.4px;color:#fff;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);">🎵 MUSIC: OFF</button>
+
+<script src="music.js"></script>
+<script>SnowMusic.attach();</script>
+<script>
+  // keep the music button's label honest: it polls the real playing state,
+  // so auto-start on first tap anywhere flips it to ON without a button tap.
+  (function(){
+    var btn = document.getElementById('musicBtn');
+    function sync(){
+      var on = !!(window.SnowMusic && SnowMusic.isPlaying());
+      btn.textContent = on ? '🔊 MUSIC: ON' : '🎵 MUSIC: OFF';
+      btn.classList.toggle('playing', on);
+    }
+    btn.addEventListener('click', function(){ setTimeout(sync, 80); });
+    setInterval(sync, 600); sync();
+  })();
+</script>
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ---------- guards: no double-tap zoom / gestures ----------
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive:false });
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
+
+// ---------- canvas: low internal resolution, chunky pixels ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const buf = document.createElement('canvas');
+const b = buf.getContext('2d');
+let VW = 0, VH = 0;           // screen css px
+let BW = 0, BH = 0;           // internal pixel buffer
+function resize(){
+  VW = innerWidth; VH = innerHeight;
+  cv.width = VW; cv.height = VH;
+  const scale = Math.max(2, Math.round(VW / 150));   // ~150 internal px across a phone
+  BW = Math.ceil(VW / scale); BH = Math.ceil(VH / scale);
+  buf.width = BW; buf.height = BH;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- utils ----------
+const clamp = (v,a,c) => v<a?a:(v>c?c:v);
+const lerp = (a,c,t) => a+(c-a)*t;
+function mulberry32(seed){ let t = seed>>>0; return function(){ t+=0x6D2B79F5; let r=Math.imul(t^t>>>15,1|t); r^=r+Math.imul(r^r>>>7,61|r); return ((r^r>>>14)>>>0)/4294967296; }; }
+let runSeed = (Date.now() % 100000) + 7;
+let rng = mulberry32(runSeed);
+function fmtTime(s){
+  if (s == null || !isFinite(s)) return '—';
+  const m = Math.floor(s/60), ss = s - m*60;
+  return m + ':' + (ss < 10 ? '0' : '') + ss.toFixed(1);
+}
+
+// ---------- palette (lavender-blue dusk, from the reference) ----------
+const PAL = {
+  snowA:'#c3c6e8', snowB:'#b7bbdf', snowC:'#cfd2ef', drift:'#d8dbf4',
+  shadow:'rgba(96,102,166,0.42)', track:'rgba(146,152,205,0.55)',
+  pineDark:'#3d4a63', pineMid:'#55688a', pineSnow:'#e8ecff', trunk:'#4a3b47',
+  bare:'#5d4a56', rock:'#8d90b8', rockHi:'#c9cdea',
+  lampGlow:'rgba(255,196,92,', charCoat:'#d84f4f', charHat:'#e8762c',
+  gateRed:'#e8402e', gateBlue:'#2e6ce8', net:'#e8762c'
+};
+
+// ---------- sprites (procedural, drawn once) ----------
+function mkSprite(w,h,fn){ const c=document.createElement('canvas'); c.width=w; c.height=h; fn(c.getContext('2d'),w,h); return c; }
+function silhouette(src, color){
+  const c = document.createElement('canvas'); c.width=src.width; c.height=src.height;
+  const g = c.getContext('2d'); g.drawImage(src,0,0); g.globalCompositeOperation='source-in'; g.fillStyle=color; g.fillRect(0,0,c.width,c.height);
+  return c;
+}
+function pineSprite(s, snowy){
+  return mkSprite(24*s, 30*s, (g) => {
+    const R = mulberry32(s*77+ (snowy?5:9));
+    g.fillStyle = PAL.trunk; g.fillRect(11*s, 26*s, 2*s, 4*s);
+    for (let tier=0; tier<5; tier++){
+      const ty = 26*s - tier*5*s, wdt = (11 - tier*1.7)*s;
+      g.fillStyle = tier%2 ? PAL.pineMid : PAL.pineDark;
+      g.beginPath(); g.moveTo(12*s-wdt/2, ty); g.lineTo(12*s+wdt/2, ty); g.lineTo(12*s, ty-6.5*s); g.closePath(); g.fill();
+      if (snowy){ g.fillStyle = PAL.pineSnow; const n = 3+(R()*4|0);
+        for (let i=0;i<n;i++){ const px = 12*s + (R()-0.5)*wdt*0.8, py = ty - R()*3*s; g.fillRect(px, py, (1.6+R()*2)*s, 1.1*s); } }
+    }
+    g.fillStyle = PAL.pineSnow; g.fillRect(11*s, 0, 2*s, 2.4*s);
+  });
+}
+const SPR = {
+  pineS: [pineSprite(1,true), pineSprite(1,true)], pineM: [pineSprite(2,true), pineSprite(2,true)],
+  pineL: [pineSprite(3,true), pineSprite(3,false)],
+  rock: mkSprite(14,10,(g)=>{ g.fillStyle=PAL.rock; g.beginPath(); g.moveTo(1,9); g.lineTo(3,3); g.lineTo(8,1); g.lineTo(13,4); g.lineTo(13,9); g.closePath(); g.fill(); g.fillStyle=PAL.rockHi; g.beginPath(); g.moveTo(3,3); g.lineTo(8,1); g.lineTo(10,4); g.lineTo(5,5); g.closePath(); g.fill(); g.fillStyle=PAL.pineSnow; g.fillRect(4,1.6,6,1.6); })
+};
+const SHADOWSPR = {};
+for (const k of ['pineS','pineM','pineL']) SHADOWSPR[k] = SPR[k].map(s => silhouette(s, PAL.shadow));
+const SHDX = -1.05, SHDY = 2.3;
+function longShadow(sx, sy, hgtM, radM, ppm, alpha){
+  const ox = SHDX*hgtM*ppm, oy = SHDY*hgtM*ppm, len = Math.hypot(ox, oy);
+  b.save(); b.globalAlpha = alpha; b.fillStyle = PAL.shadow;
+  b.beginPath(); b.ellipse(sx + ox/2, sy + oy/2, len/2 + radM*ppm*0.8, Math.max(1.1, radM*ppm*0.55), Math.atan2(oy, ox), 0, 7); b.fill(); b.restore();
+}
+// ---------- ground tile (dithered snow) ----------
+const tile = mkSprite(128,128,(g)=>{
+  g.fillStyle = PAL.snowA; g.fillRect(0,0,128,128);
+  const R = mulberry32(42);
+  for (let i=0;i<2600;i++){ g.fillStyle = R()<0.5?PAL.snowB:PAL.snowC; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+  for (let i=0;i<46;i++){ g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+});
+
+// ---------- audio (procedural WebAudio, ASMR snow — same kitchen as Big Snowman) ----------
+const AU = { ctx: null, master: null, windGain: null, ready: false };
+function audioInit(){
+  if (AU.ready) return;
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    const c = AU.ctx = new C();
+    AU.master = c.createGain(); AU.master.gain.value = 0.9; AU.master.connect(c.destination);
+    const sb = c.createBuffer(1, 1, 22050), ss = c.createBufferSource(); ss.buffer = sb; ss.connect(c.destination); ss.start(0);
+    const len = 2 * c.sampleRate, nbuf = c.createBuffer(1, len, c.sampleRate), nd = nbuf.getChannelData(0);
+    let last = 0; for (let i=0;i<len;i++){ const w = Math.random()*2-1; last = (last + 0.02*w)/1.02; nd[i] = last*3.2; }
+    const wind = c.createBufferSource(); wind.buffer = nbuf; wind.loop = true;
+    const wf = c.createBiquadFilter(); wf.type='lowpass'; wf.frequency.value = 420;
+    AU.windGain = c.createGain(); AU.windGain.gain.value = 0.04;
+    wind.connect(wf); wf.connect(AU.windGain); AU.windGain.connect(AU.master); wind.start();
+    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.07; lg.gain.value = 0.02;
+    lfo.connect(lg); lg.connect(AU.windGain.gain); lfo.start();
+    AU.noiseBuf = nbuf; AU.ready = true;
+  } catch(e) { /* audio is garnish */ }
+}
+addEventListener('pointerdown', () => { audioInit(); if (AU.ctx && AU.ctx.state === 'suspended') AU.ctx.resume(); }, { passive:true });
+function tone(freq, t0, dur, type, vol, slideTo){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime + t0;
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type||'sine'; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t+dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol||0.16, t+0.015);
+  g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t+dur+0.05);
+}
+function spraySnd(hard){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime;
+  const src = c.createBufferSource(); src.buffer = AU.noiseBuf; src.playbackRate.value = 1.1 + Math.random()*0.3;
+  const f = c.createBiquadFilter(); f.type='bandpass'; f.Q.value = 0.8; f.frequency.value = hard ? 850 : 1500;
+  const g = c.createGain(); g.gain.setValueAtTime(hard ? 0.22 : 0.09, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + (hard ? 0.25 : 0.11));
+  src.connect(f); f.connect(g); g.connect(AU.master); src.start(t, Math.random()*1.5, 0.3);
+}
+const gateSnd = (streak) => { const base = 660 + Math.min(streak,10)*40; tone(base, 0, 0.22, 'triangle', 0.17); tone(base*1.5, 0.05, 0.3, 'sine', 0.13); };
+const missSnd = () => { tone(196, 0, 0.3, 'square', 0.10, 130); };
+const splitSnd = () => { tone(880, 0, 0.15, 'sine', 0.14); tone(1174.7, 0.09, 0.3, 'sine', 0.12); };
+const launchSnd = () => { tone(280, 0, 0.42, 'sine', 0.13, 920); };
+const landSnd = (clean) => { tone(clean?210:150, 0, 0.15, 'sine', 0.15, 70); spraySnd(true); };
+const crashSnd = () => { tone(140, 0, 0.4, 'sawtooth', 0.12, 45); spraySnd(true); tone(90, 0.08, 0.3, 'square', 0.08, 40); };
+const fanfareSnd = () => { [523.25, 659.25, 783.99, 1046.5].forEach((f,i)=> tone(f, i*0.11, 0.55, 'triangle', 0.15)); tone(1318.5, 0.48, 0.9, 'sine', 0.12); };
+
+// ---------- input: gptouch stick + A tuck / B hockey-stop + keyboard ----------
+const tc = new TouchController({ buttons: [ { id:'b', label:'B' }, { id:'a', label:'A' } ], zIndex: 1100 });
+const keys = {};
+addEventListener('keydown', e => { keys[e.key.toLowerCase()] = true; if (e.key.startsWith('Arrow')) e.preventDefault(); });
+addEventListener('keyup',   e => { keys[e.key.toLowerCase()] = false; });
+function readInput(){
+  let x = 0, tuck = false, stop = false;
+  const ti = tc.getInput();
+  if (ti) { x += ti.x; tuck = !!ti.a; stop = !!ti.b; }
+  if (keys['a'] || keys['arrowleft']) x -= 1;
+  if (keys['d'] || keys['arrowright']) x += 1;
+  if (keys['w'] || keys['arrowup'] || keys[' ']) tuck = true;
+  if (keys['s'] || keys['arrowdown'] || keys['shift']) stop = true;
+  return { x: clamp(x, -1, 1), tuck, stop };
+}
+
+// ---------- course / game state ----------
+const COURSE_HALF = 13;             // groomed course half-width (m); beyond = deep snow + nets
+const VIEW_W = 28;                  // metres across the screen
+const GATE_W = 3.8;                 // gate opening (m)
+const N_GATES = 30;                 // course mode gate count
+const MISS_PENALTY = 3.0;           // seconds per missed gate (course mode)
+const MEDALS = [ { name:'🥇 GOLD', max: 74 }, { name:'🥈 SILVER', max: 90 }, { name:'🥉 BRONZE', max: 110 } ];
+const COATS = ['#2e9e7b','#e8a13c','#7a5fd0','#3c78d8','#e56ba0','#29b6e8'];
+
+const game = {
+  state: 'title',                   // title | run | over
+  mode: 'course',                   // course | endless
+  t: 0, dist: 0, clock: 0,          // clock = race time incl. penalties (course)
+  score: 0, clean: 0, missed: 0, streak: 0, bestStreak: 0,
+  penalties: 0, splits: [],         // splits: [{gate, time}]
+  finishD: 0, medal: ''
+};
+const skier = {
+  x: 0, th: 0, v: 0,                // lateral m, heading rad (0 = straight down), speed m/s
+  flow: 0, edge: 0, edgeT: 0,       // rhythm-carve flow 0..1, current edge sign, time on edge
+  air: 0, airT: 0, airTotal: 0,     // airborne height, timers
+  wobble: 0, crashT: 0, sprayAcc: 0, carveAcc: 0
+};
+let gates = [];        // {d, x, i, done, clean}
+let solids = [];       // {d, x, type, var, r, hitR, passed, nearMissed}
+let rollers = [];      // {d}
+let slowpokes = [];    // {d, x, v, coat, phase, passed}
+let parts = [], popups = [], trail = [];   // trail: {d, x, th}
+let genD = 0;          // generation frontier (distance)
+let driftSeed = [];
+for (let i=0;i<70;i++) driftSeed.push({ x:(mulberry32(i*3+1)()-0.5)*34, m: i*7.3, rx:2+((i*37)%40)/10, ry:0.8+((i*53)%20)/14, a:0.05+((i*29)%8)/100 });
+function popup(x, d, text, col, big){ popups.push({ x, d, text, col: col||'#fff', t: 0, big: !!big }); }
+function burst(x, d, n, col, spd){
+  for (let i=0;i<n;i++){ const a = rng()*Math.PI*2, s = (0.4+rng()*0.6)*(spd||2.4);
+    parts.push({ x, d, vx: Math.cos(a)*s, vy: Math.sin(a)*s - 0.8, life: 0.7+rng()*0.5, col: col||'#ffffff', r: 0.05+rng()*0.09 }); }
+}
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(text, ms){
+  toastEl.textContent = text; toastEl.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=> toastEl.style.opacity = 0, ms||1400);
+}
+
+// ---------- course generation ----------
+function gateXWalk(prev, diff){
+  const step = (rng()*2-1) * lerp(6.5, 9.5, diff);
+  return clamp(prev + step, -8.6, 8.6);
+}
+function genGate(d, i, diff){
+  const prev = gates.length ? gates[gates.length-1].x : 0;
+  gates.push({ d, x: gateXWalk(prev, diff), i, done: false, clean: false });
+}
+function genSolids(d0, d1, diff){
+  // scatter pines/rocks in a distance band, kept clear of gate openings + start
+  const n = Math.round((d1-d0)/36 * lerp(5, 8, diff));
+  for (let k=0;k<n;k++){
+    const d = d0 + rng()*(d1-d0);
+    if (d < 46) continue;
+    let x = 0, ok = false;
+    for (let t=0;t<16 && !ok;t++){
+      x = (rng()*2-1) * (COURSE_HALF - 0.9);
+      ok = true;
+      for (const gt of gates){ if (Math.abs(gt.d - d) < 7 && Math.abs(x - gt.x) < GATE_W/2 + 2.6) { ok = false; break; } }
+      if (ok) for (const s of solids){ if (Math.abs(s.d - d) < 2.6 && Math.abs(s.x - x) < 2.4) { ok = false; break; } }
+    }
+    if (!ok) continue;
+    const roll = rng();
+    const type = roll < 0.62 ? (rng()<0.5?'pineS':(rng()<0.6?'pineM':'pineL')) : 'rock';
+    const def = { pineS:{r:0.55}, pineM:{r:0.8}, pineL:{r:1.05}, rock:{r:0.65} }[type];
+    solids.push({ d, x, type, var:(rng()*3)|0, r: def.r, passed: false, nearMissed: false });
+  }
+  // rollers: a lift-off band every ~90-150 m
+  if (rng() < 0.75) rollers.push({ d: d0 + (d1-d0)*(0.3 + rng()*0.5) });
+  // slow skiers pottering down the course
+  const ns = rng() < lerp(0.35, 0.7, diff) ? 1 : 0;
+  for (let k=0;k<ns;k++){
+    const d = d0 + rng()*(d1-d0);
+    if (d < 60) continue;
+    slowpokes.push({ d, x: (rng()*2-1)*8, v: 6.5 + rng()*2, coat: COATS[(rng()*COATS.length)|0], phase: rng()*7, passed: false });
+  }
+}
+function buildWorld(){
+  gates = []; solids = []; rollers = []; slowpokes = []; parts = []; popups = []; trail = [];
+  if (game.mode === 'course'){
+    let d = 70;
+    for (let i=0;i<N_GATES;i++){ genGate(d, i, i/N_GATES); d += 35 + rng()*4; }
+    game.finishD = d + 42;
+    for (let bd = 0; bd < game.finishD; bd += 36) genSolids(bd, Math.min(bd + 36, game.finishD), 0.5);
+    genD = game.finishD;
+  } else {
+    let d = 70;
+    for (let i=0;i<8;i++){ genGate(d, i, 0.15); d += 36; }
+    for (let bd = 0; bd < d; bd += 36) genSolids(bd, Math.min(bd + 36, d), 0.15);
+    genD = d;
+  }
+}
+function genMore(){
+  // endless: keep ~300 m of world ahead of the skier
+  while (genD < game.dist + 300){
+    const diff = clamp(game.dist / 2200, 0, 1);
+    const lastGate = gates[gates.length-1];
+    const d = lastGate.d + 34 + rng()*5;
+    genGate(d, lastGate.i + 1, diff);
+    genSolids(genD, d, diff);
+    genD = d;
+  }
+}
+function resetRun(mode){
+  runSeed = (Date.now() % 100000) + 7;
+  rng = mulberry32(runSeed);
+  game.mode = mode; game.state = 'run';
+  game.dist = 0; game.clock = 0; game.score = 0;
+  game.clean = 0; game.missed = 0; game.streak = 0; game.bestStreak = 0;
+  game.penalties = 0; game.splits = []; game.medal = '';
+  skier.x = 0; skier.th = 0; skier.v = 9;
+  skier.flow = 0; skier.edge = 0; skier.edgeT = 0;
+  skier.air = 0; skier.airT = 0; skier.airTotal = 0;
+  skier.wobble = 0; skier.crashT = 0; skier.sprayAcc = 0; skier.carveAcc = 0;
+  buildWorld();
+  document.getElementById('titleCard').classList.add('hidden');
+  document.getElementById('endCard').classList.add('hidden');
+  document.getElementById('hudLeftLbl').textContent = mode === 'course' ? 'TIME' : 'SCORE';
+  toast(mode === 'course' ? '⏱ COURSE — 30 GATES!' : '♾ ENDLESS — HOW CLEAN?', 1300);
+}
+
+// ---------- update ----------
+function crash(why){
+  crashSnd();
+  burst(skier.x, game.dist, 22, '#ffffff', 3);
+  skier.flow = 0; skier.streak = 0;
+  if (game.mode === 'endless'){ endRun('💥 YARD SALE!', why); return; }
+  skier.crashT = 1.3; skier.v = 2.5;
+  popup(skier.x, game.dist + 1, '💥 YARD SALE!', '#ffb3a8', true);
+}
+function endRun(title, why){
+  game.state = 'over';
+  const ec = document.getElementById('endCard');
+  document.getElementById('endTitle').textContent = title;
+  document.getElementById('endWhy').textContent = why || '';
+  const rows = document.getElementById('endRows');
+  const big = document.getElementById('endBig'), best = document.getElementById('endBest');
+  if (game.mode === 'course'){
+    let html = '';
+    html += '<div class="row"><span>CLEAN GATES</span><span>' + game.clean + '/' + N_GATES + '</span></div>';
+    html += '<div class="row"><span>MISSED</span><span>' + game.missed + ' (+' + (game.penalties).toFixed(0) + ' s)</span></div>';
+    html += '<div class="row"><span>BEST STREAK</span><span>🔥 x' + game.bestStreak + '</span></div>';
+    for (const s of game.splits) html += '<div class="row"><span>SPLIT · GATE ' + s.gate + '</span><span>' + fmtTime(s.time) + '</span></div>';
+    html += '<div class="row"><span>SCORE</span><span>' + Math.floor(game.score) + '</span></div>';
+    rows.innerHTML = html;
+    big.textContent = game.medal + '  ' + fmtTime(game.clock);
+    let prev = null;
+    try { prev = JSON.parse(localStorage.getItem('skiit_best_course') || 'null'); } catch(e) {}
+    if (!prev || game.clock < prev){ try { localStorage.setItem('skiit_best_course', JSON.stringify(game.clock)); } catch(e) {}
+      best.textContent = '🏆 NEW BEST TIME!'; }
+    else best.textContent = 'BEST ' + fmtTime(prev);
+  } else {
+    rows.innerHTML =
+      '<div class="row"><span>DISTANCE</span><span>' + Math.round(game.dist) + ' m</span></div>' +
+      '<div class="row"><span>CLEAN GATES</span><span>' + game.clean + '</span></div>' +
+      '<div class="row"><span>MISSED</span><span>' + game.missed + '</span></div>' +
+      '<div class="row"><span>BEST STREAK</span><span>🔥 x' + game.bestStreak + '</span></div>';
+    big.textContent = 'SCORE ' + Math.floor(game.score);
+    let prev = null;
+    try { prev = JSON.parse(localStorage.getItem('skiit_best_endless') || 'null'); } catch(e) {}
+    if (!prev || game.score > prev){ try { localStorage.setItem('skiit_best_endless', JSON.stringify(Math.floor(game.score))); } catch(e) {}
+      best.textContent = '🏆 NEW BEST SCORE!'; }
+    else best.textContent = 'BEST ' + prev;
+  }
+  ec.classList.remove('hidden');
+}
+function update(dt){
+  game.t += dt;
+  if (game.state === 'title'){ game.dist += dt * 3.2; skier.x = Math.sin(game.t*0.55)*3.6; skier.th = Math.cos(game.t*0.55)*0.4; return; }
+  if (game.state !== 'run') return;
+  const inp = readInputCache;
+  const S = skier;
+  if (game.mode === 'course') game.clock += dt;
+
+  // ----- crash tumble: controls dead, speed bleeds, clock keeps running -----
+  if (S.crashT > 0){
+    S.crashT -= dt; S.v = Math.max(1.5, S.v - 8*dt);
+    game.dist += Math.cos(S.th) * S.v * dt;
+    S.x += Math.sin(S.th) * S.v * dt;
+    if (S.crashT <= 0){ S.th = 0; S.v = 7; }
+    postMove(dt); return;
+  }
+
+  // ----- carve: stick sets the edge; heading follows -----
+  const airborne = S.airT > 0;
+  const mush = S.wobble > 0 ? 0.45 : 1;
+  let turnRate = 2.7 * mush * (inp.tuck ? 0.55 : 1) * (airborne ? 0.45 : 1);
+  if (Math.abs(inp.x) > 0.86 && Math.abs(S.th) > 0.3 && !airborne) turnRate *= 1.3;   // skid snaps the skis round
+  S.th = clamp(S.th + inp.x * turnRate * dt, -1.15, 1.15);
+  if (inp.stop) S.th = lerp(S.th, 0, 1 - Math.exp(-7*dt));
+
+  // ----- rhythm: flipping edge-to-edge with commitment builds FLOW -----
+  const edge = Math.abs(inp.x) > 0.35 ? Math.sign(inp.x) : 0;
+  if (edge !== 0){
+    if (S.edge !== 0 && edge !== S.edge && S.edgeT > 0.22 && Math.abs(S.th) > 0.14 && !airborne){
+      S.flow = clamp(S.flow + 0.17, 0, 1);
+      game.score += 10;
+      if (S.flow > 0.55 && (Math.round(S.flow*20) !== Math.round((S.flow-0.17)*20))) popup(S.x, game.dist + 1.2, '🎶 FLOW ' + Math.round(S.flow*100) + '%', '#ffe9a8');
+    }
+    if (edge !== S.edge){ S.edge = edge; S.edgeT = 0; } else S.edgeT += dt;
+  } else { S.edgeT = 0; }
+  S.flow = Math.max(0, S.flow - dt*0.028);
+
+  // ----- speed: gravity to a carve-dependent top speed -----
+  const inDeep = Math.abs(S.x) > COURSE_HALF;
+  let vTop = (inp.tuck ? 31 : 24.5) * (1 - 0.52*Math.sin(S.th)*Math.sin(S.th)) * (1 + 0.10*S.flow);
+  if (inDeep) vTop *= 0.45;
+  if (!airborne){
+    const dv = vTop - S.v;
+    S.v += clamp(dv, -2.5, 2.5) * (dv > 0 ? 2.2 : 3.0) * dt;
+    if (Math.abs(inp.x) > 0.86 && Math.abs(S.th) > 0.3) { S.v -= 4.5*dt; if (Math.random()<0.5) spraySnd(false); }  // skid scrub
+    if (inp.stop){ S.v -= 26*dt; }
+    S.v = clamp(S.v, 0, 40);
+  }
+  if (AU.windGain) AU.windGain.gain.value = 0.03 + clamp(S.v/31, 0, 1) * 0.075;
+
+  // ----- move -----
+  const prevD = game.dist;
+  game.dist += Math.cos(S.th) * S.v * dt;
+  S.x += Math.sin(S.th) * S.v * dt;
+  if (S.x < -COURSE_HALF - 3.5) S.x = -COURSE_HALF - 3.5;
+  if (S.x >  COURSE_HALF + 3.5) S.x =  COURSE_HALF + 3.5;
+  if (game.mode === 'endless') game.score += (game.dist - prevD) * 1.0;
+
+  // ----- rollers: catch air -----
+  if (!airborne){
+    for (const r of rollers){
+      if (prevD < r.d && game.dist >= r.d && S.v > 12.5){
+        S.airTotal = clamp((S.v - 11) / 20, 0.3, 1.05);
+        S.airT = S.airTotal; S.air = 0;
+        launchSnd();
+        break;
+      }
+    }
+  } else {
+    S.airT -= dt;
+    const ph = 1 - S.airT / S.airTotal;                    // 0..1 flight phase
+    S.air = Math.sin(ph * Math.PI) * (0.5 + S.airTotal * 0.9);
+    if (S.airT <= 0){
+      S.air = 0;
+      const ath = Math.abs(S.th);
+      if (ath < 0.28){ game.score += 40 + Math.round(S.airTotal*60); popup(S.x, game.dist + 1, S.airTotal > 0.6 ? '🕊 STOMPED IT!' : 'LANDED!', '#cfe8ff'); landSnd(true); }
+      else if (ath < 0.55){ S.wobble = 0.7; popup(S.x, game.dist + 1, 'WOBBLY!', '#ffe9a8'); landSnd(false); burst(S.x, game.dist, 10, '#ffffff', 2); }
+      else { crash('You landed sideways off a roller.'); postMove(dt); return; }
+    }
+  }
+  if (S.wobble > 0) S.wobble -= dt;
+
+  postMove(dt);
+
+  // ----- spray + carve tracks -----
+  const carving = !airborne && (Math.abs(inp.x) > 0.3 || inp.stop) && S.v > 3;
+  if (carving){
+    S.sprayAcc += dt * (inp.stop ? 60 : 22 + Math.abs(S.th)*22);
+    while (S.sprayAcc > 1){
+      S.sprayAcc -= 1;
+      const side = inp.x !== 0 ? -Math.sign(inp.x) : (rng()<0.5?-1:1);
+      parts.push({ x: S.x + side*0.3, d: game.dist - 0.4, vx: side*(0.8+rng()*1.4), vy: -(0.5+rng()*0.9),
+        life: 0.4+rng()*0.3, col: '#eef1ff', r: 0.05+rng()*0.06 });
+    }
+    S.carveAcc += dt;
+    if (S.carveAcc > 0.14){ S.carveAcc = 0; spraySnd(Math.abs(inp.x) > 0.86 || inp.stop); }
+  }
+  if (!airborne && S.v > 2){
+    const last = trail[trail.length-1];
+    if (!last || game.dist - last.d > 0.45) trail.push({ d: game.dist, x: S.x, th: S.th });
+    if (trail.length > 700) trail.splice(0, trail.length - 700);
+  }
+
+  // ----- gates -----
+  for (const gt of gates){
+    if (gt.done || gt.d > game.dist) continue;
+    if (gt.d <= game.dist){
+      gt.done = true;
+      if (game.mode === 'course' && (gt.i+1) % 10 === 0 && gt.i+1 < N_GATES){
+        game.splits.push({ gate: gt.i+1, time: game.clock });
+        splitSnd(); toast('⏱ SPLIT · GATE ' + (gt.i+1) + ' — ' + fmtTime(game.clock), 1500);
+      }
+      if (Math.abs(S.x - gt.x) <= GATE_W/2){
+        gt.clean = true; game.clean++; game.streak++;
+        game.bestStreak = Math.max(game.bestStreak, game.streak);
+        game.score += 100 + game.streak*10;
+        gateSnd(game.streak);
+        popup(gt.x, gt.d + 1, game.streak >= 3 ? '🔥 CLEAN x' + game.streak : 'CLEAN!', '#b8ffc9');
+      } else {
+        game.missed++; game.streak = 0; S.flow = 0;
+        missSnd();
+        if (game.mode === 'course'){ game.clock += MISS_PENALTY; game.penalties += MISS_PENALTY; }
+        popup(gt.x, gt.d + 1, game.mode === 'course' ? 'MISSED +3s' : 'MISSED!', '#ffb3a8', true);
+        burst(gt.x, gt.d, 8, '#ffb3a8', 1.6);
+      }
+    }
+  }
+
+  // ----- finish (course) -----
+  if (game.mode === 'course' && game.dist >= game.finishD){
+    game.splits.push({ gate: N_GATES, time: game.clock });
+    game.medal = '🏁 FINISHER';
+    for (const m of MEDALS){ if (game.clock <= m.max){ game.medal = m.name; break; } }
+    game.score += Math.max(0, Math.round((130 - game.clock) * 12));
+    fanfareSnd();
+    endRun('🏁 FINISH!', 'You threaded ' + game.clean + ' of ' + N_GATES + ' gates.');
+    return;
+  }
+  if (game.mode === 'endless') genMore();
+}
+function postMove(dt){
+  // slow skiers descend at their own pace and weave
+  for (const p of slowpokes){
+    p.d += p.v * dt;
+    p.x += Math.sin(game.t*0.9 + p.phase) * 0.55 * dt;
+  }
+  // collisions (not while airborne — you fly OVER trouble)
+  if (skier.airT <= 0 && skier.crashT <= 0){
+    for (const o of solids){
+      if (o.passed) continue;
+      if (Math.abs(o.d - game.dist) < 0.55 && Math.abs(o.x - skier.x) < o.r + 0.34){
+        crash(o.type === 'rock' ? 'You clipped a rock outcrop.' : 'You clipped a pine.');
+        return;
+      }
+      if (!o.nearMissed && o.d < game.dist && Math.abs(o.d - game.dist) < 1.4 && Math.abs(o.x - skier.x) < o.r + 0.85){
+        o.nearMissed = true; game.score += 20; popup(skier.x, game.dist + 1, 'CLOSE! +20', '#ffe9a8');
+      }
+      if (o.d < game.dist - 2) o.passed = true;
+    }
+    for (const p of slowpokes){
+      if (Math.abs(p.d - game.dist) < 0.6 && Math.abs(p.x - skier.x) < 0.62){
+        crash('You piled into a slow skier.');
+        return;
+      }
+    }
+  }
+  // prune what's far behind
+  if (solids.length > 400) solids = solids.filter(o => o.d > game.dist - 30);
+  if (slowpokes.length > 60) slowpokes = slowpokes.filter(p => p.d > game.dist - 30);
+  if (rollers.length > 80) rollers = rollers.filter(r => r.d > game.dist - 30);
+  // particles / popups
+  for (let i=parts.length-1;i>=0;i--){ const p = parts[i]; p.life -= dt; if (p.life<=0){ parts.splice(i,1); continue; } p.x += p.vx*dt; p.d += p.vy*dt; }
+  for (let i=popups.length-1;i>=0;i--){ const p = popups[i]; p.t += dt; p.d += dt*0.7; if (p.t > 1.6) popups.splice(i,1); }
+}
+
+// ---------- rendering ----------
+const flakes = [];
+for (let i=0;i<90;i++) flakes.push({ x: Math.random(), y: Math.random(), s: 0.3+Math.random()*0.8, o: Math.random()*7 });
+function drawSkierFig(sx, sy, ppm, o){
+  // o: {th, lean, coat, hat, tuck, scale}
+  const sc = o.scale || 1, s = ppm * sc;
+  const hx = Math.sin(o.th), hy = -Math.cos(o.th);            // ski direction on screen
+  const px = Math.cos(o.th), py = Math.sin(o.th);             // screen perpendicular
+  b.strokeStyle = '#2c3550'; b.lineCap = 'round';
+  for (const sgn of [-1, 1]){
+    const ox = px * 0.17 * s * sgn, oy = py * 0.17 * s * sgn;
+    b.lineWidth = Math.max(1.2, s*0.09);
+    b.beginPath();
+    b.moveTo(sx + ox - hx*s*0.62, sy + oy - hy*s*0.62);
+    b.lineTo(sx + ox + hx*s*0.55, sy + oy + hy*s*0.55);
+    b.stroke();
+    b.strokeStyle = '#e8402e';                                // ski tip accent
+    b.lineWidth = Math.max(1, s*0.07);
+    b.beginPath(); b.moveTo(sx + ox + hx*s*0.40, sy + oy + hy*s*0.40); b.lineTo(sx + ox + hx*s*0.58, sy + oy + hy*s*0.58); b.stroke();
+    b.strokeStyle = '#2c3550';
+  }
+  // body, leaning into the carve
+  b.save(); b.translate(sx, sy); b.rotate(o.lean * 0.45);
+  const crouch = o.tuck ? 0.72 : 1;
+  b.fillStyle = '#3c3f66'; b.fillRect(-s*0.15, -s*0.30*crouch, s*0.12, s*0.26); b.fillRect(s*0.04, -s*0.30*crouch, s*0.12, s*0.26); // legs
+  b.fillStyle = o.coat; b.fillRect(-s*0.23, -s*0.74*crouch, s*0.46, s*0.48);                                                     // coat
+  b.strokeStyle = o.coat; b.lineWidth = Math.max(1, s*0.08);                                                                     // poles
+  b.beginPath(); b.moveTo(-s*0.2, -s*0.5*crouch); b.lineTo(-s*0.34, -s*0.05); b.stroke();
+  b.beginPath(); b.moveTo( s*0.2, -s*0.5*crouch); b.lineTo( s*0.34, -s*0.05); b.stroke();
+  b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -s*0.88*crouch, s*0.15, 0, 7); b.fill();                                       // head
+  b.fillStyle = o.hat; b.fillRect(-s*0.16, -s*1.07*crouch, s*0.32, s*0.13);                                                      // hat
+  b.fillStyle = '#fff'; b.beginPath(); b.arc(0, -s*1.10*crouch, s*0.055, 0, 7); b.fill();                                         // bobble
+  b.restore();
+}
+function render(){
+  const ppm = BW / VIEW_W;
+  const PY = BH * 0.70;                                       // player screen line
+  const W2 = (x) => BW/2 + x*ppm;
+  const H2 = (d) => PY - (d - game.dist)*ppm;
+  const viewHd = BH / ppm;                                    // metres of course visible vertically
+  // ground
+  const pat = b.createPattern(tile, 'repeat');
+  b.save(); b.translate(0, -(((game.dist*ppm) % 128) + 128) % 128);
+  b.fillStyle = pat; b.fillRect(0, -128, BW, BH+256); b.restore();
+  // deep snow beyond the nets
+  b.fillStyle = 'rgba(120,128,196,0.35)';
+  b.fillRect(0, 0, W2(-COURSE_HALF), BH); b.fillRect(W2(COURSE_HALF), 0, BW - W2(COURSE_HALF), BH);
+  // drifts
+  for (const s of driftSeed){
+    const k = Math.round((game.dist - s.m) / 511);
+    const d = s.m + k*511;
+    if (Math.abs(d - game.dist) > viewHd*0.62) continue;
+    b.fillStyle = PAL.drift; b.globalAlpha = s.a;
+    b.beginPath(); b.ellipse(W2(s.x), H2(d), s.rx*ppm, s.ry*ppm, 0, 0, 7); b.fill();
+  }
+  b.globalAlpha = 1;
+  // carve tracks: twin lines that fade with age
+  b.strokeStyle = PAL.track; b.lineCap = 'round';
+  for (let i=1;i<trail.length;i++){
+    const p0 = trail[i-1], p1 = trail[i];
+    if (p1.d - game.dist < -26 || p1.d - game.dist > 4) continue;
+    b.globalAlpha = clamp(1 - (game.dist - p1.d)/26, 0, 1) * 0.8;
+    b.lineWidth = Math.max(1, ppm*0.09);
+    for (const sgn of [-1,1]){
+      b.beginPath();
+      b.moveTo(W2(p0.x + Math.cos(p0.th)*0.17*sgn), H2(p0.d - Math.sin(p0.th)*0.17*sgn));
+      b.lineTo(W2(p1.x + Math.cos(p1.th)*0.17*sgn), H2(p1.d - Math.sin(p1.th)*0.17*sgn));
+      b.stroke();
+    }
+  }
+  b.globalAlpha = 1;
+  // rollers: a pale hump band across the course
+  for (const r of rollers){
+    if (Math.abs(r.d - game.dist) > viewHd*0.62) continue;
+    const y = H2(r.d);
+    b.fillStyle = 'rgba(238,241,255,0.85)';
+    b.beginPath(); b.ellipse(W2(0), y, COURSE_HALF*ppm, 1.15*ppm, 0, 0, 7); b.fill();
+    b.fillStyle = 'rgba(150,158,205,0.5)';
+    b.beginPath(); b.ellipse(W2(0), y + 0.8*ppm, COURSE_HALF*ppm, 0.5*ppm, 0, 0, 7); b.fill();
+    b.fillStyle = '#fff';
+    b.beginPath(); b.ellipse(W2(0), y - 0.55*ppm, COURSE_HALF*0.7*ppm, 0.3*ppm, 0, 0, 7); b.fill();
+  }
+  // safety-net poles along both edges
+  b.fillStyle = PAL.net;
+  const netStep = 6, dStart = Math.floor((game.dist - 4)/netStep)*netStep;
+  for (let d = dStart; d < game.dist + viewHd*0.62; d += netStep){
+    for (const sgn of [-1,1]){
+      const x = W2(sgn*COURSE_HALF), y = H2(d);
+      b.fillRect(x-0.7, y - 0.8*ppm, 1.6, 0.8*ppm);
+    }
+  }
+  // finish banner (course mode)
+  if (game.mode === 'course' && Math.abs(game.finishD - game.dist) < viewHd*0.62){
+    const y = H2(game.finishD);
+    b.fillStyle = '#3a3550'; b.fillRect(W2(-COURSE_HALF)-1, y - 2.4*ppm, 2.4, 2.4*ppm); b.fillRect(W2(COURSE_HALF)-1, y - 2.4*ppm, 2.4, 2.4*ppm);
+    const cw = (COURSE_HALF*2*ppm)/8;
+    for (let i=0;i<8;i++) for (let j=0;j<2;j++){ b.fillStyle = (i+j)%2 ? '#26263e' : '#f4f6ff'; b.fillRect(W2(-COURSE_HALF) + i*cw, y - 2.4*ppm + j*cw*0.5, cw, cw*0.5); }
+  }
+  // ---- next gate: find it for the guide glow ----
+  const nextGate = gates.find(gt => !gt.done);
+  // ---- drawables sorted by distance (far first) ----
+  const drawables = [];
+  for (const gt of gates){ if (Math.abs(gt.d - game.dist) < viewHd*0.62) drawables.push({ d: gt.d, gate: gt }); }
+  for (const o of solids){ if (Math.abs(o.d - game.dist) < viewHd*0.62) drawables.push({ d: o.d, o }); }
+  for (const p of slowpokes){ if (Math.abs(p.d - game.dist) < viewHd*0.62) drawables.push({ d: p.d, p }); }
+  drawables.sort((a,c) => c.d - a.d);
+  for (const dr of drawables){
+    if (dr.gate){
+      const gt = dr.gate, y = H2(gt.d), col = gt.i % 2 === 0 ? PAL.gateRed : PAL.gateBlue;
+      if (gt === nextGate){   // guide: pale beam + bouncing chevron
+        b.fillStyle = 'rgba(255,255,255,0.20)';
+        b.fillRect(W2(gt.x - GATE_W/2), y - 1.2*ppm, GATE_W*ppm, 1.2*ppm);
+        const ay = y - 2.6*ppm + Math.sin(game.t*4)*0.3*ppm;
+        b.fillStyle = '#ffd873'; b.beginPath();
+        b.moveTo(W2(gt.x) - 4, ay); b.lineTo(W2(gt.x) + 4, ay); b.lineTo(W2(gt.x), ay + 5); b.closePath(); b.fill();
+      }
+      for (const sgn of [-1,1]){
+        const x = W2(gt.x + sgn*GATE_W/2);
+        b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y, 0.3*ppm, 0.12*ppm, 0, 0, 7); b.fill();
+        b.fillStyle = gt.done && !gt.clean ? 'rgba(120,120,140,0.7)' : col;
+        b.fillRect(x - 0.8, y - 1.15*ppm, 1.8, 1.15*ppm);
+        b.beginPath();   // little flag pointing at the opening
+        b.moveTo(x, y - 1.15*ppm); b.lineTo(x - sgn*0.62*ppm, y - 0.92*ppm); b.lineTo(x, y - 0.70*ppm); b.closePath(); b.fill();
+        b.fillStyle = PAL.pineSnow; b.fillRect(x - 1.1, y - 1.22*ppm, 2.4, 1.4);
+      }
+    } else if (dr.o){
+      const o = dr.o, x = W2(o.x), y = H2(o.d);
+      if (o.type === 'rock'){
+        const w = 1.3*ppm, spr = SPR.rock;
+        b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y, w*0.42, w*0.16, 0, 0, 7); b.fill();
+        b.drawImage(spr, x-w/2, y - w*(spr.height/spr.width)*0.72, w, w*(spr.height/spr.width));
+      } else {
+        const sprArr = SPR[o.type], spr = sprArr[o.var % sprArr.length];
+        const w = { pineS:2.2, pineM:3.6, pineL:5.2 }[o.type]*ppm, h = w * spr.height/spr.width;
+        const shArr = SHADOWSPR[o.type], sh = shArr[o.var % shArr.length];
+        b.save(); b.translate(x, y); b.transform(1, 0.30, 1.05, -2.3, 0, 0); b.globalAlpha = 0.75;
+        b.drawImage(sh, -w/2, -h, w, h); b.restore(); b.globalAlpha = 1;
+        b.drawImage(spr, x-w/2, y-h, w, h);
+      }
+    } else if (dr.p){
+      const p = dr.p, x = W2(p.x), y = H2(p.d);
+      b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y+1, 0.34*ppm, 0.13*ppm, 0, 0, 7); b.fill();
+      longShadow(x, y+1, 0.85, 0.30, ppm, 0.3);
+      drawSkierFig(x, y, ppm, { th: Math.sin(game.t*0.9 + p.phase)*0.3, lean: Math.sin(game.t*0.9 + p.phase)*0.5, coat: p.coat, hat: p.coat, tuck: false, scale: 0.92 });
+    }
+  }
+  // particles
+  for (const p of parts){ b.globalAlpha = clamp(p.life*1.6, 0, 1); b.fillStyle = p.col; b.fillRect(W2(p.x)-p.r*ppm/2, H2(p.d)-p.r*ppm/2, Math.max(1, p.r*ppm), Math.max(1, p.r*ppm)); }
+  b.globalAlpha = 1;
+  // ---- the player ----
+  {
+    const inp = readInputCache;
+    const x = W2(skier.x), gy = H2(game.dist);
+    const airLift = skier.air * ppm * 0.9;
+    b.fillStyle = PAL.shadow; b.beginPath();
+    b.ellipse(x, gy + 1, 0.34*ppm * (1 - skier.air*0.2), 0.13*ppm, 0, 0, 7); b.fill();
+    if (skier.crashT > 0){   // tumbling: skis everywhere
+      b.save(); b.translate(x, gy - 2); b.rotate(game.t * 9);
+      b.fillStyle = PAL.charCoat; b.fillRect(-4, -3, 8, 6);
+      b.fillStyle = '#2c3550'; b.fillRect(-7, -1, 14, 1.6); b.fillRect(-1, -7, 1.6, 14);
+      b.restore();
+      b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(x + 3, gy - 5, 2.2, 0, 7); b.fill();
+    } else {
+      longShadow(x, gy + 1, 0.85, 0.30, ppm, 0.35);
+      const lean = clamp(inp.x * 0.7 + skier.th * 0.35, -1, 1);
+      drawSkierFig(x, gy - airLift, ppm, { th: skier.th, lean, coat: PAL.charCoat, hat: PAL.charHat, tuck: inp.tuck, scale: 1 });
+    }
+  }
+  // falling snow sparkles
+  b.fillStyle = 'rgba(255,255,255,0.9)';
+  for (const f of flakes){
+    f.y += f.s*0.0016; f.x += Math.sin(game.t*0.7 + f.o)*0.0006 + 0.0007;
+    if (f.y > 1) { f.y = 0; f.x = Math.random(); }
+    b.globalAlpha = 0.35 + f.s*0.5;
+    b.fillRect(f.x*BW, f.y*BH, f.s > 0.75 ? 2 : 1, f.s > 0.75 ? 2 : 1);
+  }
+  b.globalAlpha = 1;
+  // popups
+  b.textAlign = 'center';
+  for (const p of popups){
+    b.globalAlpha = clamp(1.6 - p.t, 0, 1);
+    b.font = 'bold ' + (p.big ? 9 : 6) + 'px monospace';
+    b.fillStyle = '#3a3f78'; b.fillText(p.text, W2(p.x)+1, H2(p.d)+1);
+    b.fillStyle = p.col; b.fillText(p.text, W2(p.x), H2(p.d));
+  }
+  b.globalAlpha = 1;
+  // blit, chunky
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, VW, VH);
+  ctx.drawImage(buf, 0, 0, VW, VH);
+}
+
+// ---------- HUD ----------
+const hudLeft = document.getElementById('hudLeft'), hudGates = document.getElementById('hudGates');
+const meterLabel = document.getElementById('meterLabel'), meterBar = document.getElementById('meterBar');
+const hintEl = document.getElementById('hint');
+let hintShown = true, readInputCache = { x: 0, tuck: false, stop: false };
+function updateHUD(){
+  if (game.mode === 'course' && game.state !== 'title') hudLeft.textContent = fmtTime(game.clock);
+  else if (game.mode === 'endless') hudLeft.textContent = Math.floor(game.score);
+  else hudLeft.textContent = fmtTime(0);
+  const done = game.clean + game.missed;
+  hudGates.textContent = (game.mode === 'course' ? done + '/' + N_GATES : '' + game.clean) +
+    (game.streak >= 2 ? ' · 🔥x' + game.streak : '');
+  const kmh = Math.round(skier.v * 3.6);
+  meterLabel.textContent = skier.airT > 0 ? '🕊 AIRBORNE!' :
+    'SPEED ' + kmh + ' km/h' + (skier.flow > 0.5 ? ' · 🎶 FLOW ' + Math.round(skier.flow*100) + '%' : '');
+  meterBar.style.width = clamp(kmh/115*100, 0, 100) + '%';
+  meterBar.style.background = skier.flow > 0.5 ? 'linear-gradient(90deg,#ffd23e,#fff3c4)' : 'linear-gradient(90deg,#aee3ff,#fff)';
+  if (hintShown && game.t > 16){ hintShown = false; hintEl.style.opacity = 0; }
+}
+
+// ---------- main loop ----------
+let lastTs = 0;
+function frame(ts){
+  const dt = clamp((ts - lastTs)/1000 || 0.016, 0.001, 0.033);
+  lastTs = ts;
+  readInputCache = readInput();
+  update(dt); render(); updateHUD();
+  requestAnimationFrame(frame);
+}
+buildWorld();               // title backdrop: a course scrolling behind the card
+requestAnimationFrame(frame);
+
+// ---------- buttons / keys ----------
+document.getElementById('courseBtn').addEventListener('click', () => { audioInit(); resetRun('course'); });
+document.getElementById('endlessBtn').addEventListener('click', () => { audioInit(); resetRun('endless'); });
+document.getElementById('againBtn').addEventListener('click', () => { audioInit(); resetRun(game.mode); });
+document.getElementById('menuBtn').addEventListener('click', () => {
+  document.getElementById('endCard').classList.add('hidden');
+  document.getElementById('titleCard').classList.remove('hidden');
+  game.state = 'title'; game.dist = 0; skier.x = 0;
+  game.mode = 'course'; buildWorld();
+});
+addEventListener('keydown', e => {
+  if ((game.state === 'title' || game.state === 'over') && (e.key === 'Enter' || e.key === ' ')) { audioInit(); resetRun(game.mode); }
+});
+
+// ---------- debug / QA hook ----------
+window.__SKI__ = {
+  game, skier,
+  gates: () => gates, solids: () => solids, slowpokes: () => slowpokes, rollers: () => rollers,
+  start: resetRun,
+  state(){ return { state: game.state, mode: game.mode, dist: +game.dist.toFixed(1), clock: +game.clock.toFixed(2),
+    score: Math.floor(game.score), clean: game.clean, missed: game.missed, streak: game.streak,
+    bestStreak: game.bestStreak, penalties: game.penalties, splits: game.splits,
+    x: +skier.x.toFixed(2), th: +skier.th.toFixed(2), v: +skier.v.toFixed(1),
+    air: +skier.air.toFixed(2), crashT: +skier.crashT.toFixed(2), flow: +skier.flow.toFixed(2),
+    finishD: Math.round(game.finishD), nextGate: (() => { const g = gates.find(g => !g.done); return g ? { d: Math.round(g.d), x: +g.x.toFixed(1), i: g.i } : null; })() }; }
+};
+</script>
+</body>
+</html>
