@@ -1,0 +1,1094 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>GUNSTAR FEEL — a Gunstar Heroes homage</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body { height:100%; background:#0b0e1a; overflow:hidden; overscroll-behavior:none; }
+  body { font-family:'Trebuchet MS',Verdana,sans-serif; color:#eef2ff; touch-action:none;
+         display:flex; flex-direction:column; align-items:center; }
+  #wrap { position:relative; width:100%; max-width:1100px; margin:0 auto; }
+  canvas#game { display:block; width:100%; height:auto; background:#79c7f2; image-rendering:pixelated; }
+  .hud { position:absolute; z-index:1100; pointer-events:none; text-shadow:2px 2px 0 #14213d; }
+  #hudTL { top:8px; left:10px; }
+  #vitLabel { font-weight:900; font-size:13px; letter-spacing:1px; color:#ffe14d; }
+  #vitBarOuter { width:170px; height:12px; border:2px solid #fff; background:#40160f; margin-top:2px; }
+  #vitBar { height:100%; width:100%; background:linear-gradient(90deg,#ff5340,#ffb340); transition:width .12s; }
+  #pods { margin-top:5px; display:flex; gap:5px; }
+  .pod { min-width:56px; text-align:center; font-weight:900; font-size:13px; padding:2px 5px; border:2px solid #fff; border-radius:4px; color:#10131f; }
+  .pod small { display:block; font-size:8px; letter-spacing:.5px; }
+  #hudTR { top:8px; right:10px; text-align:right; }
+  #score { font-weight:900; font-size:17px; color:#fff; }
+  #bossWrap { position:absolute; z-index:1100; left:50%; transform:translateX(-50%); bottom:8px; width:min(420px,70%); display:none; pointer-events:none; }
+  #bossLabel { text-align:center; font-weight:900; font-size:12px; letter-spacing:2px; color:#ff6b5e; text-shadow:2px 2px 0 #14213d; }
+  #bossBarOuter { height:11px; border:2px solid #fff; background:#2a0f1e; }
+  #bossBar { height:100%; width:100%; background:linear-gradient(90deg,#ff2e88,#ff9a3e); }
+  .overlay { position:absolute; inset:0; z-index:1300; display:flex; flex-direction:column; align-items:center; justify-content:center;
+             background:rgba(8,10,26,.72); text-align:center; padding:16px; }
+  .overlay.hidden { display:none; }
+  .overlay h1 { font-size:clamp(26px,6vw,46px); font-weight:900; letter-spacing:2px; color:#ffe14d; text-shadow:3px 3px 0 #c62f1d, 6px 6px 0 rgba(0,0,0,.35); }
+  .overlay h2 { font-size:clamp(15px,3vw,20px); color:#9fe8ff; margin-top:6px; letter-spacing:1px; }
+  .overlay p { margin-top:10px; font-size:14px; line-height:1.5; color:#dfe7ff; max-width:520px; }
+  .bigbtn { pointer-events:auto; margin-top:16px; font-size:19px; font-weight:900; letter-spacing:1px; padding:12px 30px;
+            border:3px solid #fff; border-radius:10px; background:#e8402a; color:#fff; cursor:pointer; box-shadow:0 4px 0 #7e1405; }
+  .bigbtn:active { transform:translateY(2px); box-shadow:0 2px 0 #7e1405; }
+  #foot { width:100%; max-width:1100px; text-align:center; font-size:11px; color:#8b96b8; padding:5px 8px calc(6px + env(safe-area-inset-bottom)); }
+  kbd { background:#1c2440; border:1px solid #46538a; border-bottom-width:2px; border-radius:4px; padding:0 5px; font-size:11px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="768" height="576"></canvas>
+  <div class="hud" id="hudTL">
+    <div id="vitLabel">VITALITY <span id="vitNum">100</span></div>
+    <div id="vitBarOuter"><div id="vitBar"></div></div>
+    <div id="pods"></div>
+  </div>
+  <div class="hud" id="hudTR"><div id="score">0</div></div>
+  <div id="bossWrap"><div id="bossLabel">STEEL GOLEM</div><div id="bossBarOuter"><div id="bossBar"></div></div></div>
+
+  <div class="overlay" id="titleOv">
+    <h1>GUNSTAR FEEL</h1>
+    <h2>RUN · GUN · GRAB · THROW</h2>
+    <p>One stage slice in the spirit of Gunstar Heroes stage 1 — bright hills,
+       a fortress gate, and a segmented golem. Two weapon pods combine into
+       one gun. Soldiers are ammunition: grab one and throw him.</p>
+    <p><kbd>←→↑↓</kbd> move &amp; aim · <kbd>X</kbd> fire / grab / throw · <kbd>Z</kbd> jump ·
+       <kbd>↓</kbd>+run slide · jump into a girder's underside to hang</p>
+    <button class="bigbtn" id="btnStart">▶ START</button>
+  </div>
+  <div class="overlay hidden" id="endOv">
+    <h1 id="endTitle">STAGE CLEAR!</h1>
+    <p id="endSub"></p>
+    <button class="bigbtn" id="btnAgain">↻ PLAY AGAIN</button>
+  </div>
+</div>
+<div id="foot">Fan homage — Gunstar Heroes © Treasure / Sega. Not affiliated. Sprites are original pixel maps drawn after the real designs; ripped sheets live on The Spriters Resource.</div>
+
+<script type="module">
+import { TouchController, isTouchDevice } from './gptouch.js';
+
+// ================= constants (FEEL.md) =================
+const VW = 384, VH = 288;                 // logical view (Genesis-ish 4:3)
+const GRAV = 1500, RUN = 150, JUMP_V = 560, SLIDE_V = 260;
+const cv = document.getElementById('game'), ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+// ================= sprite factory (pixel maps) =================
+function makeSprite(rows, pal, scale = 2) {
+  const w = Math.max(...rows.map(r => r.length)), h = rows.length;
+  const c = document.createElement('canvas'); c.width = w * scale; c.height = h * scale;
+  const g = c.getContext('2d');
+  rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) {
+    const col = pal[row[x]]; if (!col) continue;
+    g.fillStyle = col; g.fillRect(x * scale, y * scale, scale, scale);
+  }});
+  c._w = w * scale; c._h = h * scale;
+  return c;
+}
+const HERO_PAL = { R:'#e8402a', r:'#9c1c0d', S:'#f2b183', s:'#c97e4b', W:'#f4f6f8', w:'#aebbc7',
+                   B:'#2b50c8', b:'#172f7d', Y:'#ffd23e', K:'#23262e', T:'#e8e8e8' };
+const HERO = {};
+HERO.stand = makeSprite([
+"................",
+"....RRRRRR......",
+"...RRRRRRRRR....",
+"...RRSSSSSS.....",
+"....SKSSKSS.....",
+"....SSSSSS......",
+".....sSSs.......",
+"..WWWWWWWWW.....",
+".WWYWWRRWWYWW...",
+".WWWWRRRRWWWW...",
+"..WW.WRRW.WW....",
+".....BBBB.......",
+"....BB..BB......",
+"....BB..BB......",
+"...BBB..BBB.....",
+"...KKK..KKK.....",
+], HERO_PAL);
+HERO.run1 = makeSprite([
+"................",
+"....RRRRRR......",
+"...RRRRRRRRR....",
+"...RRSSSSSS.....",
+"....SKSSKSS.....",
+"....SSSSSS......",
+".....sSSs.......",
+"..WWWWWWWWW.....",
+".WWYWWRRWWYWW...",
+".WWWWRRRRWWWW...",
+"..WW.WRRW.WW....",
+".....BBBB.......",
+"....BBB.BB......",
+"...BB....BBB....",
+"..BBB......BB...",
+"..KKK.......KK..",
+], HERO_PAL);
+HERO.run2 = makeSprite([
+"................",
+"....RRRRRR......",
+"...RRRRRRRRR....",
+"...RRSSSSSS.....",
+"....SKSSKSS.....",
+"....SSSSSS......",
+".....sSSs.......",
+"..WWWWWWWWW.....",
+".WWYWWRRWWYWW...",
+".WWWWRRRRWWWW...",
+"..WW.WRRW.WW....",
+".....BBBB.......",
+".....BBBB.......",
+"....BB..BB......",
+"....BB...BB.....",
+"...KKK....KKK...",
+], HERO_PAL);
+HERO.jump = makeSprite([
+"................",
+"....RRRRRR......",
+"...RRRRRRRRR....",
+"...RRSSSSSS.....",
+"....SKSSKSS.....",
+"....SSSSSS......",
+".....sSSs.......",
+"..WWWWWWWWW.....",
+".WWYWWRRWWYWW...",
+".WWWWRRRRWWWW...",
+"..WW.WRRW.WW....",
+".....BBBB.......",
+"....BBB.BBB.....",
+"...BB.....BB....",
+"...KK.....KK....",
+"................",
+], HERO_PAL);
+HERO.slide = makeSprite([
+"........................",
+"........................",
+"........................",
+"........................",
+"..........RRRRRR........",
+".........RRSSSSSS.......",
+"..........SKSSKS........",
+"..WWWWWWWWSSSS..........",
+".WWYWWRRWWYWWs..........",
+"..WWWWRRRRBBBBBB........",
+".....WRRW..B....BBB.....",
+"..................KKK...",
+], HERO_PAL);
+HERO.hold = makeSprite([
+".WW..........WW.",
+".WW..........WW.",
+"..W..........W..",
+"....RRRRRR......",
+"...RRRRRRRRR....",
+"...RRSSSSSS.....",
+"....SKSSKSS.....",
+"....SSSSSS......",
+".....sSSs.......",
+"..WWWWWWWWW.....",
+".WWYWWRRWWYWW...",
+".WWWWRRRRWWWW...",
+".....BBBB.......",
+"....BB..BB......",
+"....BB..BB......",
+"...BBB..BBB.....",
+"...KKK..KKK.....",
+], HERO_PAL);
+HERO.hang = makeSprite([
+".WW..........WW.",
+".WW..........WW.",
+"....RRRRRR......",
+"...RRRRRRRRR....",
+"...RRSSSSSS.....",
+"....SKSSKSS.....",
+"....SSSSSS......",
+".....sSSs.......",
+"..WWWWWWWWW.....",
+".WWYWWRRWWYWW...",
+".WWWWRRRRWWWW...",
+".....BBBB.......",
+"....BB..BB......",
+"....BB..BB......",
+"...BBB..BBB.....",
+"...KKK..KKK.....",
+], HERO_PAL);
+HERO.gun = makeSprite([
+"KKKKKKKK....",
+"KTTTTTTYK...",
+".KKKKKKKKK..",
+"...KK.......",
+], { K:'#23262e', T:'#cfd8e3', Y:'#ffd23e' });
+
+const SOL_PAL = { G:'#3f9e4d', g:'#256b31', S:'#f2b183', K:'#23262e', B:'#5b4632', W:'#e8e8e8', R:'#e8402a' };
+const SOL = {};
+SOL.run1 = makeSprite([
+"................",
+"....GGGGGG......",
+"...GGGGGGGG.....",
+"....SSSSSS......",
+"....SKSSKS......",
+".....SSSS.......",
+"...GGGGGGG......",
+"..GGGGGGGGG.....",
+"..G.GGGGG.G.....",
+"....GGGGG.......",
+"....BB.BB.......",
+"...BB...BB......",
+"...B.....BB.....",
+"..BB.......B....",
+"..KK........KK..",
+], SOL_PAL);
+SOL.run2 = makeSprite([
+"................",
+"....GGGGGG......",
+"...GGGGGGGG.....",
+"....SSSSSS......",
+"....SKSSKS......",
+".....SSSS.......",
+"...GGGGGGG......",
+"..GGGGGGGGG.....",
+"..G.GGGGG.G.....",
+"....GGGGG.......",
+".....BBB........",
+"....BB.BB.......",
+"....B...B.......",
+"...BB...BB......",
+"...KK....KK.....",
+], SOL_PAL);
+SOL.shoot = makeSprite([
+"................",
+"....GGGGGG......",
+"...GGGGGGGG.....",
+"....SSSSSS......",
+"....SKSSKS......",
+".....SSSS.......",
+"...GGGGGGGKKKKK.",
+"..GGGGGGGGGKYK..",
+"..G.GGGGG.......",
+"....GGGGG.......",
+"....BB.BB.......",
+"....BB.BB.......",
+"....B...B.......",
+"...BB...BB......",
+"...KK....KK.....",
+], SOL_PAL);
+SOL.held = makeSprite([
+".G..........G...",
+".G..........G...",
+"....GGGGGG......",
+"...GGGGGGGG.....",
+"....SSSSSS......",
+"....SKSKS.......",
+".....SSSS.......",
+"...GGGGGGG......",
+"..GGGGGGGGG.....",
+"....GGGGG.......",
+"....BB.BB.......",
+"...BB...BB......",
+"...B.....B......",
+"..BB.....BB.....",
+"..KK......KK....",
+], SOL_PAL);
+const CARRIER = makeSprite([
+"....KKKKKK....",
+"..KWRRRRRRWK..",
+".KWRWWWWWWRK..",
+".KWRRRRRRRWK..",
+"..KWKKKKKWK...",
+"....K....K....",
+"...KK....KK...",
+], { K:'#23262e', W:'#dfe7ef', R:'#e8402a' });
+
+// ================= audio (tiny synth, gesture-started) =================
+let AC = null;
+function initAudio() {
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    if (!AC) AC = new (window.AudioContext || window.webkitAudioContext)();
+    if (AC.state === 'suspended') AC.resume();
+  } catch (e) {}
+}
+function beep(f0, f1, dur, type = 'square', vol = 0.05) {
+  if (!AC || AC.state !== 'running') return;
+  const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(AC.destination); o.start(t); o.stop(t + dur);
+}
+function noiseBurst(dur = 0.18, vol = 0.12) {
+  if (!AC || AC.state !== 'running') return;
+  const n = Math.floor(AC.sampleRate * dur), buf = AC.createBuffer(1, n, AC.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / n);
+  const src = AC.createBufferSource(); src.buffer = buf;
+  const g = AC.createGain(); g.gain.value = vol;
+  const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 900;
+  src.connect(f).connect(g).connect(AC.destination); src.start();
+}
+const SFX = {
+  shoot() { beep(880, 220, 0.06, 'square', 0.03); },
+  zap() { beep(1400, 180, 0.05, 'sawtooth', 0.025); },
+  boom() { noiseBurst(0.22, 0.14); beep(120, 30, 0.2, 'triangle', 0.1); },
+  bigBoom() { noiseBurst(0.5, 0.2); beep(90, 24, 0.45, 'triangle', 0.14); },
+  jump() { beep(240, 520, 0.12, 'square', 0.04); },
+  grab() { beep(300, 600, 0.07, 'square', 0.05); },
+  hurt() { beep(200, 60, 0.15, 'sawtooth', 0.07); },
+  pod() { beep(520, 1040, 0.14, 'square', 0.05); },
+};
+
+// ================= input =================
+const keys = {}, pressed = {};
+addEventListener('keydown', e => {
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight',' '].includes(e.key)) e.preventDefault();
+  const k = e.key.toLowerCase();
+  if (!keys[k]) pressed[k] = true;
+  keys[k] = true; initAudio();
+});
+addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+document.addEventListener('gesturestart', e => e.preventDefault());
+addEventListener('dblclick', e => e.preventDefault());
+let TC = null;
+if (isTouchDevice() || new URLSearchParams(location.search).has('touch'))
+  TC = new TouchController({ zIndex: 1200, buttons: [
+    { id: 'a', label: 'GUN', size: 84 }, { id: 'b', label: 'JUMP', size: 72 }, { id: 'c', label: 'POD', size: 56 } ] });
+function readInput() {
+  const ti = TC ? TC.getInput() : null;
+  const inp = {
+    left:  keys.arrowleft  || keys.a || (ti && ti.x < -0.35),
+    right: keys.arrowright || keys.d || (ti && ti.x >  0.35),
+    up:    keys.arrowup    || keys.w || (ti && ti.y < -0.45),
+    down:  keys.arrowdown  || keys.s || (ti && ti.y >  0.45),
+    fire:  keys.x || keys.j || (ti && ti.a),
+    fireP: pressed.x || pressed.j || (ti && ti.aPressed),
+    jump:  keys.z || keys.k || keys[' '] || (ti && ti.b),
+    jumpP: pressed.z || pressed.k || pressed[' '] || (ti && ti.bPressed),
+    podP:  pressed.c || pressed.l || (ti && ti.cPressed),
+  };
+  for (const k in pressed) pressed[k] = false;
+  return inp;
+}
+
+// ================= level =================
+// solids: {x,y,w,h, hang?} — hang platforms can be grabbed from below
+const LEVEL_W = 2640, GROUND_Y = 248;
+const solids = [
+  { x: -40, y: GROUND_Y, w: 700, h: 60 },              // hills start
+  { x: 700, y: GROUND_Y - 24, w: 260, h: 84 },         // rise
+  { x: 1000, y: GROUND_Y, w: 300, h: 60 },
+  { x: 1340, y: GROUND_Y - 40, w: 240, h: 100 },       // lobber steps
+  { x: 1620, y: GROUND_Y - 72, w: 220, h: 132 },
+  { x: 1880, y: GROUND_Y, w: 760, h: 60 },              // fortress approach + arena
+  { x: 420, y: 168, w: 150, h: 10, hang: true },       // hang girder over hill
+  { x: 1060, y: 150, w: 170, h: 10, hang: true },      // hang bar over pit approach
+  { x: 1450, y: 120, w: 120, h: 10, hang: true },
+  { x: 660, y: GROUND_Y, w: 40, h: 60, pit: true },     // (visual only; gaps are real:)
+];
+// real gaps: between solids the void kills -> respawn. Ground pieces above leave gaps at 660-700 (covered), 960-1000, 1300-1340, 1580-1620, 1840-1880.
+const spawns = [
+  { x: 240, type: 'rusher' }, { x: 330, type: 'rusher' }, { x: 520, type: 'shooter' },
+  { x: 760, type: 'rusher' }, { x: 830, type: 'rusher' }, { x: 900, type: 'shooter' },
+  { x: 1080, type: 'rusher' }, { x: 1180, type: 'rusher' }, { x: 1240, type: 'shooter' },
+  { x: 1400, type: 'lobber' }, { x: 1500, type: 'rusher' }, { x: 1560, type: 'lobber' },
+  { x: 1700, type: 'rusher' }, { x: 1760, type: 'rusher' }, { x: 1800, type: 'shooter' },
+  { x: 1980, type: 'rusher' }, { x: 2060, type: 'shooter' },
+];
+const carrierTimes = [ { at: 480, pod: 'C' }, { at: 1150, pod: 'L' }, { at: 1700, pod: 'I' } ];
+
+// ================= state =================
+const POD_INFO = { F: { name: 'FORCE', col: '#ffd23e' }, L: { name: 'LIGHTNING', col: '#53d9ff' },
+                   C: { name: 'CHASER', col: '#7dff6a' }, I: { name: 'FIRE', col: '#ff7a2e' } };
+let S;
+function newGame() {
+  S = { mode: 'title', t: 0, camX: 0, shake: 0, hitstop: 0, score: 0, flash: 0,
+        bullets: [], ebullets: [], parts: [], floats: [], enemies: [], pods: [], carriers: [],
+        spawned: new Set(), carriersDone: new Set(), boss: null, bossSpawned: false, arenaLock: false };
+  S.player = { x: 60, y: GROUND_Y - 44, w: 26, h: 44, vx: 0, vy: 0, face: 1, aim: 0,
+               vit: 100, invuln: 0, onGround: false, hanging: null, slideT: 0, coyote: 0,
+               fireCd: 0, held: null, animT: 0, dead: false, pods: ['F'], podAge: [0],
+               checkpoint: { x: 60, y: GROUND_Y - 44 } };
+  updateHUD();
+}
+let _hudCache = '';
+function updateHUD() {
+  const p = S.player;
+  const key = `${Math.ceil(p.vit)}|${S.score}|${p.pods.join('')}|${S.boss ? Math.ceil(S.boss.hp) : -1}|${!!(S.boss && !S.boss.dead)}`;
+  if (key === _hudCache) return;
+  _hudCache = key;
+  document.getElementById('vitNum').textContent = Math.max(0, Math.ceil(p.vit));
+  document.getElementById('vitBar').style.width = Math.max(0, p.vit) + '%';
+  document.getElementById('score').textContent = S.score;
+  const pods = document.getElementById('pods');
+  pods.innerHTML = p.pods.map(pp =>
+    `<div class="pod" style="background:${POD_INFO[pp].col}">${pp}<small>${POD_INFO[pp].name}</small></div>`).join('');
+  const bw = document.getElementById('bossWrap');
+  if (S.boss && !S.boss.dead) { bw.style.display = 'block';
+    document.getElementById('bossBar').style.width = Math.max(0, S.boss.hp / S.boss.maxHp * 100) + '%'; }
+  else bw.style.display = 'none';
+}
+
+// ================= physics helpers =================
+function overlap(a, b) { return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y; }
+function solidAt(x, y, w, h) {
+  const r = { x, y, w, h };
+  for (const s of solids) if (!s.pit && overlap(r, s)) return s;
+  return null;
+}
+function moveBody(b, dt) {
+  b.x += b.vx * dt;
+  let s = solidAt(b.x, b.y, b.w, b.h);
+  if (s) { if (b.vx > 0) b.x = s.x - b.w; else if (b.vx < 0) b.x = s.x + s.w; b.vx = 0; }
+  b.y += b.vy * dt; b.onGround = false;
+  s = solidAt(b.x, b.y, b.w, b.h);
+  if (s) { if (b.vy > 0) { b.y = s.y - b.h; b.onGround = true; } else if (b.vy < 0) b.y = s.y + s.h; b.vy = 0; }
+}
+
+// ================= juice =================
+function explode(x, y, big = false, splashDmg = 0) {
+  const n = big ? 26 : 13;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, sp = 40 + Math.random() * (big ? 220 : 150);
+    S.parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 40, life: 0.35 + Math.random() * 0.3,
+                   col: ['#fff6c9', '#ffd23e', '#ff7a2e', '#e8402a'][i % 4], r: 2 + Math.random() * (big ? 5 : 3.5), ring: false });
+  }
+  S.parts.push({ x, y, vx: 0, vy: 0, life: 0.28, col: '#ffd23e', r: big ? 10 : 6, ring: true });
+  S.shake = Math.max(S.shake, big ? 8 : 3.5);
+  if (big) { S.hitstop = Math.max(S.hitstop, 0.12); S.flash = 0.5; SFX.bigBoom(); } else SFX.boom();
+  if (splashDmg > 0) for (const e of S.enemies) {
+    if (!e.dead && Math.hypot(e.x + e.w / 2 - x, e.y + e.h / 2 - y) < 46) hurtEnemy(e, splashDmg, x);
+  }
+}
+function floatText(x, y, txt, col = '#ffe14d') { S.floats.push({ x, y, txt, col, life: 0.9 }); }
+function addScore(n, x, y) { S.score += n; floatText(x, y, '+' + n); updateHUD(); }
+
+// ================= weapons =================
+function comboKey(p) { return [...p].sort().join(''); }
+function fireWeapon(p, inp, dt) {
+  const key = comboKey(p.pods);
+  p.fireCd -= dt;
+  const gx = p.x + p.w / 2 + Math.cos(p.aim) * 16, gy = p.y + 16 + Math.sin(p.aim) * 10;
+  const spawn = (vx, vy, kind, dmg = 1) => S.bullets.push({ x: gx, y: gy, vx, vy, kind, dmg, life: 1.6, r: kind === 'zap' ? 5 : 3.5 });
+  const dirx = Math.cos(p.aim), diry = Math.sin(p.aim);
+  switch (key) {
+    case 'F':
+      if (p.fireCd <= 0) { spawn(dirx * 420, diry * 420, 'shot'); p.fireCd = 0.125; SFX.shoot(); } break;
+    case 'FF':
+      if (p.fireCd <= 0) { spawn(dirx * 430, diry * 430 - 14, 'shot'); spawn(dirx * 430, diry * 430 + 14, 'shot'); p.fireCd = 0.075; SFX.shoot(); } break;
+    case 'L': case 'LL': {
+      p.beam = { x: gx, y: gy, ang: p.aim, thick: key === 'LL' ? 7 : 4 };
+      p.beamTick = (p.beamTick || 0) - dt;
+      if (p.beamTick <= 0) { p.beamTick = 0.08; beamDamage(p, key === 'LL' ? 2 : 1); SFX.zap(); }
+      break; }
+    case 'I': case 'II':
+      p.flame = { x: gx, y: gy, ang: p.aim, range: key === 'II' ? 122 : 92, tick: (p.flame && p.flame.tick || 0) };
+      flameDamage(p, dt, key === 'II' ? 26 : 20);
+      if (Math.random() < 0.7) SFX.zap();
+      break;
+    case 'C': case 'CC':
+      if (p.fireCd <= 0) { spawn(dirx * 240 + (Math.random() - .5) * 60, diry * 240 - 60, 'orb', key === 'CC' ? 2 : 1); p.fireCd = key === 'CC' ? 0.125 : 0.2; SFX.shoot(); } break;
+    case 'FL':
+      if (p.fireCd <= 0) { spawn(dirx * 430, diry * 430, 'pierce'); p.fireCd = 0.125; SFX.shoot(); } break;
+    case 'FI':
+      if (p.fireCd <= 0) { spawn(dirx * 330, diry * 330, 'boom', 2); p.fireCd = 0.25; SFX.shoot(); } break;
+    case 'CF':
+      if (p.fireCd <= 0) { spawn(dirx * 260, diry * 260 - 40, 'orb'); p.fireCd = 0.125; SFX.shoot(); } break;
+    case 'IL': {
+      p.beam = { x: gx, y: gy, ang: p.aim, thick: 5, flame: true };
+      p.beamTick = (p.beamTick || 0) - dt;
+      if (p.beamTick <= 0) { p.beamTick = 0.08; beamDamage(p, 1); SFX.zap(); }
+      break; }
+    case 'CL':
+      if (p.fireCd <= 0) { spawn(dirx * 300, diry * 300, 'zap', 1); p.fireCd = 0.16; SFX.zap(); } break;
+    case 'CI':
+      if (p.fireCd <= 0) { spawn(dirx * 250, diry * 250 - 30, 'fireorb', 1); p.fireCd = 0.22; SFX.shoot(); } break;
+    default:
+      if (p.fireCd <= 0) { spawn(dirx * 420, diry * 420, 'shot'); p.fireCd = 0.125; SFX.shoot(); }
+  }
+  if (!['L','LL','IL'].includes(key)) p.beam = null;
+  if (!['I','II'].includes(key)) p.flame = null;
+}
+function beamRange(p) {
+  // distance from muzzle along aim to first solid or screen edge
+  let d = 8;
+  while (d < 460) {
+    const x = p.beam.x + Math.cos(p.beam.ang) * d, y = p.beam.y + Math.sin(p.beam.ang) * d;
+    if (solidAt(x - 1, y - 1, 2, 2)) break;
+    d += 6;
+  }
+  return d;
+}
+function beamDamage(p, dmg) {
+  const d = beamRange(p);
+  for (const e of S.enemies) {
+    if (e.dead) continue;
+    const cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+    const t = (cx - p.beam.x) * Math.cos(p.beam.ang) + (cy - p.beam.y) * Math.sin(p.beam.ang);
+    if (t < 0 || t > d) continue;
+    const px = p.beam.x + Math.cos(p.beam.ang) * t, py = p.beam.y + Math.sin(p.beam.ang) * t;
+    if (Math.hypot(cx - px, cy - py) < 20) hurtEnemy(e, dmg, p.beam.x);
+  }
+  if (S.boss && !S.boss.dead) bossBeamHit(p, d, dmg);
+  if (p.beam.flame && Math.random() < 0.8) {
+    const ex = p.beam.x + Math.cos(p.beam.ang) * d, ey = p.beam.y + Math.sin(p.beam.ang) * d;
+    S.parts.push({ x: ex, y: ey, vx: (Math.random() - .5) * 60, vy: -40 - Math.random() * 50, life: 0.3, col: '#ff7a2e', r: 4, ring: false });
+  }
+}
+function flameDamage(p, dt, dps) {
+  for (const e of S.enemies) {
+    if (e.dead) continue;
+    const cx = e.x + e.w / 2, cy = e.y + e.h / 2;
+    const dx = cx - p.flame.x, dy = cy - p.flame.y, dist = Math.hypot(dx, dy);
+    if (dist > p.flame.range + 14) continue;
+    const ang = Math.atan2(dy, dx);
+    if (Math.abs(((ang - p.flame.ang + Math.PI * 3) % (Math.PI * 2)) - Math.PI) < 0.62) hurtEnemy(e, dps * dt, p.flame.x, true);
+  }
+  if (S.boss && !S.boss.dead) {
+    const c = bossCore(S.boss);
+    if (Math.hypot(c.x - p.flame.x, c.y - p.flame.y) < p.flame.range + 20) hurtBoss(dps * dt, true);
+  }
+  for (let i = 0; i < 3; i++) {
+    const a = p.flame.ang + (Math.random() - .5) * 0.7, sp = 120 + Math.random() * 130;
+    S.parts.push({ x: p.flame.x, y: p.flame.y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: 0.16 + Math.random() * 0.14,
+                   col: ['#ffd23e', '#ff7a2e', '#e8402a'][i % 3], r: 3.5 + Math.random() * 3, ring: false, drag: 0.86 });
+  }
+}
+
+// ================= player =================
+function hurtPlayer(dmg, fromX) {
+  const p = S.player;
+  if (p.invuln > 0 || p.dead || S.mode !== 'play') return;
+  p.vit -= dmg; p.invuln = 1.0;
+  p.vx = (p.x + p.w / 2 < fromX ? -1 : 1) * 130; p.vy = -160;
+  S.shake = Math.max(S.shake, 4); SFX.hurt(); updateHUD();
+  if (p.vit <= 0) { p.dead = true; explode(p.x + p.w / 2, p.y + p.h / 2, true); setTimeout(() => respawn(), 700); }
+}
+function respawn() {
+  const p = S.player;
+  p.x = p.checkpoint.x; p.y = p.checkpoint.y; p.vx = p.vy = 0; p.vit = 100; p.dead = false; p.invuln = 2;
+  if (p.held) { p.held.heldBy = false; p.held = null; }
+  updateHUD();
+}
+function updatePlayer(inp, dt) {
+  const p = S.player;
+  if (p.dead) return;
+  p.invuln = Math.max(0, p.invuln - dt); p.animT += dt;
+  // facing + aim (8-way)
+  if (inp.left) p.face = -1; if (inp.right) p.face = 1;
+  let ax = p.face, ay = 0;
+  if (inp.up) { ay = -1; ax = (inp.left || inp.right) ? p.face : 0; }
+  if (inp.down && !p.onGround) { ay = 1; ax = (inp.left || inp.right) ? p.face : 0; }
+  p.aim = Math.atan2(ay, ax);
+  if (!inp.fire) { p.beam = null; p.flame = null; }
+
+  // ---- hanging ----
+  if (p.hanging) {
+    const bar = p.hanging;
+    if (inp.left) p.x -= 90 * dt; if (inp.right) p.x += 90 * dt;
+    p.x = Math.max(bar.x, Math.min(bar.x + bar.w - p.w, p.x));
+    p.y = bar.y + bar.h - 2; p.vy = 0;
+    if (p.held) { p.held.x = p.x + p.w / 2 - p.held.w / 2; p.held.y = p.y - p.held.h + 4; }
+    if (inp.jumpP || (inp.down && inp.jumpP)) { p.hanging = null; p.vy = 40; }
+    else {
+      if (inp.fireP && p.held) throwHeld(p);
+      else if (inp.fire) fireWeapon(p, inp, dt);
+      return;
+    }
+  }
+  // ---- grab / throw ----
+  let grabbedNow = false;
+  if (inp.fireP && !p.held) {
+    for (const e of S.enemies) {
+      if (e.dead || e.heldBy) continue;
+      const dx = (e.x + e.w / 2) - (p.x + p.w / 2), dy = Math.abs((e.y + e.h / 2) - (p.y + p.h / 2));
+      if (Math.abs(dx) < 30 && dy < 34 && Math.sign(dx || p.face) === p.face) {
+        e.heldBy = true; p.held = e; grabbedNow = true; SFX.grab(); break;
+      }
+    }
+  }
+  if (inp.fireP && p.held && !grabbedNow) { throwHeld(p); return; }
+
+  // ---- ground movement ----
+  if (p.slideT > 0) {
+    p.slideT -= dt; p.vx = p.face * SLIDE_V;
+    for (const e of S.enemies) if (!e.dead && !e.heldBy && overlap(p, e)) hurtEnemy(e, 3, p.x);
+  } else if (p.onGround && inp.down && (inp.left || inp.right || inp.jumpP)) {
+    p.slideT = 0.38; SFX.jump();
+  }
+  if (p.slideT <= 0) {
+    const want = (inp.right ? 1 : 0) - (inp.left ? 1 : 0);
+    const acc = p.onGround ? 1400 : 1100;
+    p.vx += Math.sign(want * RUN - p.vx) * Math.min(Math.abs(want * RUN - p.vx), acc * dt);
+    if (!want && p.onGround) p.vx *= Math.pow(0.0001, dt);
+  }
+  // ---- jump ----
+  if (p.onGround) p.coyote = 0.09; else p.coyote -= dt;
+  if (inp.jumpP && (p.onGround || p.coyote > 0) && p.slideT <= 0) {
+    p.vy = -JUMP_V; p.coyote = 0; SFX.jump();
+    // hang check happens in physics below via head proximity
+  }
+  if (!inp.jump && p.vy < -180) p.vy = -180; // variable jump
+  p.vy += GRAV * dt;
+  moveBody(p, dt);
+  // hang grab: rising/falling past underside of a hang bar
+  if (!p.onGround && p.vy > -60) {
+    for (const s of solids) {
+      if (!s.hang) continue;
+      if (p.x + p.w > s.x + 4 && p.x < s.x + s.w - 4 && Math.abs(p.y - (s.y + s.h)) < 10 && p.vy >= -60) {
+        p.hanging = s; p.y = s.y + s.h - 2; p.vy = 0; break;
+      }
+    }
+  }
+  // held enemy rides overhead
+  if (p.held) { p.held.x = p.x + p.w / 2 - p.held.w / 2; p.held.y = p.y - p.held.h + 4; }
+  // fire
+  if (inp.fire && !p.held) fireWeapon(p, inp, dt);
+  // checkpoint on safe ground
+  if (p.onGround) { p.checkpoint = { x: p.x, y: p.y }; }
+  // fell in a pit
+  if (p.y > VH + 260) { p.vit -= 15; updateHUD(); if (p.vit <= 0) { p.dead = true; setTimeout(respawn, 500); } else { p.x = p.checkpoint.x; p.y = p.checkpoint.y - 30; p.vy = 0; p.invuln = 1.5; } }
+  // pod swap key cycles nothing (combo is automatic) — C key taunts a pod drop hint
+}
+function throwHeld(p) {
+  const e = p.held; p.held = null; e.heldBy = false; e.thrown = true;
+  e.vx = p.face * 300; e.vy = -190; e.hp = 1; SFX.grab();
+}
+
+// ================= enemies =================
+function makeEnemy(type, x) {
+  const base = { type, x, y: 0, w: 24, h: 36, vx: 0, vy: 0, hp: 4, dead: false, heldBy: false, thrown: false,
+                 onGround: false, t: Math.random() * 2, fireCd: 1 + Math.random(), face: -1 };
+  if (type === 'shooter') base.hp = 5;
+  if (type === 'lobber') base.hp = 5;
+  // spawn on the ground under x
+  base.y = -40;
+  return base;
+}
+function hurtEnemy(e, dmg, fromX, silent) {
+  if (e.dead) return;
+  e.hp -= dmg;
+  if (!silent && dmg >= 1) { e.flashT = 0.08; }
+  if (e.hp <= 0 && !e.heldBy) killEnemy(e, fromX);
+}
+function killEnemy(e, fromX) {
+  e.dead = true;
+  explode(e.x + e.w / 2, e.y + e.h / 2, false);
+  S.hitstop = Math.max(S.hitstop, 0.05);
+  addScore(e.type === 'carrier' ? 300 : 100, e.x, e.y - 6);
+}
+function updateEnemies(dt) {
+  const p = S.player;
+  for (const e of S.enemies) {
+    if (e.dead || e.heldBy) continue;
+    e.flashT = Math.max(0, (e.flashT || 0) - dt); e.t += dt;
+    if (e.thrown) {
+      e.vy += GRAV * dt; e.x += e.vx * dt; e.y += e.vy * dt;
+      let hit = solidAt(e.x, e.y, e.w, e.h) || e.y > GROUND_Y + 200;
+      for (const o of S.enemies) if (!o.dead && o !== e && !o.heldBy && overlap(e, o)) hit = true;
+      if (S.boss && !S.boss.dead && overlap(e, bossBody(S.boss))) { hurtBoss(6); hit = true; }
+      if (hit) { e.dead = true; explode(e.x + e.w / 2, e.y + e.h / 2, true, 6); S.hitstop = Math.max(S.hitstop, 0.07); addScore(150, e.x, e.y); }
+      continue;
+    }
+    e.vy += GRAV * dt;
+    const pcx = p.x + p.w / 2, ecx = e.x + e.w / 2;
+    e.face = pcx < ecx ? -1 : 1;
+    if (e.type === 'rusher') {
+      e.vx = e.face * 72;
+      if (Math.abs(pcx - ecx) < 20) e.vx = 0;
+    } else if (e.type === 'shooter') {
+      e.vx = 0; e.fireCd -= dt;
+      if (e.fireCd <= 0 && Math.abs(pcx - ecx) < 260 && e.onGround) {
+        e.fireCd = 1.6;
+        const dx = pcx - ecx, dy = (p.y + 20) - (e.y + 12), d = Math.hypot(dx, dy) || 1;
+        S.ebullets.push({ x: ecx, y: e.y + 12, vx: dx / d * 135, vy: dy / d * 135, r: 3, life: 3 });
+        SFX.zap();
+      }
+    } else if (e.type === 'lobber') {
+      e.vx = 0; e.fireCd -= dt;
+      if (e.fireCd <= 0 && Math.abs(pcx - ecx) < 300 && e.onGround) {
+        e.fireCd = 2.1;
+        S.ebullets.push({ x: ecx, y: e.y, vx: e.face * (60 + Math.random() * 40), vy: -260, r: 4.5, life: 4, bomb: true });
+      }
+    }
+    moveBody(e, dt);
+    if (e.y > VH + 300) { e.dead = true; continue; }
+    // contact damage (not while player slides through with damage, handled in player)
+    if (!p.dead && p.invuln <= 0 && overlap(p, e) && !p.held)
+      hurtPlayer(8, ecx);
+  }
+  S.enemies = S.enemies.filter(e => !e.dead);
+}
+
+// ================= boss =================
+function bossBody(b) { return { x: b.x - 46, y: b.y - 96, w: 92, h: 96 }; }
+function bossCore(b) { return { x: b.x, y: b.y - 44, r: 16 }; }
+function spawnBoss() {
+  S.boss = { x: 2330, y: GROUND_Y, hp: 220, maxHp: 220, t: 0, dead: false, dying: 0,
+             armL: { ext: 0, phase: 0 }, armR: { ext: 0, phase: 2.2 }, fireCd: 2, flashT: 0 };
+  S.arenaLock = true; updateHUD();
+}
+function hurtBoss(dmg, silent) {
+  const b = S.boss; if (!b || b.dead) return;
+  b.hp -= dmg; if (!silent) b.flashT = 0.06;
+  if (b.hp <= 0) { b.dead = true; b.dying = 1.6; S.hitstop = 0.12; S.shake = 9; }
+  updateHUD();
+}
+function bossBeamHit(p, d, dmg) {
+  const b = S.boss, c = bossCore(b);
+  const t = (c.x - p.beam.x) * Math.cos(p.beam.ang) + (c.y - p.beam.y) * Math.sin(p.beam.ang);
+  if (t < 0 || t > d) return;
+  const px = p.beam.x + Math.cos(p.beam.ang) * t, py = p.beam.y + Math.sin(p.beam.ang) * t;
+  if (Math.hypot(c.x - px, c.y - py) < c.r + 8) hurtBoss(dmg);
+}
+function bossFist(b, side) {
+  const arm = side < 0 ? b.armL : b.armR;
+  return { x: b.x + side * (52 + arm.ext) - 11, y: b.y - 66, w: 22, h: 22 };
+}
+function updateBoss(dt) {
+  const b = S.boss; if (!b) return;
+  const p = S.player;
+  b.flashT = Math.max(0, b.flashT - dt);
+  if (b.dead) {
+    b.dying -= dt;
+    if (Math.random() < 0.35) explode(b.x + (Math.random() - .5) * 90, b.y - Math.random() * 100, false);
+    if (b.dying <= 0 && !b.done) {
+      b.done = true; explode(b.x, b.y - 50, true); explode(b.x - 30, b.y - 70, true); explode(b.x + 30, b.y - 30, true);
+      S.flash = 1; addScore(5000, b.x - 20, b.y - 120);
+      setTimeout(() => endStage(true), 900);
+    }
+    return;
+  }
+  b.t += dt;
+  const enraged = b.hp < b.maxHp / 2;
+  for (const [arm, side] of [[b.armL, -1], [b.armR, 1]]) {
+    arm.phase += dt * (enraged ? 1.5 : 1);
+    const cyc = arm.phase % 3.2;
+    arm.ext = cyc < 1.4 ? (cyc / 1.4) * 120 : cyc < 1.8 ? 120 : Math.max(0, 120 - (cyc - 1.8) / 0.5 * 120);
+    const f = bossFist(b, side);
+    if (!p.dead && p.invuln <= 0 && overlap(p, f)) hurtPlayer(10, f.x + 11);
+  }
+  b.fireCd -= dt;
+  if (b.fireCd <= 0) {
+    b.fireCd = enraged ? 1.5 : 2.2;
+    const hx = b.x, hy = b.y - 92, pcx = p.x + p.w / 2, pcy = p.y + 20;
+    for (const off of [-0.28, 0, 0.28]) {
+      const a = Math.atan2(pcy - hy, pcx - hx) + off;
+      S.ebullets.push({ x: hx, y: hy, vx: Math.cos(a) * 120, vy: Math.sin(a) * 120, r: 3.5, life: 4 });
+    }
+    SFX.zap();
+  }
+}
+
+// ================= bullets / pods / carriers =================
+function updateProjectiles(dt) {
+  const p = S.player;
+  for (const bl of S.bullets) {
+    if (bl.kind === 'orb' || bl.kind === 'fireorb') {
+      let tgt = null, td = 1e9;
+      for (const e of S.enemies) { if (e.dead || e.heldBy) continue;
+        const d = Math.hypot(e.x + e.w / 2 - bl.x, e.y + e.h / 2 - bl.y); if (d < td) { td = d; tgt = e; } }
+      if (S.boss && !S.boss.dead) { const c = bossCore(S.boss); const d = Math.hypot(c.x - bl.x, c.y - bl.y); if (d < td) { td = d; tgt = { x: c.x - 10, y: c.y - 10, w: 20, h: 20, boss: true }; } }
+      if (tgt) {
+        const want = Math.atan2(tgt.y + tgt.h / 2 - bl.y, tgt.x + tgt.w / 2 - bl.x);
+        const cur = Math.atan2(bl.vy, bl.vx);
+        let diff = ((want - cur + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+        const turn = 6 * dt, na = cur + Math.max(-turn, Math.min(turn, diff));
+        const sp = Math.hypot(bl.vx, bl.vy) || 260;
+        bl.vx = Math.cos(na) * sp; bl.vy = Math.sin(na) * sp;
+      }
+      if (Math.random() < 0.5) S.parts.push({ x: bl.x, y: bl.y, vx: 0, vy: 0, life: 0.18, col: bl.kind === 'orb' ? '#7dff6a' : '#ff7a2e', r: 2, ring: false });
+    }
+    bl.x += bl.vx * dt; bl.y += bl.vy * dt; bl.life -= dt;
+    let hit = bl.life <= 0 || solidAt(bl.x - 1, bl.y - 1, 2, 2);
+    if (!hit) for (const e of S.enemies) {
+      if (e.dead || e.heldBy) continue;
+      if (Math.abs(e.x + e.w / 2 - bl.x) < e.w / 2 + bl.r && Math.abs(e.y + e.h / 2 - bl.y) < e.h / 2 + bl.r) {
+        if (bl.kind === 'boom' || bl.kind === 'fireorb') { explode(bl.x, bl.y, false, 4); hurtEnemy(e, bl.dmg, bl.x); }
+        else hurtEnemy(e, bl.dmg, bl.x);
+        hit = true; break;
+      }
+    }
+    if (!hit && S.boss && !S.boss.dead) {
+      const c = bossCore(S.boss), bd = bossBody(S.boss);
+      if (Math.hypot(c.x - bl.x, c.y - bl.y) < c.r + bl.r) {
+        if (bl.kind === 'boom' || bl.kind === 'fireorb') explode(bl.x, bl.y, false, 0);
+        hurtBoss(bl.dmg); hit = true;
+      } else if (overlap({ x: bl.x - 2, y: bl.y - 2, w: 4, h: 4 }, bd)) {
+        S.parts.push({ x: bl.x, y: bl.y, vx: -bl.vx * 0.2, vy: -40, life: 0.15, col: '#ffe9a8', r: 2, ring: false });
+        hit = true; // armor: sparks, no damage — aim for the core
+      }
+    }
+    if (!hit) for (const c of S.carriers) {
+      if (!c.dead && Math.abs(c.x - bl.x) < 16 && Math.abs(c.y - bl.y) < 12) {
+        c.dead = true; explode(c.x, c.y, false); addScore(300, c.x, c.y);
+        S.pods.push({ x: c.x - 8, y: c.y, w: 16, h: 16, vy: 30, vx: 0, kind: c.pod, t: 0 });
+        hit = true; break;
+      }
+    }
+    bl.dead = hit;
+  }
+  S.bullets = S.bullets.filter(b => !b.dead);
+  for (const bl of S.ebullets) {
+    if (bl.bomb) bl.vy += GRAV * 0.7 * dt;
+    bl.x += bl.vx * dt; bl.y += bl.vy * dt; bl.life -= dt;
+    let hit = bl.life <= 0 || solidAt(bl.x - 1, bl.y - 1, 2, 2);
+    if (bl.bomb && hit) explode(bl.x, bl.y, false, 0);
+    if (!hit && !p.dead && p.invuln <= 0 && Math.abs(p.x + p.w / 2 - bl.x) < 14 && Math.abs(p.y + p.h / 2 - bl.y) < 24) {
+      hurtPlayer(bl.bomb ? 10 : 6, bl.x); hit = true;
+    }
+    bl.dead = hit;
+  }
+  S.ebullets = S.ebullets.filter(b => !b.dead);
+  // pods on the ground
+  for (const pod of S.pods) {
+    pod.t += dt; pod.vy += GRAV * dt; pod.y += pod.vy * dt;
+    const s = solidAt(pod.x, pod.y, pod.w, pod.h);
+    if (s) { pod.y = s.y - pod.h; pod.vy = 0; }
+    if (!p.dead && overlap(p, pod)) {
+      pod.got = true;
+      if (p.pods.length < 2) { p.pods.push(pod.kind); p.podAge.push(0); }
+      else { p.pods[0] = p.pods[1]; p.pods[1] = pod.kind; }
+      SFX.pod(); floatText(p.x, p.y - 14, POD_INFO[pod.kind].name + '!', POD_INFO[pod.kind].col);
+      updateHUD();
+    }
+  }
+  S.pods = S.pods.filter(x => !x.got);
+  // carriers fly in when camera approaches their trigger
+  for (const ct of carrierTimes) {
+    if (S.carriersDone.has(ct.at)) continue;
+    if (S.camX + VW > ct.at) {
+      S.carriersDone.add(ct.at);
+      S.carriers.push({ x: S.camX + VW + 30, y: 90, t: 0, pod: ct.pod, dead: false, baseY: 90 });
+    }
+  }
+  for (const c of S.carriers) { c.t += dt; c.x -= 46 * dt; c.y = c.baseY + Math.sin(c.t * 3) * 14; if (c.x < S.camX - 40) c.dead = true; }
+  S.carriers = S.carriers.filter(c => !c.dead);
+  // enemy spawns as camera nears
+  for (let i = 0; i < spawns.length; i++) {
+    if (S.spawned.has(i)) continue;
+    if (S.camX + VW + 30 > spawns[i].x) { S.spawned.add(i); const e = makeEnemy(spawns[i].type, spawns[i].x); e.x = spawns[i].x; S.enemies.push(e); }
+  }
+  if (!S.bossSpawned && S.camX > 1720) { S.bossSpawned = true; spawnBoss(); }
+}
+
+// ================= render =================
+function drawSprite(spr, cx, feetY, flip) {
+  ctx.save();
+  ctx.translate(Math.round(cx), Math.round(feetY));
+  if (flip) ctx.scale(-1, 1);
+  ctx.drawImage(spr, -spr._w / 2, -spr._h);
+  ctx.restore();
+}
+function render() {
+  const p = S.player;
+  ctx.setTransform(2, 0, 0, 2, 0, 0);
+  // sky
+  const sky = ctx.createLinearGradient(0, 0, 0, VH);
+  if (S.camX > 1700) { sky.addColorStop(0, '#7d5ba6'); sky.addColorStop(1, '#f2a65a'); }
+  else { sky.addColorStop(0, '#5db9f5'); sky.addColorStop(1, '#bfeaff'); }
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, VW, VH);
+  // sun + clouds (parallax .15)
+  ctx.fillStyle = '#fff3a0'; ctx.beginPath(); ctx.arc(320 - S.camX * 0.05 % 500, 42, 17, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.85)';
+  for (let i = 0; i < 6; i++) { const cx = ((i * 173 - S.camX * 0.15) % 480 + 480) % 480 - 40;
+    ctx.fillRect(cx, 26 + (i % 3) * 22, 52, 9); ctx.fillRect(cx + 12, 20 + (i % 3) * 22, 28, 8); }
+  // far hills (parallax .35)
+  ctx.fillStyle = S.camX > 1700 ? '#5d4a7a' : '#57b24a';
+  ctx.beginPath(); ctx.moveTo(0, VH);
+  for (let x = 0; x <= VW; x += 8) { const wx = x + S.camX * 0.35;
+    ctx.lineTo(x, 196 - Math.sin(wx * 0.008) * 26 - Math.sin(wx * 0.021) * 10); }
+  ctx.lineTo(VW, VH); ctx.fill();
+  // ruins pillars / fortress silhouette (parallax .6)
+  for (let i = 0; i < 14; i++) {
+    const wx = i * 210 + 60, sx = wx - S.camX * 0.6;
+    if (sx < -70 || sx > VW + 40) continue;
+    if (wx > 1750) { ctx.fillStyle = '#3a4157'; ctx.fillRect(sx, 96, 54, 152); ctx.fillStyle = '#ff5340'; ctx.fillRect(sx + 8, 108, 6, 6); ctx.fillRect(sx + 38, 130, 6, 6); }
+    else { ctx.fillStyle = '#8a9a5b'; ctx.fillRect(sx, 168, 20, 80); ctx.fillRect(sx - 5, 160, 30, 10); }
+  }
+  ctx.save();
+  const shx = S.shake ? (Math.random() - .5) * 2 * S.shake : 0, shy = S.shake ? (Math.random() - .5) * 2 * S.shake : 0;
+  ctx.translate(-Math.round(S.camX + shx), Math.round(shy));
+  // solids
+  for (const s of solids) {
+    if (s.pit) continue;
+    if (s.x + s.w < S.camX - 20 || s.x > S.camX + VW + 20) continue;
+    if (s.hang) {
+      ctx.fillStyle = '#4a3b28'; ctx.fillRect(s.x, s.y, s.w, s.h);
+      ctx.fillStyle = '#ffd23e'; for (let x = s.x + 4; x < s.x + s.w - 4; x += 16) ctx.fillRect(x, s.y + 3, 8, 4);
+      continue;
+    }
+    const fort = s.x > 1800;
+    ctx.fillStyle = fort ? '#565f73' : '#7a4a26'; ctx.fillRect(s.x, s.y, s.w, s.h);
+    ctx.fillStyle = fort ? '#39415a' : '#5e3719';
+    for (let x = s.x + 6; x < s.x + s.w; x += 26) ctx.fillRect(x, s.y + 14, 12, 5);
+    ctx.fillStyle = fort ? '#78839c' : '#57b24a'; ctx.fillRect(s.x, s.y, s.w, 7);
+    ctx.fillStyle = fort ? '#9aa7c2' : '#8fe06a'; ctx.fillRect(s.x, s.y, s.w, 3);
+    if (fort) { ctx.fillStyle = '#ffd23e'; for (let x = s.x + 4; x < s.x + s.w; x += 34) { ctx.save(); ctx.translate(x, s.y + 16); ctx.rotate(0.6); ctx.fillRect(-7, -2, 14, 4); ctx.restore(); } }
+  }
+  // fortress gate behind boss
+  ctx.fillStyle = '#2e3448'; ctx.fillRect(2400, 60, 150, 188);
+  ctx.fillStyle = '#454f6e'; ctx.fillRect(2412, 74, 126, 174);
+  ctx.fillStyle = '#ff5340'; ctx.fillRect(2466, 84, 18, 10);
+  // pods on ground
+  for (const pod of S.pods) {
+    ctx.fillStyle = POD_INFO[pod.kind].col; ctx.fillRect(pod.x, pod.y + Math.sin(pod.t * 6) * 2, pod.w, pod.h);
+    ctx.fillStyle = '#10131f'; ctx.font = '900 11px Trebuchet MS'; ctx.textAlign = 'center';
+    ctx.fillText(pod.kind, pod.x + 8, pod.y + 12 + Math.sin(pod.t * 6) * 2);
+  }
+  // carriers
+  for (const c of S.carriers) drawSprite(CARRIER, c.x, c.y + 12, false);
+  // enemies
+  for (const e of S.enemies) {
+    if (e.dead) continue;
+    let spr = e.type === 'shooter' || e.type === 'lobber' ? SOL.shoot : (Math.floor(e.t * 8) % 2 ? SOL.run1 : SOL.run2);
+    if (e.heldBy) spr = SOL.held;
+    if (e.thrown) { ctx.save(); ctx.translate(e.x + e.w / 2, e.y + e.h / 2); ctx.rotate(S.t * 14); ctx.drawImage(spr, -spr._w / 2, -spr._h / 2); ctx.restore(); }
+    else drawSprite(spr, e.x + e.w / 2, e.y + e.h, e.face > 0);
+    if (e.flashT > 0) { ctx.fillStyle = 'rgba(255,255,255,.55)'; ctx.fillRect(e.x, e.y, e.w, e.h); }
+  }
+  // boss
+  if (S.boss && !S.boss.done) drawBoss(S.boss);
+  // player
+  if (!p.dead && !(p.invuln > 0 && Math.floor(S.t * 14) % 2)) {
+    let spr = HERO.stand;
+    if (p.hanging) spr = HERO.hang;
+    else if (p.held) spr = HERO.hold;
+    else if (p.slideT > 0) spr = HERO.slide;
+    else if (!p.onGround) spr = HERO.jump;
+    else if (Math.abs(p.vx) > 12) spr = Math.floor(p.animT * 11) % 2 ? HERO.run1 : HERO.run2;
+    drawSprite(spr, p.x + p.w / 2, p.y + p.h, p.face < 0);
+    // gun arm at shoulder, rotated to aim
+    ctx.save();
+    ctx.translate(p.x + p.w / 2, p.y + 15);
+    ctx.rotate(p.aim); if (Math.cos(p.aim) < 0) ctx.scale(1, -1);
+    ctx.drawImage(HERO.gun, 2, -4);
+    ctx.restore();
+    if (p.invuln > 0.6) { /* spawn shield shimmer */ }
+  }
+  // beam + flame
+  if (p.beam) {
+    const d = beamRange(p);
+    ctx.strokeStyle = p.beam.flame ? '#ff7a2e' : '#aef4ff'; ctx.lineWidth = p.beam.thick;
+    ctx.beginPath(); ctx.moveTo(p.beam.x, p.beam.y);
+    ctx.lineTo(p.beam.x + Math.cos(p.beam.ang) * d, p.beam.y + Math.sin(p.beam.ang) * d); ctx.stroke();
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(p.beam.x, p.beam.y);
+    ctx.lineTo(p.beam.x + Math.cos(p.beam.ang) * d, p.beam.y + Math.sin(p.beam.ang) * d); ctx.stroke();
+  }
+  // bullets
+  for (const b of S.bullets) {
+    ctx.fillStyle = b.kind === 'orb' || b.kind === 'CF' ? '#7dff6a' : b.kind === 'zap' ? '#aef4ff' :
+                    b.kind === 'boom' || b.kind === 'fireorb' ? '#ff7a2e' : b.kind === 'pierce' ? '#53d9ff' : '#ffe14d';
+    ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 1, 0, 7); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(b.x, b.y, 1.4, 0, 7); ctx.fill();
+  }
+  for (const b of S.ebullets) { ctx.fillStyle = b.bomb ? '#23262e' : '#ff5340'; ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 0.8, 0, 7); ctx.fill();
+    ctx.fillStyle = '#ffd23e'; ctx.fillRect(b.x - 1, b.y - 1, 2, 2); }
+  // particles
+  for (const pt of S.parts) {
+    if (pt.ring) { ctx.strokeStyle = pt.col; ctx.globalAlpha = Math.max(0, pt.life * 3); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(pt.x, pt.y, pt.r + (0.3 - pt.life) * 60, 0, 7); ctx.stroke(); ctx.globalAlpha = 1; }
+    else { ctx.fillStyle = pt.col; ctx.fillRect(pt.x - pt.r / 2, pt.y - pt.r / 2, pt.r, pt.r); }
+  }
+  // float texts
+  ctx.font = '900 11px Trebuchet MS'; ctx.textAlign = 'center';
+  for (const f of S.floats) { ctx.fillStyle = f.col; ctx.globalAlpha = Math.min(1, f.life * 2); ctx.fillText(f.txt, f.x, f.y); ctx.globalAlpha = 1; }
+  ctx.restore();
+  if (S.flash > 0) { ctx.fillStyle = `rgba(255,240,200,${S.flash * 0.7})`; ctx.fillRect(0, 0, VW, VH); }
+}
+function drawBoss(b) {
+  const flash = b.flashT > 0;
+  // legs
+  ctx.fillStyle = flash ? '#fff' : '#39415a';
+  ctx.fillRect(b.x - 34, b.y - 34, 16, 34); ctx.fillRect(b.x + 18, b.y - 34, 16, 34);
+  ctx.fillRect(b.x - 40, b.y - 6, 26, 6); ctx.fillRect(b.x + 14, b.y - 6, 26, 6);
+  // arms: segments from shoulders to fists
+  for (const side of [-1, 1]) {
+    const f = bossFist(b, side), sx = b.x + side * 40, sy = b.y - 66;
+    const n = 4;
+    for (let i = 1; i <= n; i++) {
+      const t = i / (n + 1), x = sx + (f.x + 11 - sx) * t, y = sy + (f.y + 11 - sy) * t;
+      ctx.fillStyle = flash ? '#fff' : (i % 2 ? '#78839c' : '#565f73');
+      ctx.fillRect(x - 8, y - 8, 16, 16);
+      ctx.fillStyle = '#ffd23e'; ctx.fillRect(x - 2, y - 2, 4, 4);
+    }
+    ctx.fillStyle = flash ? '#fff' : '#e8402a'; ctx.fillRect(f.x, f.y, f.w, f.h);
+    ctx.fillStyle = '#9c1c0d'; ctx.fillRect(f.x + 3, f.y + 14, f.w - 6, 5);
+  }
+  // torso
+  ctx.fillStyle = flash ? '#fff' : '#565f73'; ctx.fillRect(b.x - 46, b.y - 96, 92, 66);
+  ctx.fillStyle = flash ? '#fff' : '#39415a'; ctx.fillRect(b.x - 46, b.y - 96, 92, 10);
+  ctx.fillStyle = '#ffd23e'; for (let x = -38; x < 40; x += 17) ctx.fillRect(b.x + x, b.y - 40, 9, 5);
+  // head
+  ctx.fillStyle = flash ? '#fff' : '#78839c'; ctx.fillRect(b.x - 15, b.y - 118, 30, 24);
+  ctx.fillStyle = '#ff2e2e'; ctx.fillRect(b.x - 10, b.y - 108, 20, 5);
+  // core (weak point)
+  const c = bossCore(b), pulse = 1 + Math.sin(S.t * 6) * 0.15;
+  ctx.fillStyle = '#ff2e88'; ctx.beginPath(); ctx.arc(c.x, c.y, c.r * pulse, 0, 7); ctx.fill();
+  ctx.fillStyle = '#ffd7f2'; ctx.beginPath(); ctx.arc(c.x, c.y, c.r * 0.45 * pulse, 0, 7); ctx.fill();
+}
+
+// ================= main loop =================
+let last = 0, acc = 0;
+function frame(ts) {
+  requestAnimationFrame(frame);
+  if (!last) last = ts;
+  let dt = Math.min(0.1, (ts - last) / 1000); last = ts;
+  if (S.mode !== 'play') { render(); return; }
+  if (S.hitstop > 0) { S.hitstop -= dt; render(); return; }
+  acc += dt;
+  const step = 1 / 60;
+  while (acc >= step) {
+    acc -= step; S.t += step;
+    const inp = readInput();
+    updatePlayer(inp, step);
+    updateEnemies(step);
+    updateBoss(step);
+    updateProjectiles(step);
+    for (const pt of S.parts) { pt.life -= step; pt.x += pt.vx * step; pt.y += pt.vy * step; if (pt.drag) { pt.vx *= pt.drag; pt.vy *= pt.drag; } }
+    S.parts = S.parts.filter(x => x.life > 0);
+    for (const f of S.floats) { f.life -= step; f.y -= 22 * step; }
+    S.floats = S.floats.filter(x => x.life > 0);
+    S.shake *= Math.pow(0.001, step); if (S.shake < 0.1) S.shake = 0;
+    S.flash = Math.max(0, S.flash - step * 2);
+    // camera
+    const p = S.player;
+    if (S.arenaLock) { S.camX = Math.min(LEVEL_W - VW, S.camX + 320 * step); S.camX = Math.min(S.camX, p.x + p.w - 36); }
+    else S.camX = Math.max(0, Math.min(LEVEL_W - VW, p.x + p.w / 2 - VW * 0.42));
+    updateHUD();
+  }
+  render();
+}
+function endStage(win) {
+  S.mode = 'end';
+  document.getElementById('endTitle').textContent = win ? 'STAGE CLEAR!' : 'GAME OVER';
+  document.getElementById('endSub').textContent = win
+    ? `The golem is scrap. Final score: ${S.score}. That is the Gunstar feel: never stop shooting, and throw a man whenever possible.`
+    : `Final score: ${S.score}.`;
+  document.getElementById('endOv').classList.remove('hidden');
+}
+function startGame() {
+  initAudio();
+  newGame(); S.mode = 'play';
+  document.getElementById('titleOv').classList.add('hidden');
+  document.getElementById('endOv').classList.add('hidden');
+}
+document.getElementById('btnStart').addEventListener('click', startGame);
+document.getElementById('btnAgain').addEventListener('click', startGame);
+addEventListener('pointerdown', initAudio);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) initAudio(); });
+
+newGame();
+requestAnimationFrame(frame);
+
+// debug hooks for the QA harness (staging only; gameplay input stays real)
+window.__gun = {
+  S: () => S,
+  start: startGame,
+  warp(x) { const p = S.player; p.x = x; p.y = GROUND_Y - 200; p.vy = 0; },
+  setPods(a, b) { S.player.pods = b ? [a, b] : [a]; updateHUD(); },
+  hurt(n) { hurtPlayer(n, S.player.x - 10); },
+};
+</script>
+</body>
+</html>
