@@ -243,7 +243,7 @@ const VEH_TYPES = [
 ];
 
 function reset(){
-  player = { x: W/2, y: H*0.62, vx: 0, vy: 0, heading: 0, hp: 100, fireT: 0, hurtT: 0, dead: false };
+  player = { x: W/2, y: H*0.62, vx: 0, vy: 0, heading: 0, sx: 0, sy: 0, turret: -Math.PI/2, hp: 100, fireT: 0, hurtT: 0, dead: false };
   enemies = []; bullets = []; ebullets = []; booms = []; pickups = []; wrecks = []; barrels = []; props = [];
   kills = 0; score = 0; distM = 0; elapsed = 0; shake = 0; spawnT = 0; barrelT = 2.5; propT = 0;
   for (let i = 0; i < 6; i++) spawnEnemy(true);
@@ -356,25 +356,42 @@ function update(dt){
   if (keys['s'] || keys['arrowdown']) iy += 1;
   const il = Math.hypot(ix, iy); if (il > 1){ ix /= il; iy /= il; }
 
-  const scroll = 300 - iy * 130;                       // world speed (auto-drive + stick)
-  player.x += ix * 265 * dt;
+  // half-sensitivity drive: smooth the stick (exp lerp ~6/s), halve the
+  // stick's speed influence, and cap the heading turn rate at ~half the old
+  // chase rate — the truck swoops wide instead of snapping around.
+  const sk = 1 - Math.exp(-6 * dt);
+  player.sx += (ix - player.sx) * sk;
+  player.sy += (iy - player.sy) * sk;
+  const scroll = 300 - player.sy * 65;                  // world speed (auto-drive + stick)
+  player.x += player.sx * 265 * dt;
   player.x = Math.max(26, Math.min(W - 26, player.x));
-  player.y = H * 0.62 + iy * 90;
-  player.heading += ((ix * 0.55) - player.heading) * Math.min(1, dt * 7);
+  player.y = H * 0.62 + player.sy * 90;
+  const dh = (player.sx * 0.55) - player.heading;
+  const maxDh = 1.9 * dt;
+  player.heading += Math.max(-maxDh, Math.min(maxDh, dh));
   distM += scroll * dt / 46;
   score = kills * 100 + Math.floor(distM);
   if (player.hurtT > 0) player.hurtT -= dt;
 
-  // firing: aim stick deflected, or mouse held / space
+  // firing: aim stick deflected, or mouse held / space. Half-sensitivity
+  // aim: the turret CHASES the aim angle at a capped turn rate instead of
+  // snapping to it, and HOLDS its last angle when the stick centres.
   player.fireT -= dt;
-  let aim = null;
-  if (av.mag > 0.25) aim = Math.atan2(av.y, av.x);
-  else if (mouse.down || keys[' ']) aim = Math.atan2(mouse.y - player.y, mouse.x - player.x);
-  if (aim !== null && player.fireT <= 0 && !player.dead){
-    player.fireT = 0.115;
-    const sp = 740, gx = player.x + Math.cos(player.heading - Math.PI/2) * 6, gy = player.y - 20;
-    bullets.push({ x: gx, y: gy, vx: Math.cos(aim) * sp, vy: Math.sin(aim) * sp, life: 0.85 });
-    blip(660 + Math.random()*90, 0.06, 'square', 0.10);
+  let aimTarget = null;
+  if (av.mag > 0.2) aimTarget = Math.atan2(av.y, av.x);
+  else if (mouse.down || keys[' ']) aimTarget = Math.atan2(mouse.y - player.y, mouse.x - player.x);
+  if (aimTarget !== null){
+    let da = aimTarget - player.turret;
+    while (da > Math.PI) da -= Math.PI * 2;
+    while (da < -Math.PI) da += Math.PI * 2;
+    const maxDa = 3.5 * dt;
+    player.turret += Math.max(-maxDa, Math.min(maxDa, da));
+    if (player.fireT <= 0 && !player.dead){
+      player.fireT = 0.115;
+      const sp = 740, gx = player.x + Math.cos(player.heading - Math.PI/2) * 6, gy = player.y - 20;
+      bullets.push({ x: gx, y: gy, vx: Math.cos(player.turret) * sp, vy: Math.sin(player.turret) * sp, life: 0.85 });
+      blip(660 + Math.random()*90, 0.06, 'square', 0.10);
+    }
   }
 
   // spawn pressure
