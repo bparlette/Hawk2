@@ -1,0 +1,1025 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Light It Up! — hang the Christmas lights</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#565d9e;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;image-rendering:pixelated;image-rendering:crisp-edges;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;text-shadow:0 2px 0 rgba(60,60,120,.55),0 0 12px rgba(80,80,160,.6);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;}
+  .chip{background:rgba(38,40,92,.55);border:2px solid rgba(255,255,255,.35);border-radius:14px;padding:5px 11px;font-weight:800;font-size:17px;letter-spacing:.3px;backdrop-filter:blur(2px);}
+  .chip small{display:block;font-size:10px;font-weight:700;opacity:.85;letter-spacing:1.2px;}
+  #hudMeter{left:50%;transform:translateX(-50%);bottom:calc(14px + env(safe-area-inset-bottom));width:min(88vw,430px);text-align:center;}
+  #meterLabel{font-size:15px;font-weight:800;margin-bottom:5px;}
+  #meterBarWrap{height:14px;border-radius:8px;background:rgba(30,32,80,.55);border:2px solid rgba(255,255,255,.4);overflow:hidden;}
+  #meterBar{height:100%;width:0%;border-radius:6px;background:linear-gradient(90deg,#ff5a4e,#ffd23e,#57d977,#4eb8ff);transition:width .15s;}
+  #toast{top:22%;left:50%;transform:translateX(-50%);font-size:30px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
+  #hint{bottom:calc(64px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:13px;font-weight:700;opacity:.9;text-align:center;width:92vw;}
+  #musicBtn:not(.playing){animation:musicPulse 1.6s ease-in-out infinite;}
+  @keyframes musicPulse{0%,100%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 0 rgba(255,217,138,.55);}50%{box-shadow:0 3px 14px rgba(90,10,10,.45),0 0 0 10px rgba(255,217,138,0);}}
+  #endCard{position:fixed;z-index:1250;left:50%;top:50%;transform:translate(-50%,-50%);width:min(86vw,380px);
+    background:rgba(34,36,88,.92);border:2px solid rgba(255,255,255,.45);border-radius:20px;padding:20px 18px 16px;
+    color:#fff;text-align:center;display:none;box-shadow:0 10px 40px rgba(10,10,50,.6);}
+  #endCard.show{display:block;}
+  #endTitle{font-size:26px;font-weight:900;margin-bottom:6px;text-shadow:0 2px 0 rgba(60,60,120,.55);}
+  #endStats{font-size:15px;font-weight:700;line-height:1.55;opacity:.95;margin-bottom:14px;}
+  .endBtns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;}
+  .endBtns button{padding:10px 16px;border-radius:999px;background:linear-gradient(180deg,#cf4040,#a32424);
+    border:2px solid #ffd98a;font-size:14px;font-weight:800;letter-spacing:.3px;color:#fff;cursor:pointer;
+    box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);font-family:inherit;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="hudTop">
+  <div class="chip"><small>SCORE</small><span id="hudScore">0</span></div>
+  <div class="chip" style="text-align:right"><small>TIL MIDNIGHT</small><span id="hudClock">2:30</span></div>
+</div>
+<div class="hud" id="hudMeter">
+  <div id="meterLabel">TOWN GLOW 0% — light the street!</div>
+  <div id="meterBarWrap"><div id="meterBar"></div></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="hint">stick / arrows to walk — HOLD A or SPACE to string lights as you go · B = dash</div>
+<div id="endCard">
+  <div id="endTitle">🌙 MIDNIGHT!</div>
+  <div id="endStats"></div>
+  <div class="endBtns">
+    <button id="btnAgain" type="button">↻ LIGHT IT AGAIN</button>
+    <button id="btnFree" type="button">✨ FREE PLAY</button>
+  </div>
+</div>
+<button id="musicBtn" data-snowmusic-ui onclick="SnowMusic.toggle()" aria-label="toggle music" style="position:fixed;top:calc(env(safe-area-inset-top, 0px) + 64px);left:50%;transform:translateX(-50%);z-index:1300;padding:10px 20px;border-radius:999px;background:linear-gradient(180deg,#cf4040,#a32424);border:2px solid #ffd98a;font-size:16px;font-weight:800;letter-spacing:.4px;color:#fff;cursor:pointer;box-shadow:0 3px 14px rgba(90,10,10,.45);text-shadow:0 1px 2px rgba(0,0,0,.4);">🎵 MUSIC: OFF</button>
+
+<script src="music.js"></script>
+<script>SnowMusic.attach();</script>
+<script>
+  // keep the music button's label honest: it polls the real playing state,
+  // so auto-start on first tap anywhere flips it to ON without a button tap.
+  (function(){
+    var btn = document.getElementById('musicBtn');
+    function sync(){
+      var on = !!(window.SnowMusic && SnowMusic.isPlaying());
+      btn.textContent = on ? '🔊 MUSIC: ON' : '🎵 MUSIC: OFF';
+      btn.classList.toggle('playing', on);
+    }
+    btn.addEventListener('click', function(){ setTimeout(sync, 80); });
+    setInterval(sync, 600); sync();
+  })();
+</script>
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ---------- guards: no double-tap zoom / gestures ----------
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive:false });
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------- canvas: low internal resolution, chunky pixels ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const buf = document.createElement('canvas');
+const b = buf.getContext('2d');
+let VW = 0, VH = 0;           // screen css px
+let BW = 0, BH = 0;           // internal pixel buffer
+function resize(){
+  VW = innerWidth; VH = innerHeight;
+  cv.width = VW; cv.height = VH;
+  const scale = Math.max(2, Math.round(VW / 150));   // ~150 internal px across a phone
+  BW = Math.ceil(VW / scale); BH = Math.ceil(VH / scale);
+  buf.width = BW; buf.height = BH;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- utils ----------
+const clamp = (v,a,c) => v<a?a:(v>c?c:v);
+const lerp = (a,c,t) => a+(c-a)*t;
+const dist2 = (x1,y1,x2,y2) => { const dx=x2-x1, dy=y2-y1; return dx*dx+dy*dy; };
+function mulberry32(seed){ let t = seed>>>0; return function(){ t+=0x6D2B79F5; let r=Math.imul(t^t>>>15,1|t); r^=r+Math.imul(r^r>>>7,61|r); return ((r^r>>>14)>>>0)/4294967296; }; }
+
+// ---------- palette (lavender-blue dusk, evening grade — Big Snowman's world after dark) ----------
+const PAL = {
+  snowA:'#b7bbdf', snowB:'#a9add6', snowC:'#c6c9ec', drift:'#ccd0f2',
+  shadow:'rgba(88,94,158,0.42)', track:'rgba(140,146,200,0.5)',
+  pineDark:'#37455e', pineMid:'#4d6082', pineSnow:'#e2e8ff', trunk:'#453743',
+  bare:'#55424f', rock:'#8387b0', rockHi:'#c2c7e6',
+  lampGlow:'rgba(255,196,92,', charCoat:'#d84f4f', charHat:'#e8762c'
+};
+
+// ---------- sprites (procedural, drawn once — same factory as Big Snowman) ----------
+function mkSprite(w,h,fn){ const c=document.createElement('canvas'); c.width=w; c.height=h; fn(c.getContext('2d'),w,h); return c; }
+function silhouette(src, color){
+  const c = document.createElement('canvas'); c.width=src.width; c.height=src.height;
+  const g = c.getContext('2d'); g.drawImage(src,0,0); g.globalCompositeOperation='source-in'; g.fillStyle=color; g.fillRect(0,0,c.width,c.height);
+  return c;
+}
+function pineSprite(s, snowy){
+  return mkSprite(24*s, 30*s, (g) => {
+    const R = mulberry32(s*77+ (snowy?5:9));
+    g.fillStyle = PAL.trunk; g.fillRect(11*s, 26*s, 2*s, 4*s);
+    for (let tier=0; tier<5; tier++){
+      const ty = 26*s - tier*5*s, wdt = (11 - tier*1.7)*s;
+      g.fillStyle = tier%2 ? PAL.pineMid : PAL.pineDark;
+      g.beginPath(); g.moveTo(12*s-wdt/2, ty); g.lineTo(12*s+wdt/2, ty); g.lineTo(12*s, ty-6.5*s); g.closePath(); g.fill();
+      if (snowy){ g.fillStyle = PAL.pineSnow; const n = 3+(R()*4|0);
+        for (let i=0;i<n;i++){ const px = 12*s + (R()-0.5)*wdt*0.8, py = ty - R()*3*s; g.fillRect(px, py, (1.6+R()*2)*s, 1.1*s); } }
+    }
+    g.fillStyle = PAL.pineSnow; g.fillRect(11*s, 0, 2*s, 2.4*s);
+  });
+}
+function bareSprite(v){
+  return mkSprite(30, 34, (g) => {
+    const R = mulberry32(v*131+7);
+    g.strokeStyle = PAL.bare; g.lineWidth = 1.6; g.lineCap='round';
+    const branch = (x,y,ang,len,w,depth) => {
+      if (depth<=0 || len<1.6) return;
+      const nx = x+Math.cos(ang)*len, ny = y+Math.sin(ang)*len;
+      g.lineWidth = w; g.beginPath(); g.moveTo(x,y); g.lineTo(nx,ny); g.stroke();
+      const n = depth>3 ? 2 : (R()<0.75?2:1);
+      for (let i=0;i<n;i++) branch(nx, ny, ang + (R()-0.5)*1.15 - 0.12, len*(0.68+R()*0.16), Math.max(0.6,w*0.66), depth-1);
+    };
+    branch(15, 33, -Math.PI/2, 9, 2.2, 5);
+    g.fillStyle = 'rgba(232,236,255,0.85)';
+    for (let i=0;i<7;i++) g.fillRect(4+R()*22, 6+R()*16, 1.6, 1);
+  });
+}
+// ---------- Christmas lights: bulb layouts shared by sprites + twinkle pass ----------
+const BULB_COLS = ['#ff5a4e','#ffd23e','#57d977','#4eb8ff','#ff9ff3','#ffb35c'];
+const CHALET_BULBS = [];   // along the front eave of the 96x84 chalet sprite
+for (let i=0;i<=10;i++){ const t=i/10; CHALET_BULBS.push({ x: 8+80*t, y: 54 + Math.sin(t*Math.PI)*7, c: BULB_COLS[i % BULB_COLS.length] }); }
+const TREE_BULBS = [];     // spiral wrap on the 110x140 big-tree sprite
+for (let k=0;k<27;k++){ const t=k/26, ang = t*Math.PI*5.5, rad = 40*(1-t)+4;
+  TREE_BULBS.push({ x: 55 + Math.cos(ang)*rad, y: 122 - t*100, c: BULB_COLS[k % BULB_COLS.length] }); }
+const PINE_BULBS = [];     // spiral wrap in unit space, mapped onto any pine sprite rect
+for (let k=0;k<16;k++){ const t=k/15, ang = t*Math.PI*4.5, rad = 0.34*(1-t)+0.03;
+  PINE_BULBS.push({ x: 0.5 + Math.cos(ang)*rad, y: 0.90 - t*0.78, c: BULB_COLS[k % BULB_COLS.length] }); }
+function starPath(g, x, y, r){ g.beginPath(); for (let i=0;i<8;i++){ const a = i*Math.PI/4 - Math.PI/2, rr = i%2 ? r*0.45 : r;
+  const px = x+Math.cos(a)*rr, py = y+Math.sin(a)*rr; i ? g.lineTo(px,py) : g.moveTo(px,py); } g.closePath(); }
+function chaletSprite(v){
+  return mkSprite(96, 84, (g) => {
+    g.fillStyle = '#63452c'; g.fillRect(16, 46, 64, 38);                                   // walls
+    g.fillStyle = 'rgba(0,0,0,0.18)'; for (let y=53; y<84; y+=7) g.fillRect(16, y, 64, 1);  // planks
+    g.fillStyle = '#4e3423'; g.fillRect(16,46,4,38); g.fillRect(76,46,4,38);                // corner beams
+    g.fillStyle = '#755134'; g.beginPath(); g.moveTo(26,48); g.lineTo(48,24); g.lineTo(70,48); g.closePath(); g.fill(); // gable
+    g.fillStyle = '#483626'; g.beginPath(); g.moveTo(2,52); g.lineTo(48,6); g.lineTo(94,52); g.lineTo(84,52); g.lineTo(48,16); g.lineTo(12,52); g.closePath(); g.fill(); // roof slab
+    g.fillStyle = '#e6eaff'; g.beginPath(); g.moveTo(10,44); g.lineTo(48,6); g.lineTo(86,44); g.lineTo(76,44); g.lineTo(48,15); g.lineTo(20,44); g.closePath(); g.fill(); // snow on roof
+    g.fillStyle = '#bfc3e2'; g.fillRect(20, 42, 56, 3);
+    const cx = v === 1 ? 24 : 64;                                                          // chimney
+    g.fillStyle = '#71768f'; g.fillRect(cx, 8, 10, 22); g.fillStyle = '#e6eaff'; g.fillRect(cx-1, 6, 12, 4);
+    const win = (x, y) => { g.fillStyle = '#8a5a20'; g.fillRect(x-1, y-1, 12, 14); g.fillStyle = '#ffd98a'; g.fillRect(x, y, 10, 12);
+      g.fillStyle = '#fff3c4'; g.fillRect(x+2, y+2, 3, 4); g.fillStyle = '#8a5a20'; g.fillRect(x+4, y, 2, 12); g.fillRect(x, y+5, 10, 2); };
+    win(24, 60); win(62, 60); win(43, 32);                                                 // warm windows
+    g.fillStyle = '#453022'; g.fillRect(43, 64, 11, 20);                                   // door
+    g.fillStyle = '#2e7d4f'; g.beginPath(); g.arc(48.5, 70, 3.2, 0, 7); g.fill();          // wreath
+    g.fillStyle = '#d84f4f'; g.beginPath(); g.arc(48.5, 70, 1.2, 0, 7); g.fill();
+    g.strokeStyle = 'rgba(30,30,50,0.7)'; g.lineWidth = 1; g.beginPath();                  // eave light string (dim base)
+    CHALET_BULBS.forEach((bl, i) => { i ? g.lineTo(bl.x, bl.y) : g.moveTo(bl.x, bl.y); }); g.stroke();
+    for (const bl of CHALET_BULBS){ g.fillStyle = bl.c; g.globalAlpha = 0.45; g.fillRect(bl.x-1, bl.y, 2, 3); }
+    g.globalAlpha = 1;
+  });
+}
+function bigTreeSprite(){
+  return mkSprite(110, 140, (g) => {
+    const R = mulberry32(777);
+    g.fillStyle = PAL.trunk; g.fillRect(51, 128, 8, 12);
+    for (let tier=0; tier<7; tier++){
+      const ty = 130 - tier*16, wdt = 96 - tier*12;
+      g.fillStyle = tier%2 ? PAL.pineMid : PAL.pineDark;
+      g.beginPath(); g.moveTo(55-wdt/2, ty); g.lineTo(55+wdt/2, ty); g.lineTo(55, ty-22); g.closePath(); g.fill();
+      g.fillStyle = PAL.pineSnow; const n = 4+(R()*4|0);
+      for (let i=0;i<n;i++){ const px = 55 + (R()-0.5)*wdt*0.8, py = ty - R()*8; g.fillRect(px, py, 3+R()*4, 2); }
+    }
+    const cols = ['#ff5a4e','#ffd23e','#4eb8ff','#ff9ff3','#57d977'];                      // baubles
+    for (let i=0;i<22;i++){ const t = R(), y = 34 + t*92, wAt = (96 - ((130-y)/16)*12) * 0.36;
+      g.fillStyle = cols[i%5]; g.beginPath(); g.arc(55 + (R()-0.5)*2*wAt, y, 2.2, 0, 7); g.fill(); }
+    for (const bl of TREE_BULBS){ g.fillStyle = bl.c; g.globalAlpha = 0.5; g.fillRect(bl.x-1, bl.y-1, 2.6, 2.6); }
+    g.globalAlpha = 1;
+    g.fillStyle = '#ffd94e'; starPath(g, 55, 10, 7); g.fill();                             // the star
+    g.fillStyle = '#fff3c4'; starPath(g, 55, 10, 3.4); g.fill();
+  });
+}
+const SPR = {
+  pineS: [pineSprite(1,true), pineSprite(1,true)], pineM: [pineSprite(2,true), pineSprite(2,true)],
+  pineL: [pineSprite(3,true), pineSprite(3,false)],
+  bare: [bareSprite(1), bareSprite(2), bareSprite(3)],
+  bush: mkSprite(14,9,(g)=>{ g.fillStyle=PAL.pineDark; for(let i=0;i<6;i++){ g.beginPath(); g.arc(3+i*1.8, 6-(i%2)*1.6, 2.6, 0, 7); g.fill(); } g.fillStyle=PAL.pineSnow; for(let i=0;i<7;i++) g.fillRect(1+i*1.9, 2.4+(i%3), 2, 1.2); }),
+  pile: mkSprite(14,8,(g)=>{ const gr=g.createRadialGradient(7,7,1,7,7,7); gr.addColorStop(0,'#eef0ff'); gr.addColorStop(1,'#bcc0e4'); g.fillStyle=gr; g.beginPath(); g.ellipse(7,6,6.6,3.4,0,0,7); g.fill(); g.fillStyle='#fff'; g.fillRect(5,2,1.4,1.2); }),
+  rock: mkSprite(14,10,(g)=>{ g.fillStyle=PAL.rock; g.beginPath(); g.moveTo(1,9); g.lineTo(3,3); g.lineTo(8,1); g.lineTo(13,4); g.lineTo(13,9); g.closePath(); g.fill(); g.fillStyle=PAL.rockHi; g.beginPath(); g.moveTo(3,3); g.lineTo(8,1); g.lineTo(10,4); g.lineTo(5,5); g.closePath(); g.fill(); g.fillStyle=PAL.pineSnow; g.fillRect(4,1.6,6,1.6); }),
+  lamp: mkSprite(6,16,(g)=>{ g.fillStyle='#332e4a'; g.fillRect(2,5,2,11); g.fillStyle='#ffd98a'; g.fillRect(1,1,4,5); g.fillStyle='#fff3c4'; g.fillRect(2,2,2,3); g.fillStyle='#262240'; g.fillRect(0,0,6,1.4); }),
+  chalet: [chaletSprite(0), chaletSprite(1), chaletSprite(2)],
+  bigtree: [bigTreeSprite()]
+};
+const SHADOWSPR = {};
+for (const k of ['pineS','pineM','pineL','bare','chalet','bigtree']) SHADOWSPR[k] = (Array.isArray(SPR[k])?SPR[k]:[SPR[k]]).map(s => silhouette(s, PAL.shadow));
+// object world radius (collision footprint) by type
+const OBJ_R = { pineS:0.55, pineM:0.8, pineL:1.05, bare:0.7, rock:0.65, bush:0.5, pile:0.55, lamp:0.25, chalet:1.7, bigtree:1.15 };
+// sprite draw size (metres wide) by type
+const OBJ_W = { pineS:2.2, pineM:3.6, pineL:5.2, bare:4.6, rock:1.3, bush:1.2, pile:1.3, lamp:0.8, chalet:4.6, bigtree:8.5 };
+// one low dusk sun for every long shadow
+const SHDX = -1.05, SHDY = 2.3;
+function longShadow(sx, sy, hgtM, radM, ppm, alpha){
+  const ox = SHDX*hgtM*ppm, oy = SHDY*hgtM*ppm, len = Math.hypot(ox, oy);
+  b.save(); b.globalAlpha = alpha; b.fillStyle = PAL.shadow;
+  b.beginPath(); b.ellipse(sx + ox/2, sy + oy/2, len/2 + radM*ppm*0.8, Math.max(1.1, radM*ppm*0.55), Math.atan2(oy, ox), 0, 7); b.fill(); b.restore();
+}
+// twinkle overlay for sprite bulbs: soft brightness cycling, never a strobe.
+// lit=false draws the faint unlit outline so players can see the target.
+function drawBulbs(sx, sy, w, h, sw, sh, bulbs, seed, lit){
+  for (let i=0;i<bulbs.length;i++){
+    const bl = bulbs[i], tw = 0.5 + 0.5*Math.sin(game.t*2.3 + seed + i*1.71);
+    b.globalAlpha = lit ? 0.2 + 0.8*tw : 0.10; b.fillStyle = bl.c;
+    b.fillRect(sx + bl.x/sw*w - 1, sy + bl.y/sh*h - 1, 2.2, 2.2);
+  }
+  b.globalAlpha = 1;
+}
+function drawUnitBulbs(sx, sy, w, h, bulbs, seed, lit){
+  for (let i=0;i<bulbs.length;i++){
+    const bl = bulbs[i], tw = 0.5 + 0.5*Math.sin(game.t*2.3 + seed + i*1.71);
+    b.globalAlpha = lit ? 0.2 + 0.8*tw : 0.10; b.fillStyle = bl.c;
+    b.fillRect(sx + bl.x*w - 1, sy + bl.y*h - 1, 2.2, 2.2);
+  }
+  b.globalAlpha = 1;
+}
+// ---------- ground tile (dithered snow) ----------
+const tile = mkSprite(128,128,(g)=>{
+  g.fillStyle = PAL.snowA; g.fillRect(0,0,128,128);
+  const R = mulberry32(42);
+  for (let i=0;i<2600;i++){ g.fillStyle = R()<0.5?PAL.snowB:PAL.snowC; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+  for (let i=0;i<46;i++){ g.fillStyle = 'rgba(255,255,255,0.9)'; g.fillRect((R()*128)|0,(R()*128)|0,1,1); }
+});
+
+// ---------- world ----------
+const WORLD_RX = 95, WORLD_RY = 58;                 // metres — one cosy village, all of it one street-grid
+const STREET_Y = [-14, 14], STREET_X = 0;           // two horizontal streets + one crossing street
+const GREEN = { x: 16, y: 0, rx: 8.5, ry: 6.2 };    // village green with the big tree
+const SPAWN = { x: -26, y: 14 };
+let objects = [];        // {x,y,type,var,r,alive,seed,chim?,decor?}
+let fences = [];         // {x1,y1,x2,y2,decor}
+let decors = [];         // {kind,x,y,r,w,score,timeAdd,done,label,obj?|fence?}
+let drifts = [];
+
+const game = {
+  t: 0, score: 0, strandLen: 0, street: 1,
+  clock: 150, started: false, over: false, freePlay: false,
+  celebrating: 0, fwT: 0,
+  cam: { x: SPAWN.x, y: SPAWN.y, viewW: 26 },
+  strands: [],           // finished strands: arrays of {x,y} (drape-height points)
+  activeStrand: null,    // points of the strand currently spooling out
+  stringing: false
+};
+const player = { x: SPAWN.x, y: SPAWN.y, vx: 0, vy: 0, face: -Math.PI/2, walk: 0, dashing: false };
+let rng = mulberry32(20261202);
+
+function onStreet(x, y, pad){
+  pad = pad || 0;
+  if (Math.abs(y - STREET_Y[0]) < 3.4 + pad && Math.abs(x) < 76) return true;
+  if (Math.abs(y - STREET_Y[1]) < 3.4 + pad && Math.abs(x) < 76) return true;
+  if (Math.abs(x - STREET_X) < 3.4 + pad && Math.abs(y) < 36) return true;
+  return false;
+}
+function buildWorld(seed){
+  rng = mulberry32(seed);
+  objects = []; fences = []; decors = []; drifts = [];
+  game.strands = []; game.activeStrand = null; game.stringing = false;
+  const addDecor = (d) => { decors.push(d); return d; };
+  // ---- chalets along the streets ----
+  const houseSpots = [];
+  for (const sy of STREET_Y){
+    for (let x = -66; x <= 66; x += 12){
+      const jx = x + (rng()-0.5)*2.4;
+      if (Math.abs(jx) < 7.5) continue;                       // keep the crossing clear
+      houseSpots.push({ x: jx, y: sy + (sy < 0 ? -7 : 7) });
+    }
+  }
+  houseSpots.push({ x: -8.5, y: -24 }, { x: 8.5, y: -24 }, { x: -8.5, y: 24 }, { x: 8.5, y: 24 });
+  for (const hs of houseSpots){
+    const v = (rng()*3)|0;
+    const o = { x: hs.x, y: hs.y, type:'chalet', var:v, r:1.8, alive:true, seed:rng()*1000,
+                chim:{ dx: v === 1 ? -0.9 : 1.0, dy: -3.7 } };
+    o.decor = addDecor({ kind:'home', x: hs.x, y: hs.y, tx: hs.x, ty: hs.y, r: 3.1, w: 3, score: 250, timeAdd: 8, done: false, label:'HOME LIT!', obj: o });
+    objects.push(o);
+  }
+  // ---- the big tree on the green ----
+  {
+    const o = { x: GREEN.x, y: GREEN.y + 1.2, type:'bigtree', var:0, r:1.15, alive:true, seed:7 };
+    o.decor = addDecor({ kind:'bigtree', x: o.x, y: o.y, tx: o.x, ty: o.y, r: 3.4, w: 3, score: 400, timeAdd: 10, done: false, label:'THE BIG TREE GLOWS!', obj: o });
+    objects.push(o);
+  }
+  // ---- lampposts along the streets ----
+  const lampSpots = [];
+  for (const sy of STREET_Y) for (let x = -63; x <= 63; x += 15.75){
+    if (Math.abs(x) < 4.5) continue;
+    lampSpots.push({ x, y: sy + ((Math.round(x/15.75) % 2) ? 3.3 : -3.3) });
+  }
+  for (let y = -28; y <= 28; y += 14){
+    if (Math.abs(y - STREET_Y[0]) < 5 || Math.abs(y - STREET_Y[1]) < 5) continue;
+    lampSpots.push({ x: ((Math.round(y/14) % 2) ? 3.3 : -3.3), y });
+  }
+  for (const ls of lampSpots){
+    const o = { x: ls.x, y: ls.y, type:'lamp', var:0, r:0.3, alive:true, seed:rng()*1000 };
+    o.decor = addDecor({ kind:'lamp', x: ls.x, y: ls.y, tx: ls.x, ty: ls.y, r: 1.5, w: 1, score: 75, timeAdd: 4, done: false, label:'LAMP WRAPPED!', obj: o });
+    objects.push(o);
+  }
+  // ---- fences along the front yards ----
+  for (const hs of houseSpots){
+    if (rng() < 0.45) continue;
+    const fy = hs.y + (hs.y < 0 ? 3.4 : -3.4);
+    const fx = hs.x + 3.6 + rng()*1.2, len = 4 + rng()*1.6;
+    const f = { x1: fx, y1: fy, x2: fx + len, y2: fy };
+    f.decor = addDecor({ kind:'fence', x: fx + len/2, y: fy, tx: fx + len/2, ty: fy, r: 1.6, w: 2, score: 100, timeAdd: 5, done: false, label:'FENCE LIT!', fence: f });
+    fences.push(f);
+  }
+  const vfY = [-31, -9, 18];
+  for (let i = 0; i < 3; i++){
+    const fy = vfY[i], fx = (i % 2 ? 5.2 : -5.2);
+    const f = { x1: fx, y1: fy, x2: fx, y2: fy + 5 };
+    f.decor = addDecor({ kind:'fence', x: fx, y: fy + 2.5, tx: fx, ty: fy + 2.5, r: 1.6, w: 2, score: 100, timeAdd: 5, done: false, label:'FENCE LIT!', fence: f });
+    fences.push(f);
+  }
+  // ---- yard pines: the decoratable trees in the village ----
+  const clearOf = (x, y, rr) => {
+    if (onStreet(x, y, 1.4)) return false;
+    if (Math.hypot((x-GREEN.x)/(GREEN.rx+1), (y-GREEN.y)/(GREEN.ry+1)) < 1) return false;
+    for (const o of objects){ if (dist2(x, y, o.x, o.y) < (rr + (OBJ_R[o.type]||0.5) + 0.7)**2) return false; }
+    return true;
+  };
+  let yardPines = 0;
+  for (let t = 0; t < 400 && yardPines < 32; t++){
+    const x = (rng()-0.5)*170, y = (rng()-0.5)*100;
+    const type = rng() < 0.5 ? 'pineS' : 'pineM';
+    if (!clearOf(x, y, OBJ_R[type])) continue;
+    const o = { x, y, type, var:(rng()*2)|0, r:0.3, alive:true, seed:rng()*1000 };
+    o.decor = addDecor({ kind:'tree', x, y, tx: x, ty: y, r: 1.7, w: 1, score: 150, timeAdd: 3, done: false, label:'TREE LIT!', obj: o });
+    objects.push(o); yardPines++;
+  }
+  // ---- dressing scatter: the wild woods beyond the yards ----
+  const put = (type, n, clearR) => {
+    for (let i=0;i<n;i++){
+      for (let t=0;t<20;t++){
+        const a = rng()*Math.PI*2, d = Math.sqrt(rng());
+        const x = Math.cos(a)*d*WORLD_RX, y = Math.sin(a)*d*WORLD_RY;
+        if (Math.hypot(x, y) < clearR) continue;
+        if (!clearOf(x, y, OBJ_R[type] || 0.5)) continue;
+        let ok = true;
+        for (const o of objects){ if (dist2(x,y,o.x,o.y) < 2.6*2.6) { ok=false; break; } }
+        if (!ok) continue;
+        objects.push({ x, y, type, var:(rng()*3)|0, r:0.3, alive:true, seed:rng()*1000 });
+        break;
+      }
+    }
+  };
+  put('pineL', 90, 8); put('pineM', 90, 8); put('pineS', 90, 8);
+  put('bare', 55, 8); put('rock', 40, 7); put('bush', 70, 7); put('pile', 45, 6);
+  for (let i=0;i<200;i++){ const a=rng()*Math.PI*2, d=Math.sqrt(rng())*WORLD_RX;
+    drifts.push({x:Math.cos(a)*d, y:Math.sin(a)*d*(WORLD_RY/WORLD_RX), rx:2+rng()*6, ry:1+rng()*2.5, a:0.05+rng()*0.10}); }
+  // villagers re-target against the new street
+  for (const p of people) pickTarget(p);
+}
+
+// ---------- village life: walkers who stroll the streets and gather at the tree ----------
+// Ambient only: people are never in `objects`, so they can never block the player.
+const norm2 = (x, y) => { const m = Math.hypot(x, y) || 1; return [x/m, y/m]; };
+const COATS = ['#d84f4f','#2e9e7b','#e8a13c','#7a5fd0','#3c78d8','#e56ba0'];
+const people = [];
+function pickTarget(p){
+  if (p.role === 'tree'){
+    const a = rng()*Math.PI*2, d = 3 + rng()*2;
+    p.tx = GREEN.x + Math.cos(a)*d; p.ty = GREEN.y + 1.2 + Math.sin(a)*d*0.8;
+  } else {
+    const sy = STREET_Y[(rng()*2)|0];
+    if (rng() < 0.7){ p.tx = (rng()-0.5)*130; p.ty = sy + (rng()<0.5?-3:3); }
+    else { p.tx = (rng()-0.5)*6; p.ty = (rng()-0.5)*56; }
+  }
+}
+for (let i=0;i<7;i++){
+  const p = { x: GREEN.x + (rng()-0.5)*16, y: GREEN.y + (rng()-0.5)*12, tx: 0, ty: 0,
+    role: i < 3 ? 'tree' : 'stroll',
+    coat: COATS[i % COATS.length], hat: COATS[(i+3) % COATS.length],
+    speed: 0.75 + rng()*0.35, phase: rng()*7, state: 'idle', idleT: rng()*2, face: 0 };
+  people.push(p);
+}
+function updatePeople(dt){
+  for (const p of people){
+    if (p.state === 'idle'){ p.idleT -= dt; if (p.idleT <= 0){ pickTarget(p); p.state = 'walk'; } continue; }
+    const d = Math.hypot(p.tx-p.x, p.ty-p.y);
+    if (d < 0.35){ p.state = 'idle'; p.idleT = 1 + rng()*3.5; continue; }
+    let [mx, my] = norm2(p.tx-p.x, p.ty-p.y);
+    let nx = p.x + mx*p.speed*dt, ny = p.y + my*p.speed*dt;
+    for (const o of objects){
+      if (!o.alive || o.type === 'pile' || o.type === 'bush') continue;
+      const rr = (OBJ_R[o.type] || 0.5) + 0.22;
+      if (dist2(nx, ny, o.x, o.y) < rr*rr){ const [px2, py2] = [-my, mx]; nx = p.x + px2*p.speed*dt; ny = p.y + py2*p.speed*dt; break; }
+    }
+    p.face = Math.atan2(ny-p.y, nx-p.x); p.x = nx; p.y = ny; p.phase += dt*7;
+  }
+}
+// chimney smoke
+const smokes = [];
+let smokeAcc = 0, smokeCh = 0;
+function updateSmoke(dt){
+  smokeAcc += dt;
+  const chalets = objects.filter(o => o.type === 'chalet');
+  if (smokeAcc > 0.24 && chalets.length){
+    smokeAcc = 0;
+    const o = chalets[smokeCh++ % chalets.length];
+    smokes.push({ x: o.x + o.chim.dx + (rng()-0.5)*0.12, y: o.y + o.chim.dy, t: 0, life: 3.6 + rng()*1.4, r: 0.22 });
+    if (smokes.length > 110) smokes.splice(0, smokes.length - 110);
+  }
+  for (let i=smokes.length-1;i>=0;i--){ const s = smokes[i]; s.t += dt;
+    if (s.t > s.life){ smokes.splice(i,1); continue; }
+    s.y -= 0.55*dt; s.x += 0.34*dt; s.r += 0.17*dt; }
+}
+
+// ---------- particles & popups ----------
+const parts = [], popups = [];
+function burst(x, y, n, col, spd){
+  for (let i=0;i<n;i++){ const a = rng()*Math.PI*2, s = (0.4+rng()*0.6)*(spd||2.4);
+    parts.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s - 0.8, life: 0.7+rng()*0.5, col: col||'#ffffff', r: 0.05+rng()*0.09 }); }
+}
+function bulbBurst(x, y, n){
+  for (let i=0;i<n;i++){ const a = rng()*Math.PI*2, s = (0.4+rng()*0.6)*2.6;
+    parts.push({ x, y, vx: Math.cos(a)*s, vy: Math.sin(a)*s - 0.8, life: 0.8+rng()*0.5, col: BULB_COLS[i % BULB_COLS.length], r: 0.05+rng()*0.09 }); }
+}
+function popup(x, y, text, col, big){ popups.push({ x, y, text, col: col||'#fff', t: 0, big: !!big }); }
+
+// ---------- audio (procedural WebAudio, ASMR snow — same kitchen as Big Snowman) ----------
+const AU = { ctx: null, master: null, windGain: null, ready: false };
+function audioInit(){
+  if (AU.ready) return;
+  try {
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;
+    const c = AU.ctx = new C();
+    AU.master = c.createGain(); AU.master.gain.value = 0.9; AU.master.connect(c.destination);
+    const sb = c.createBuffer(1, 1, 22050), ss = c.createBufferSource(); ss.buffer = sb; ss.connect(c.destination); ss.start(0);
+    const len = 2 * c.sampleRate, nbuf = c.createBuffer(1, len, c.sampleRate), nd = nbuf.getChannelData(0);
+    let last = 0; for (let i=0;i<len;i++){ const w = Math.random()*2-1; last = (last + 0.02*w)/1.02; nd[i] = last*3.2; }
+    const wind = c.createBufferSource(); wind.buffer = nbuf; wind.loop = true;
+    const wf = c.createBiquadFilter(); wf.type='lowpass'; wf.frequency.value = 420;
+    AU.windGain = c.createGain(); AU.windGain.gain.value = 0.05;
+    wind.connect(wf); wf.connect(AU.windGain); AU.windGain.connect(AU.master); wind.start();
+    const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.07; lg.gain.value = 0.02;
+    lfo.connect(lg); lg.connect(AU.windGain.gain); lfo.start();
+    AU.noiseBuf = nbuf; AU.ready = true;
+  } catch(e) { /* audio is garnish */ }
+}
+addEventListener('pointerdown', () => { audioInit(); if (AU.ctx && AU.ctx.state === 'suspended') AU.ctx.resume(); }, { passive:true });
+let crunchAcc = 0;
+function crunch(speed){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime;
+  const src = c.createBufferSource(); src.buffer = AU.noiseBuf; src.playbackRate.value = 0.9 + Math.random()*0.25;
+  const f = c.createBiquadFilter(); f.type='bandpass'; f.Q.value = 0.9; f.frequency.value = 1000;
+  const g = c.createGain(); g.gain.setValueAtTime(clamp(0.04 + speed*0.02, 0, 0.14), t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
+  src.connect(f); f.connect(g); g.connect(AU.master); src.start(t, Math.random()*1.5, 0.25);
+}
+function tone(freq, t0, dur, type, vol, slideTo){
+  if (!AU.ready) return; const c = AU.ctx, t = c.currentTime + t0;
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type||'sine'; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t+dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol||0.16, t+0.015);
+  g.gain.exponentialRampToValueAtTime(0.001, t+dur);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t+dur+0.05);
+}
+const decorateChime = () => { [523.25, 659.25, 783.99, 1046.5].forEach((f,i)=> tone(f, i*0.055, 0.5, 'triangle', 0.14)); };
+const sparkleWin = () => { [659.25, 783.99, 987.77, 1318.5].forEach((f,i)=> tone(f, i*0.09, 0.7, 'sine', 0.15)); tone(1046.5, 0.4, 1.1, 'triangle', 0.10); };
+const plugPop = () => { tone(240, 0, 0.1, 'square', 0.07, 85); };
+const midnightBells = () => { [392, 329.63, 261.63].forEach((f,i)=> tone(f, i*0.22, 0.8, 'sine', 0.12)); };
+
+// ---------- input: gptouch stick + A (string) / B (dash) + keyboard ----------
+const tc = new TouchController({ buttons: [ { id:'a', label:'💡' }, { id:'b', label:'💨' } ], zIndex: 1100 });
+const keys = {};
+addEventListener('keydown', e => { keys[e.code] = true; if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault(); });
+addEventListener('keyup',   e => { keys[e.code] = false; });
+function readInput(){
+  let x = 0, y = 0, a = false, dash = false;
+  const ti = tc.getInput();
+  if (ti) { x += ti.x; y += ti.y; a = !!ti.a; dash = !!ti.b; }
+  if (keys['KeyA'] || keys['ArrowLeft']) x -= 1;
+  if (keys['KeyD'] || keys['ArrowRight']) x += 1;
+  if (keys['KeyW'] || keys['ArrowUp']) y -= 1;
+  if (keys['KeyS'] || keys['ArrowDown']) y += 1;
+  if (keys['Space']) a = true;
+  if (keys['ShiftLeft'] || keys['ShiftRight'] || keys['KeyX']) dash = true;
+  const m = Math.hypot(x, y);
+  if (m > 1) { x/=m; y/=m; }
+  return { x, y, mag: Math.min(1, m), a, dash };
+}
+
+// ---------- toast ----------
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(text, ms){
+  toastEl.textContent = text; toastEl.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(()=> toastEl.style.opacity = 0, ms||1600);
+}
+
+// ---------- decorating ----------
+function festivePct(){
+  let tot = 0, done = 0;
+  for (const d of decors){ tot += d.w; if (d.done) done += d.w; }
+  return tot ? done/tot : 0;
+}
+function decorate(d){
+  d.done = true;
+  game.score += d.score;
+  if (!game.freePlay) game.clock = Math.min(240, game.clock + d.timeAdd);
+  bulbBurst(d.tx, d.ty - 1, 18);
+  popup(d.tx, d.ty - 1.6, d.label + ' +' + d.score, '#ffe9a8', d.kind === 'home' || d.kind === 'bigtree');
+  decorateChime();
+  if (festivePct() >= 1 && game.celebrating <= 0) townLit();
+}
+function townLit(){
+  game.score += 2000;
+  game.celebrating = 3.4; game.fwT = 0;
+  sparkleWin();
+  toast('🎄 THE WHOLE TOWN GLOWS! +2000 🎄', 3000);
+  popup(player.x, player.y - 2.4, 'TOWN LIT!!', '#ffd94e', true);
+}
+function nextStreet(){
+  game.street++;
+  buildWorld(20261202 + game.street * 777);
+  player.x = SPAWN.x; player.y = SPAWN.y; player.vx = 0; player.vy = 0;
+  game.cam.x = SPAWN.x; game.cam.y = SPAWN.y;
+  if (!game.freePlay) game.clock = Math.min(240, game.clock + 45);
+  toast('✨ STREET ' + game.street + ' — light it up! +45s ✨', 2400);
+}
+function midnight(){
+  game.over = true;
+  midnightBells();
+  const homes = decors.filter(d => d.kind === 'home');
+  const homesLit = homes.filter(d => d.done).length;
+  document.getElementById('endTitle').textContent = festivePct() >= 1 ? '🎄 TOWN LIT! 🎄' : '🌙 MIDNIGHT!';
+  document.getElementById('endStats').innerHTML =
+    'SCORE ' + Math.floor(game.score) + '<br>' +
+    '🏠 ' + homesLit + '/' + homes.length + ' homes lit · TOWN GLOW ' + Math.round(festivePct()*100) + '%<br>' +
+    '💡 ' + Math.floor(game.strandLen) + ' m of lights strung · STREET ' + game.street;
+  document.getElementById('endCard').classList.add('show');
+}
+function resetAll(){
+  game.score = 0; game.strandLen = 0; game.street = 1;
+  game.clock = 150; game.started = false; game.over = false; game.freePlay = false; game.celebrating = 0;
+  buildWorld(20261202);
+  player.x = SPAWN.x; player.y = SPAWN.y; player.vx = 0; player.vy = 0;
+  game.cam.x = SPAWN.x; game.cam.y = SPAWN.y;
+  document.getElementById('endCard').classList.remove('show');
+  toast('🎄 LIGHT IT UP! 🎄', 2000);
+}
+document.getElementById('btnAgain').addEventListener('click', resetAll);
+document.getElementById('btnFree').addEventListener('click', () => {
+  game.over = false; game.freePlay = true;
+  document.getElementById('endCard').classList.remove('show');
+  toast('✨ FREE PLAY — glow on, no clock ✨', 2200);
+});
+
+// ---------- update ----------
+const prints = [];        // footprints in the snow {x,y,t}
+let lastPrint = { x: 1e9, y: 1e9 };
+function handPoint(){
+  return { x: player.x + Math.cos(player.face)*0.28, y: player.y - 0.52 + Math.sin(player.face)*0.10 };
+}
+function pointSegDist(px, py, x1, y1, x2, y2){
+  const dx = x2-x1, dy = y2-y1, L2 = dx*dx + dy*dy || 1;
+  let t = ((px-x1)*dx + (py-y1)*dy)/L2; t = clamp(t, 0, 1);
+  return Math.hypot(px - (x1 + t*dx), py - (y1 + t*dy));
+}
+function update(dt){
+  game.t += dt;
+  const inp = readInput();
+  // --- ambient life always runs ---
+  updatePeople(dt); updateSmoke(dt);
+  for (let i=parts.length-1;i>=0;i--){ const p = parts[i]; p.life -= dt; if (p.life<=0){ parts.splice(i,1); continue; } p.x += p.vx*dt; p.y += p.vy*dt; p.vy += 1.1*dt; }
+  for (let i=popups.length-1;i>=0;i--){ const p = popups[i]; p.t += dt; p.y -= dt*0.7; if (p.t > 1.6) popups.splice(i,1); }
+  for (let i=prints.length-1;i>=0;i--){ if (game.t - prints[i].t > 12) prints.splice(i,1); }
+  // --- camera drifts to the player even on the end card ---
+  const wantW = game.celebrating > 0 ? 36 : 26;
+  game.cam.viewW = lerp(game.cam.viewW, wantW, 1 - Math.exp(-1.6*dt));
+  game.cam.x = lerp(game.cam.x, player.x, 1 - Math.exp(-5*dt));
+  game.cam.y = lerp(game.cam.y, player.y, 1 - Math.exp(-5*dt));
+  if (game.over) return;
+
+  if (!game.started && (inp.mag > 0.1 || inp.a)) game.started = true;
+  // --- the clock runs to midnight (decorated homes buy time back) ---
+  if (game.started && !game.freePlay){
+    game.clock -= dt;
+    if (game.clock <= 0){ game.clock = 0; midnight(); return; }
+  }
+  // --- player movement ---
+  game.stringing = !!inp.a;
+  const speed = inp.dash ? 6.4 : (game.stringing ? 3.3 : 3.7);
+  player.dashing = inp.dash && inp.mag > 0.3;
+  player.vx = inp.x * speed * inp.mag; player.vy = inp.y * speed * inp.mag;
+  const prevPX = player.x, prevPY = player.y;
+  player.x += player.vx*dt; player.y += player.vy*dt;
+  const pd = Math.hypot(player.x/WORLD_RX, player.y/WORLD_RY);
+  if (pd > 1) { player.x /= pd; player.y /= pd; }
+  if (inp.mag > 0.1){ player.face = Math.atan2(inp.y, inp.x); player.walk += dt * (4 + inp.mag*6); }
+  const travel = Math.hypot(player.x - prevPX, player.y - prevPY);
+  if (travel > 0.001){
+    crunchAcc += travel;
+    if (crunchAcc > 0.3){ crunchAcc = 0; crunch(travel/Math.max(dt,0.001)); }
+    if (Math.hypot(player.x - lastPrint.x, player.y - lastPrint.y) > 0.34){
+      lastPrint = { x: player.x, y: player.y };
+      prints.push({ x: player.x, y: player.y + 0.08, t: game.t });
+      if (prints.length > 500) prints.splice(0, prints.length - 500);
+    }
+    if (player.dashing && Math.random() < 0.35)
+      parts.push({ x: player.x + (rng()-0.5)*0.3, y: player.y + 0.2, vx:(rng()-0.5)*0.4, vy: 0.3+rng()*0.4, life: 0.45, col: '#eef1ff', r: 0.04+rng()*0.04 });
+  }
+  // player vs solid objects (simple push-out)
+  for (const o of objects){
+    if (!o.alive || o.type==='pile' || o.type==='bush') continue;
+    const orad = (OBJ_R[o.type]||0.5) * 0.8, dd = dist2(player.x, player.y, o.x, o.y), rr = orad + 0.26;
+    if (dd < rr*rr && dd > 0.0001){ const d = Math.sqrt(dd); player.x = o.x + (player.x-o.x)/d*rr; player.y = o.y + (player.y-o.y)/d*rr; }
+  }
+  // --- stringing: HOLD A and the strand spools out along your path ---
+  if (game.stringing){
+    const hand = handPoint();
+    if (!game.activeStrand){
+      game.activeStrand = [hand];
+    } else {
+      const last = game.activeStrand[game.activeStrand.length-1];
+      const d = Math.hypot(hand.x - last.x, hand.y - last.y);
+      if (d >= 0.3){
+        game.activeStrand.push(hand);
+        game.strandLen += d;
+        game.score += d * 10;
+      }
+    }
+    // passing things while stringing wraps them in lights
+    for (const d of decors){
+      if (d.done) continue;
+      const dd = d.kind === 'fence'
+        ? pointSegDist(player.x, player.y, d.fence.x1, d.fence.y1, d.fence.x2, d.fence.y2)
+        : Math.hypot(player.x - d.tx, player.y - d.ty);
+      if (dd < d.r) decorate(d);
+    }
+  } else if (game.activeStrand){
+    if (game.activeStrand.length >= 2){ game.strands.push(game.activeStrand); plugPop(); }
+    game.activeStrand = null;
+  }
+  // --- TOWN LIT celebration: fireworks of twinkles, then a fresh street ---
+  if (game.celebrating > 0){
+    game.celebrating -= dt;
+    game.fwT -= dt;
+    if (game.fwT <= 0){
+      game.fwT = 0.26;
+      const viewH = game.cam.viewW * BH / BW;
+      const fx = game.cam.x + (rng()-0.5)*game.cam.viewW*0.85;
+      const fy = game.cam.y - viewH*0.16 + (rng()-0.5)*viewH*0.3;
+      bulbBurst(fx, fy, 26);
+      burst(fx, fy, 10, '#ffffff', 3.2);
+    }
+    if (game.celebrating <= 0) nextStreet();
+  }
+}
+
+// ---------- rendering ----------
+const flakes = [];
+for (let i=0;i<90;i++) flakes.push({ x: Math.random(), y: Math.random(), s: 0.3+Math.random()*0.8, o: Math.random()*7 });
+function drawPersonFig(x, y, ppm, p){
+  const s = ppm*0.95;
+  longShadow(x, y+1, 0.8, 0.28, ppm, 0.30);
+  const moving = p.state === 'walk';
+  const bob = moving ? Math.abs(Math.sin(p.phase))*s*0.05 : Math.sin(p.phase*0.7)*s*0.015;
+  b.save(); b.translate(x, y - bob);
+  const step = moving ? Math.sin(p.phase*2)*s*0.06 : 0;
+  b.fillStyle = '#3c3f66'; b.fillRect(-s*0.15, -s*0.25 + Math.max(0,step), s*0.12, s*0.25); b.fillRect(s*0.04, -s*0.25 + Math.max(0,-step), s*0.12, s*0.25);
+  b.fillStyle = p.coat; b.fillRect(-s*0.23, -s*0.70, s*0.46, s*0.48);
+  b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -s*0.84, s*0.15, 0, 7); b.fill();
+  b.fillStyle = p.hat; b.fillRect(-s*0.16, -s*1.03, s*0.32, s*0.12);
+  b.fillStyle = '#fff'; b.beginPath(); b.arc(0, -s*1.06, s*0.055, 0, 7); b.fill();
+  b.restore();
+}
+function drawFence(f, W2, H2, ppm){
+  const x1 = W2(f.x1), y1 = H2(f.y1), x2 = W2(f.x2), y2 = H2(f.y2);
+  const len = Math.hypot(f.x2-f.x1, f.y2-f.y1), n = Math.max(2, Math.round(len/1.1));
+  b.strokeStyle = '#5d4433'; b.lineWidth = Math.max(1, 0.07*ppm);
+  for (const hh of [0.30, 0.58]){
+    b.beginPath(); b.moveTo(x1, y1 - hh*ppm); b.lineTo(x2, y2 - hh*ppm); b.stroke();
+  }
+  for (let i=0;i<=n;i++){
+    const t = i/n, px = lerp(x1, x2, t), py = lerp(y1, y2, t);
+    b.fillStyle = '#6b4a35'; b.fillRect(px - Math.max(0.5, 0.045*ppm), py - 0.72*ppm, Math.max(1, 0.09*ppm), 0.72*ppm);
+    b.fillStyle = '#eef1ff'; b.fillRect(px - Math.max(0.5, 0.045*ppm), py - 0.72*ppm, Math.max(1, 0.09*ppm), Math.max(1, 0.1*ppm));
+  }
+  if (f.decor && f.decor.done){
+    const steps = Math.max(2, Math.round(len/0.5));
+    for (let i=0;i<=steps;i++){
+      const t = i/steps, px = lerp(x1, x2, t), py = lerp(y1, y2, t) - 0.58*ppm + Math.sin(t*Math.PI*n)*0.05*ppm + 1.5;
+      const tw = 0.5 + 0.5*Math.sin(game.t*2.3 + i*1.71);
+      b.globalAlpha = 0.2 + 0.8*tw; b.fillStyle = BULB_COLS[i % BULB_COLS.length];
+      b.fillRect(px - 1, py - 1, 2.2, 2.2);
+      frameBulbs.push({ x: px, y: py, tw, c: BULB_COLS[i % BULB_COLS.length] });
+    }
+    b.globalAlpha = 1;
+  }
+}
+// catenary strand pass: draped wire + twinkling bulbs; collects glow bulbs for the light pass
+const frameBulbs = [];
+function drawStrand(pts, W2, H2, ppm, live){
+  if (pts.length < 2) return;
+  b.strokeStyle = 'rgba(35,35,60,0.7)'; b.lineWidth = 1;
+  let bi = 0;
+  for (let i=0;i<pts.length-1;i++){
+    const p0 = pts[i], p1 = pts[i+1];
+    const len = Math.hypot(p1.x-p0.x, p1.y-p0.y);
+    const sag = Math.min(0.30, len*0.22);
+    const cx = (p0.x+p1.x)/2, cy = (p0.y+p1.y)/2 + sag;
+    const steps = Math.max(2, Math.round(len/0.28));
+    b.beginPath();
+    for (let s=0;s<=steps;s++){
+      const t = s/steps, mt = 1-t;
+      const qx = mt*mt*p0.x + 2*mt*t*cx + t*t*p1.x, qy = mt*mt*p0.y + 2*mt*t*cy + t*t*p1.y;
+      s ? b.lineTo(W2(qx), H2(qy)) : b.moveTo(W2(qx), H2(qy));
+    }
+    b.stroke();
+    const nb = Math.max(1, Math.round(len*1.06/0.55));
+    for (let k=0;k<nb;k++){
+      const t = (k + 0.5)/nb, mt = 1-t;
+      const qx = mt*mt*p0.x + 2*mt*t*cx + t*t*p1.x, qy = mt*mt*p0.y + 2*mt*t*cy + t*t*p1.y;
+      const sx = W2(qx), sy = H2(qy);
+      if (sx < -6 || sx > BW+6 || sy < -6 || sy > BH+6) { bi++; continue; }
+      const tw = 0.5 + 0.5*Math.sin(game.t*2.3 + bi*1.71);
+      b.globalAlpha = 0.2 + 0.8*tw; b.fillStyle = BULB_COLS[bi % BULB_COLS.length];
+      b.fillRect(sx - 1, sy - 0.5, 2.2, 2.6);
+      frameBulbs.push({ x: sx, y: sy, tw, c: BULB_COLS[bi % BULB_COLS.length] });
+      bi++;
+    }
+  }
+  b.globalAlpha = 1;
+  // plugs at both ends of a finished strand
+  if (!live){
+    for (const p of [pts[0], pts[pts.length-1]]){
+      const sx = W2(p.x), sy = H2(p.y);
+      b.strokeStyle = 'rgba(35,35,60,0.7)'; b.lineWidth = 1;
+      b.beginPath(); b.moveTo(sx, sy); b.lineTo(sx, sy + 3); b.stroke();
+      b.fillStyle = '#26263e'; b.fillRect(sx - 1.6, sy + 3, 3.2, 2.6);
+      b.fillStyle = '#c9cdea'; b.fillRect(sx - 1.2, sy + 2.2, 0.8, 1); b.fillRect(sx + 0.4, sy + 2.2, 0.8, 1);
+    }
+  }
+}
+function render(){
+  const ppm = BW / game.cam.viewW;                    // internal px per metre
+  const camX = game.cam.x, camY = game.cam.y;
+  const W2 = (wx) => (wx - camX)*ppm + BW/2, H2 = (wy) => (wy - camY)*ppm + BH/2;
+  const viewH = game.cam.viewW * BH / BW;
+  frameBulbs.length = 0;
+  // ground
+  const pat = b.createPattern(tile, 'repeat');
+  b.save(); b.translate(-((camX*ppm) % 128 + 128) % 128 - 0, -((camY*ppm) % 128 + 128) % 128);
+  b.fillStyle = pat; b.fillRect(-128, -128, BW+256, BH+256); b.restore();
+  b.fillStyle = PAL.snowA;
+  // drifts
+  for (const d of drifts){
+    if (Math.abs(d.x-camX) > game.cam.viewW*0.7 || Math.abs(d.y-camY) > viewH*0.7) continue;
+    b.fillStyle = PAL.drift; b.globalAlpha = d.a;
+    b.beginPath(); b.ellipse(W2(d.x), H2(d.y), d.rx*ppm, d.ry*ppm, 0, 0, 7); b.fill();
+  }
+  b.globalAlpha = 1;
+  // the village green
+  b.fillStyle = PAL.drift; b.globalAlpha = 0.5;
+  b.beginPath(); b.ellipse(W2(GREEN.x), H2(GREEN.y), GREEN.rx*ppm, GREEN.ry*ppm, 0, 0, 7); b.fill();
+  b.globalAlpha = 1;
+  // packed-snow streets
+  b.fillStyle = 'rgba(232,238,255,0.42)';
+  for (const sy of STREET_Y){
+    for (let x=-74; x<=74; x+=2.3){
+      if (Math.abs(x-camX) > game.cam.viewW*0.65) continue;
+      b.beginPath(); b.ellipse(W2(x), H2(sy + Math.sin(x*0.35)*0.3), 1.7*ppm, 1.05*ppm, 0, 0, 7); b.fill();
+    }
+  }
+  for (let y=-34; y<=34; y+=2.3){
+    if (Math.abs(y-camY) > viewH*0.65) continue;
+    b.beginPath(); b.ellipse(W2(Math.sin(y*0.35)*0.3), H2(y), 1.7*ppm, 1.05*ppm, 0, 0, 7); b.fill();
+  }
+  // footprints
+  b.fillStyle = PAL.track;
+  for (const p of prints){
+    if (Math.abs(p.x-camX) > game.cam.viewW*0.6 || Math.abs(p.y-camY) > viewH*0.6) continue;
+    b.globalAlpha = clamp(1 - (game.t - p.t)/12, 0, 1) * 0.8;
+    b.beginPath(); b.ellipse(W2(p.x), H2(p.y), 0.14*ppm, 0.08*ppm, 0, 0, 7); b.fill();
+  }
+  b.globalAlpha = 1;
+
+  // ---- drawables sorted by y ----
+  const drawables = [];
+  for (const o of objects){
+    if (Math.abs(o.x-camX) > game.cam.viewW*0.62 || Math.abs(o.y-camY) > viewH*0.62) continue;
+    drawables.push({ y: o.y, o });
+  }
+  for (const f of fences){
+    const mx = (f.x1+f.x2)/2, my = (f.y1+f.y2)/2;
+    if (Math.abs(mx-camX) > game.cam.viewW*0.62 || Math.abs(my-camY) > viewH*0.62) continue;
+    drawables.push({ y: my, fence: f });
+  }
+  for (const p of people) drawables.push({ y: p.y, person: p });
+  drawables.push({ y: player.y, player: true });
+  drawables.sort((p,q)=> p.y - q.y);
+  // long shadows first for trees/houses
+  for (const d of drawables){
+    if (!d.o) continue; const o = d.o;
+    const sprArr = SHADOWSPR[o.type]; if (!sprArr) continue;
+    const spr = sprArr[o.var % sprArr.length];
+    const w = OBJ_W[o.type]*ppm, h = w * spr.height/spr.width;
+    b.save(); b.translate(W2(o.x), H2(o.y)); b.transform(1, 0.30, 1.05, -2.3, 0, 0);
+    b.globalAlpha = (o.type === 'chalet' || o.type === 'bigtree') ? 0.5 : 0.75;
+    b.drawImage(spr, -w/2, -h, w, h);
+    b.restore(); b.globalAlpha = 1;
+  }
+  for (const d of drawables){
+    if (d.o){
+      const o = d.o; if (!o.alive) continue;
+      const x = W2(o.x), y = H2(o.y), w = OBJ_W[o.type]*ppm;
+      if (o.type === 'lamp'){
+        b.drawImage(SPR.lamp, x-w/2, y - w*(SPR.lamp.height/SPR.lamp.width), w, w*(SPR.lamp.height/SPR.lamp.width));
+        if (o.decor && o.decor.done){
+          b.fillStyle = '#ff5a4e'; b.globalAlpha = 0.9; b.fillRect(x-0.7, y - 0.55*ppm, 1.6, 1.6);
+          b.fillStyle = '#57d977'; b.fillRect(x-0.7, y - 0.95*ppm, 1.6, 1.6);
+          b.fillStyle = '#4eb8ff'; b.fillRect(x-0.7, y - 1.35*ppm, 1.6, 1.6);
+          b.globalAlpha = 1;
+        }
+      } else if (Array.isArray(SPR[o.type])){
+        const spr = SPR[o.type][o.var % SPR[o.type].length], h = w*spr.height/spr.width;
+        b.drawImage(spr, x-w/2, y-h, w, h);
+        const lit = o.decor ? o.decor.done : false;
+        if (o.type === 'chalet') drawBulbs(x-w/2, y-h, w, h, spr.width, spr.height, CHALET_BULBS, o.seed, lit);
+        else if (o.type === 'bigtree'){
+          drawBulbs(x-w/2, y-h, w, h, spr.width, spr.height, TREE_BULBS, o.seed, lit);
+          if (!lit){ // dim the baked star until the tree is lit
+            b.fillStyle = 'rgba(190,196,230,0.6)'; starPath(b, x, y - h + (10/spr.height)*h, (7/spr.width)*w); b.fill();
+          }
+        }
+        else if (o.decor){ // yard pine: spiral wrap + a star when lit
+          drawUnitBulbs(x-w/2, y-h, w, h, PINE_BULBS, o.seed, lit);
+          if (lit){ b.fillStyle = '#ffd94e'; starPath(b, x, y - h + 0.05*h, Math.max(1.6, 0.055*w)); b.fill(); }
+        }
+      } else {
+        const spr = SPR[o.type], h = w*spr.height/spr.width;
+        b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y, w*0.42, w*0.16, 0, 0, 7); b.fill();
+        b.drawImage(spr, x-w/2, y-h*0.72, w, h);
+      }
+    } else if (d.fence){
+      drawFence(d.fence, W2, H2, ppm);
+    } else if (d.person){
+      drawPersonFig(W2(d.person.x), H2(d.person.y), ppm, d.person);
+    } else if (d.player){
+      const x = W2(player.x), y = H2(player.y), s = ppm;   // 1 m in px
+      b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y+1, s*0.34, s*0.13, 0, 0, 7); b.fill();
+      longShadow(x, y+1, 0.85, 0.30, ppm, 0.35);
+      const lean = Math.sin(player.walk*2)*0.03 + (player.dashing ? Math.cos(player.face)*0.10 : 0);
+      b.save(); b.translate(x, y); b.rotate(lean * 0.6);
+      const step = Math.sin(player.walk*6) * s*0.07;
+      b.fillStyle = '#3c3f66'; b.fillRect(-s*0.16, -s*0.26 + Math.max(0,step), s*0.13, s*0.26); b.fillRect(s*0.04, -s*0.26 + Math.max(0,-step), s*0.13, s*0.26);
+      b.fillStyle = PAL.charCoat; b.fillRect(-s*0.24, -s*0.72, s*0.48, s*0.5);
+      b.fillStyle = '#2e9e7b'; b.fillRect(-s*0.24, -s*0.60, s*0.48, s*0.10);            // scarf band
+      b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -s*0.86, s*0.155, 0, 7); b.fill(); // head
+      b.fillStyle = PAL.charHat; b.fillRect(-s*0.17, -s*1.06, s*0.34, s*0.13);           // hat
+      b.fillStyle = '#fff'; b.beginPath(); b.arc(0, -s*1.09, s*0.06, 0, 7); b.fill();     // bobble
+      if (game.stringing){ // the spool of lights in hand
+        const hx = Math.cos(player.face)*s*0.42, hy = -s*0.52 + Math.sin(player.face)*s*0.18;
+        b.fillStyle = '#8a5a20'; b.beginPath(); b.arc(hx, hy, Math.max(1.2, s*0.11), 0, 7); b.fill();
+        b.fillStyle = '#ffd98a'; b.beginPath(); b.arc(hx, hy, Math.max(0.6, s*0.05), 0, 7); b.fill();
+      }
+      b.restore();
+    }
+  }
+  // chimney smoke: soft puffs drifting with the wind
+  for (const s of smokes){
+    if (Math.abs(s.x-camX) > game.cam.viewW*0.62 || Math.abs(s.y-camY) > viewH*0.62) continue;
+    b.globalAlpha = 0.30 * (1 - s.t/s.life) * Math.min(1, s.t*3);
+    b.fillStyle = '#eef0ff'; b.beginPath(); b.arc(W2(s.x), H2(s.y), Math.max(0.8, s.r*ppm), 0, 7); b.fill();
+  }
+  b.globalAlpha = 1;
+  // ---- the strands you laid: draped, glowing, and they STAY lit ----
+  for (const st of game.strands) drawStrand(st, W2, H2, ppm, false);
+  if (game.activeStrand && game.activeStrand.length){
+    const hand = handPoint();
+    drawStrand(game.activeStrand.concat([hand]), W2, H2, ppm, true);
+  }
+  // particles
+  for (const p of parts){ b.globalAlpha = clamp(p.life*1.6, 0, 1); b.fillStyle = p.col; b.fillRect(W2(p.x)-p.r*ppm/2, H2(p.y)-p.r*ppm/2, Math.max(1, p.r*ppm), Math.max(1, p.r*ppm)); }
+  b.globalAlpha = 1;
+  // ---- glow pass ----
+  b.save(); b.globalCompositeOperation = 'lighter';
+  for (const o of objects){
+    if (Math.abs(o.x-camX) > game.cam.viewW*0.62 || Math.abs(o.y-camY) > viewH*0.62) continue;
+    const x = W2(o.x);
+    if (o.type === 'lamp'){
+      const y = H2(o.y), lit = o.decor && o.decor.done;
+      const gr = (lit ? 4.4 : 3.4)*ppm*(1 + Math.sin(game.t*2 + o.seed)*0.04);
+      const g = b.createRadialGradient(x, y - ppm*0.8, 1, x, y - ppm*0.8, gr);
+      g.addColorStop(0, PAL.lampGlow + (lit ? '0.26)' : '0.20)')); g.addColorStop(1, PAL.lampGlow + '0)');
+      b.fillStyle = g; b.beginPath(); b.arc(x, y - ppm*0.8, gr, 0, 7); b.fill();
+    } else if (o.type === 'chalet' || o.type === 'bigtree'){
+      const big = o.type === 'bigtree', lit = o.decor && o.decor.done;
+      const gr = (big ? 5.6 : 4.6)*ppm, gy = H2(o.y) - (big ? 2.6 : 1.3)*ppm;
+      const poolA = lit ? (big ? '0.24)' : '0.20)') : (big ? '0.13)' : '0.10)');
+      const g = b.createRadialGradient(x, gy, 1, x, gy, gr);
+      g.addColorStop(0, PAL.lampGlow + poolA); g.addColorStop(1, PAL.lampGlow + '0)');
+      b.fillStyle = g; b.beginPath(); b.arc(x, gy, gr, 0, 7); b.fill();
+      if (big && lit){ // the star, glowing at last
+        const spr = SPR.bigtree[0], w = OBJ_W.bigtree*ppm, h = w*spr.height/spr.width;
+        const syStar = H2(o.y) - h + (10/spr.height)*h, tw = 0.6 + 0.4*Math.sin(game.t*2.8);
+        b.globalAlpha = 0.38*tw;
+        const sg = b.createRadialGradient(x, syStar, 1, x, syStar, 2.6*ppm);
+        sg.addColorStop(0, 'rgba(255,217,78,0.55)'); sg.addColorStop(1, 'rgba(255,217,78,0)');
+        b.fillStyle = sg; b.beginPath(); b.arc(x, syStar, 2.6*ppm, 0, 7); b.fill();
+        b.globalAlpha = 1;
+      }
+    }
+  }
+  // strand + fence bulbs bloom (kept tight so bulbs stay individual)
+  for (const fb of frameBulbs){
+    b.globalAlpha = 0.07 + 0.10*fb.tw;
+    b.fillStyle = fb.c || '#fff2c8';
+    b.fillRect(fb.x - 1.6, fb.y - 1.6, 3.2, 3.2);
+  }
+  b.globalAlpha = 1;
+  b.restore();
+  // falling snow sparkles
+  b.fillStyle = 'rgba(255,255,255,0.9)';
+  for (const f of flakes){
+    f.y += f.s*0.0016; f.x += Math.sin(game.t*0.7 + f.o)*0.0006 + 0.0007;
+    if (f.y > 1) { f.y = 0; f.x = Math.random(); }
+    b.globalAlpha = 0.35 + f.s*0.5;
+    b.fillRect(f.x*BW, f.y*BH, f.s > 0.75 ? 2 : 1, f.s > 0.75 ? 2 : 1);
+  }
+  b.globalAlpha = 1;
+  // popups
+  b.textAlign = 'center';
+  for (const p of popups){
+    b.globalAlpha = clamp(1.6 - p.t, 0, 1);
+    b.font = 'bold ' + (p.big ? 9 : 6) + 'px monospace';
+    b.fillStyle = '#3a3f78'; b.fillText(p.text, W2(p.x)+1, H2(p.y)+1);
+    b.fillStyle = p.col; b.fillText(p.text, W2(p.x), H2(p.y));
+  }
+  b.globalAlpha = 1;
+  // blit, chunky
+  ctx.imageSmoothingEnabled = false;
+  ctx.clearRect(0, 0, VW, VH);
+  ctx.drawImage(buf, 0, 0, VW, VH);
+}
+
+// ---------- HUD ----------
+const hudScore = document.getElementById('hudScore'), hudClock = document.getElementById('hudClock');
+const meterLabel = document.getElementById('meterLabel'), meterBar = document.getElementById('meterBar');
+const hintEl = document.getElementById('hint');
+let hintShown = true;
+function updateHUD(){
+  hudScore.textContent = Math.floor(game.score);
+  if (game.freePlay){ hudClock.textContent = '∞'; hudClock.style.color = '#fff'; }
+  else {
+    const s = Math.max(0, Math.ceil(game.clock));
+    hudClock.textContent = Math.floor(s/60) + ':' + String(s%60).padStart(2, '0');
+    hudClock.style.color = (game.started && game.clock < 15) ? '#ff9a8a' : '#fff';
+  }
+  const pct = Math.round(festivePct()*100);
+  const homes = decors.filter(d => d.kind === 'home');
+  const homesLit = homes.filter(d => d.done).length;
+  meterLabel.textContent = 'GLOW ' + pct + '% · ' + homesLit + '/' + homes.length + ' homes · ' + Math.floor(game.strandLen) + ' m strung';
+  meterBar.style.width = pct + '%';
+  meterBar.style.background = pct >= 100 ? 'linear-gradient(90deg,#ffe27a,#fff3c4)' : 'linear-gradient(90deg,#ff5a4e,#ffd23e,#57d977,#4eb8ff)';
+  if (hintShown && game.t > 16){ hintShown = false; hintEl.style.opacity = 0; }
+}
+
+// ---------- main loop ----------
+let lastTs = 0;
+function frame(ts){
+  const dt = clamp((ts - lastTs)/1000 || 0.016, 0.001, 0.033);
+  lastTs = ts;
+  update(dt); render(); updateHUD();
+  requestAnimationFrame(frame);
+}
+buildWorld(20261202);
+toast('🎄 LIGHT IT UP! 🎄', 2200);
+requestAnimationFrame(frame);
+
+// ---------- debug / QA hook ----------
+window.__dbg = {
+  game, player,
+  state(){ return { score: Math.floor(game.score), strandLen: +game.strandLen.toFixed(1),
+    strands: game.strands.length, activePts: game.activeStrand ? game.activeStrand.length : 0,
+    decorsDone: decors.filter(d=>d.done).length, decorsTotal: decors.length,
+    homesLit: decors.filter(d=>d.kind==='home' && d.done).length, homesTotal: decors.filter(d=>d.kind==='home').length,
+    festivePct: +festivePct().toFixed(3), clock: +game.clock.toFixed(1), street: game.street,
+    over: game.over, freePlay: game.freePlay, started: game.started, stringing: game.stringing,
+    player: { x: +player.x.toFixed(1), y: +player.y.toFixed(1) }, camViewW: +game.cam.viewW.toFixed(1) }; },
+  tp(x, y){ player.x = x; player.y = y; game.cam.x = x; game.cam.y = y; },
+  nearest(){ let best = null, bd = 1e9;
+    for (const d of decors){ if (d.done) continue; const dd = Math.hypot(player.x-d.tx, player.y-d.ty); if (dd < bd){ bd = dd; best = d; } }
+    return best ? { kind: best.kind, x: best.tx, y: best.ty, dist: +bd.toFixed(1) } : null; },
+  litAllBut(n){ const undone = decors.filter(d=>!d.done); undone.slice(0, Math.max(0, undone.length - (n||0))).forEach(d => { d.done = true; }); },
+  setClock(s){ game.clock = s; }
+};
+</script>
+</body>
+</html>
