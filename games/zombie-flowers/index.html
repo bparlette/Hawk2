@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Zombie Flowers — water them back to life</title>
+<style>
+  *{touch-action:none;}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0d1f14;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;
+    text-shadow:0 2px 0 rgba(4,24,12,.6),0 0 12px rgba(30,90,50,.55);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;}
+  .chip{background:rgba(8,40,24,.58);border:2px solid rgba(255,255,255,.35);border-radius:14px;padding:5px 11px;font-weight:800;font-size:17px;letter-spacing:.3px;backdrop-filter:blur(2px);}
+  .chip small{display:block;font-size:10px;font-weight:700;opacity:.85;letter-spacing:1.2px;}
+  #hudPump{text-align:center;min-width:74px;font-size:16px;}
+  #toast{top:22%;left:50%;transform:translateX(-50%);font-size:30px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
+  #waveBanner{top:34%;left:50%;transform:translateX(-50%);font-size:27px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
+  #hint{bottom:calc(10px + env(safe-area-inset-bottom));left:10px;font-size:12.5px;font-weight:700;opacity:.92;width:46vw;line-height:1.45;}
+  .screen{position:fixed;inset:0;z-index:1300;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:radial-gradient(ellipse at 50% 35%,rgba(46,130,80,.30),rgba(4,22,12,.82));color:#fff;text-align:center;padding:20px;}
+  .screen h1{font-size:42px;margin:0 0 4px;letter-spacing:1px;text-shadow:0 3px 0 rgba(4,24,12,.6),0 0 26px rgba(150,255,170,.45);}
+  .screen p{font-size:16.5px;font-weight:600;line-height:1.5;margin:6px 0;max-width:520px;text-shadow:0 1px 3px rgba(0,25,12,.85);}
+  .bigbtn{pointer-events:auto;margin-top:18px;padding:15px 42px;font-size:21px;font-weight:900;letter-spacing:.6px;color:#0a2e1c;
+    background:linear-gradient(180deg,#d2ffd9,#5fd68a);border:3px solid #fff;border-radius:999px;cursor:pointer;
+    box-shadow:0 5px 20px rgba(0,30,15,.5);font-family:inherit;}
+  .bigbtn:active{transform:scale(.94);}
+  #endStats{font-size:18px;font-weight:700;line-height:1.65;}
+  #endGrade{font-size:64px;font-weight:900;color:#ffd94d;text-shadow:0 3px 0 rgba(90,60,0,.55),0 0 30px rgba(255,200,60,.55);margin:2px 0;}
+  .hidden{display:none !important;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="hudTop">
+  <div class="chip"><small>SCORE</small><span id="hudScore">0</span></div>
+  <div class="chip" id="hudPump"><small>PUMPKINS</small><span id="hudPumpIcons">🎃🎃🎃</span></div>
+  <div class="chip"><small>WAVE</small><span id="hudWave">1</span></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="waveBanner"></div>
+<div class="hud" id="hint">💧 Hold <b>A</b> to water a zombie flower until it blooms.<br>🌻 Bloomed flowers get thirsty — re-water them or they turn again!<br>🎃 Don't let zombies reach the pumpkins. <b>B</b> = dash.</div>
+
+<div class="screen" id="titleScreen">
+  <h1>🧟‍♂️🌻 ZOMBIE FLOWERS</h1>
+  <p>Zombie flowers are crawling for your pumpkin patch!<br>
+  You can't kill them — but you can <b>cure</b> them. 💧</p>
+  <p>Hold <b>A</b> to spray water. A soaked zombie flower <b>BLOOMS</b> — happy, harmless, rooted.<br>
+  But bloomed flowers get thirsty… let one fully wilt and it turns zombie again.<br>
+  Big zombie roses (wave 4+) need a long, steady soak.</p>
+  <p>🎃 3 pumpkins. If the zombies chew them all, the garden is lost.</p>
+  <button class="bigbtn" id="startBtn">START WATERING</button>
+</div>
+
+<div class="screen hidden" id="endScreen">
+  <h1 id="endTitle">THE PATCH IS GONE</h1>
+  <div id="endGrade">D</div>
+  <div id="endStats"></div>
+  <button class="bigbtn" id="againBtn">PLANT AGAIN</button>
+</div>
+
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ============================== setup ==============================
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, U = 1; // world = CSS pixels; U = size unit
+function resize(){
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  U = Math.min(W, H) / 390;
+}
+window.addEventListener('resize', resize); resize();
+
+const tc = new TouchController({
+  buttons: [ { id:'b', label:'B', size:62 }, { id:'a', label:'A', size:88 } ],
+  zIndex: 1150,
+});
+
+// ============================== audio ==============================
+let AC = null, sprayGain = null, spraySrc = null;
+function audioInit(){
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    // looping spray noise
+    const len = AC.sampleRate * 1.2, buf = AC.createBuffer(1, len, AC.sampleRate);
+    const d = buf.getChannelData(0); for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    spraySrc = AC.createBufferSource(); spraySrc.buffer = buf; spraySrc.loop = true;
+    const bp = AC.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 2600; bp.Q.value = 0.7;
+    sprayGain = AC.createGain(); sprayGain.gain.value = 0;
+    spraySrc.connect(bp); bp.connect(sprayGain); sprayGain.connect(AC.destination);
+    spraySrc.start();
+  } catch (e) { AC = null; }
+}
+function tone(freq, dur, type = 'sine', vol = 0.16, slideTo = null, delay = 0){
+  if (!AC) return;
+  const t0 = AC.currentTime + delay;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t0);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t0 + dur);
+  g.gain.setValueAtTime(0, t0);
+  g.gain.linearRampToValueAtTime(vol, t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(AC.destination); o.start(t0); o.stop(t0 + dur + 0.05);
+}
+function noiseBurst(dur, freq, vol, delay = 0){
+  if (!AC) return;
+  const t0 = AC.currentTime + delay;
+  const len = Math.max(1, (AC.sampleRate * dur) | 0), buf = AC.createBuffer(1, len, AC.sampleRate);
+  const d = buf.getChannelData(0); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const s = AC.createBufferSource(); s.buffer = buf;
+  const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
+  const g = AC.createGain(); g.gain.value = vol;
+  s.connect(f); f.connect(g); g.connect(AC.destination); s.start(t0);
+}
+const sfx = {
+  bloom(big){ [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.16, 'triangle', 0.14, null, i * 0.055)); if (big) tone(1319, 0.3, 'triangle', 0.12, null, 0.24); },
+  groan(){ tone(82 + Math.random() * 30, 0.5, 'sawtooth', 0.045, 55); },
+  wilt(){ tone(620, 0.55, 'sine', 0.05, 190); },
+  chew(){ noiseBurst(0.09, 700, 0.22); noiseBurst(0.09, 600, 0.2, 0.16); noiseBurst(0.11, 500, 0.22, 0.33); },
+  sting(){ tone(392, 0.14, 'square', 0.07); tone(587, 0.22, 'square', 0.07, null, 0.13); },
+  dash(){ noiseBurst(0.16, 1600, 0.08); },
+  over(){ [440, 349, 262, 196].forEach((f, i) => tone(f, 0.3, 'triangle', 0.13, null, i * 0.18)); },
+  refresh(){ tone(880, 0.1, 'sine', 0.06); tone(1175, 0.14, 'sine', 0.05, null, 0.07); },
+};
+function setSpray(on){ if (sprayGain && AC) sprayGain.gain.setTargetAtTime(on ? 0.055 : 0, AC.currentTime, 0.05); }
+
+// ============================== game state ==============================
+const PATCH = () => ({ x: W / 2, y: H * 0.44 });
+const G = {
+  state: 'title', score: 0, wave: 0, pumpkins: 3,
+  bloomedTotal: 0, bestCombo: 0, combo: 0, comboT: 0, lastBloomAt: -9,
+  time: 0, toSpawn: 0, spawnT: 0, spawnInterval: 1.6, breather: 0,
+  touchedThisWave: false, wavesCleared: 0, groanT: 2,
+};
+let pumpkins = []; // {x,y,alive}
+let flowers = [];  // zombie/bloomed flowers
+let parts = [];    // particles
+let pops = [];     // floating score popups
+const P = { x: 0, y: 0, face: -Math.PI / 2, firing: false, dashT: 0, dashCD: 0, walk: 0, spraying: false };
+
+function resetGame(){
+  G.score = 0; G.wave = 0; G.pumpkins = 3; G.bloomedTotal = 0; G.bestCombo = 0;
+  G.combo = 0; G.comboT = 0; G.lastBloomAt = -9; G.time = 0; G.wavesCleared = 0; G.touchedThisWave = false;
+  flowers = []; parts = []; pops = [];
+  const c = PATCH();
+  pumpkins = [
+    { x: c.x - 36 * U, y: c.y + 8 * U, alive: true },
+    { x: c.x,          y: c.y - 15 * U, alive: true },
+    { x: c.x + 36 * U, y: c.y + 8 * U, alive: true },
+  ];
+  P.x = c.x; P.y = Math.min(H - 90 * U, c.y + 120 * U); P.face = -Math.PI / 2;
+  P.dashT = 0; P.dashCD = 0; P.firing = false;
+  nextWave();
+}
+function nextWave(){
+  G.wave++;
+  G.toSpawn = 4 + G.wave * 2;
+  G.spawnInterval = Math.max(0.7, 1.7 - G.wave * 0.09);
+  G.spawnT = 0.6;
+  G.touchedThisWave = false;
+  showBanner('WAVE ' + G.wave);
+  sfx.sting();
+}
+function spawnFlower(){
+  const c = PATCH();
+  // spawn on a random edge, biased away from the patch
+  const side = (Math.random() * 4) | 0, m = 26 * U;
+  let x, y;
+  if (side === 0) { x = Math.random() * W; y = -m; }
+  else if (side === 1) { x = Math.random() * W; y = H + m; }
+  else if (side === 2) { x = -m; y = Math.random() * H; }
+  else { x = W + m; y = Math.random() * H; }
+  const rose = G.wave >= 4 && Math.random() < 0.22;
+  const alive = pumpkins.filter(p => p.alive);
+  const tgt = alive.length ? alive[(Math.random() * alive.length) | 0] : pumpkins[0];
+  flowers.push({
+    x, y, kind: rose ? 'rose' : 'sun', state: 'zombie',
+    soak: 0, soakNeed: rose ? 1.5 : 0.35,
+    fresh: 0, wilt: 0, chewT: 0, chompT: 0, tgt,
+    speed: (24 + G.wave * 2.2) * (rose ? 0.8 : 1) * (0.85 + Math.random() * 0.3),
+    wob: Math.random() * 9, seed: Math.random() * 9, beingWatered: false,
+  });
+}
+
+// ============================== input ==============================
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true; if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault(); });
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+function readInput(){
+  const ti = tc.getInput();
+  let mx = ti.x, my = ti.y;
+  if (keys.ArrowLeft || keys.KeyA) mx -= 1;
+  if (keys.ArrowRight || keys.KeyD) mx += 1;
+  if (keys.ArrowUp || keys.KeyW) my -= 1;
+  if (keys.ArrowDown || keys.KeyS) my += 1;
+  const m = Math.hypot(mx, my); if (m > 1) { mx /= m; my /= m; }
+  return {
+    mx, my,
+    a: ti.a || !!(keys.KeyJ || keys.KeyZ || keys.Space),
+    bPressed: ti.bPressed || !!keys._bEdge,
+    b: ti.b || !!(keys.KeyK || keys.KeyX || keys.ShiftLeft),
+  };
+}
+let prevKbB = false;
+
+// ============================== helpers ==============================
+const $ = id => document.getElementById(id);
+let toastTimer = null, bannerTimer = null;
+function showToast(t){ const el = $('toast'); el.textContent = t; el.style.opacity = 1; clearTimeout(toastTimer); toastTimer = setTimeout(() => el.style.opacity = 0, 1100); }
+function showBanner(t){ const el = $('waveBanner'); el.textContent = t; el.style.opacity = 1; clearTimeout(bannerTimer); bannerTimer = setTimeout(() => el.style.opacity = 0, 1500); }
+function popup(x, y, txt, color){ pops.push({ x, y, txt, color: color || '#fff', t: 0 }); }
+function burst(x, y, n, color, spd){
+  for (let i = 0; i < n; i++){
+    const a = Math.random() * Math.PI * 2, s = (0.3 + Math.random() * 0.7) * (spd || 60) * U;
+    parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 20 * U, t: 0, life: 0.45 + Math.random() * 0.3, color, r: (1.6 + Math.random() * 2.2) * U });
+  }
+}
+let hudCache = {};
+function setHud(id, val){ if (hudCache[id] !== val) { hudCache[id] = val; $(id).textContent = val; } }
+function refreshHud(){
+  setHud('hudScore', String(Math.floor(G.score)));
+  setHud('hudWave', String(Math.max(1, G.wave)));
+  setHud('hudPumpIcons', '🎃'.repeat(Math.max(0, G.pumpkins)) || '·');
+}
+function gradeFor(score){
+  if (score >= 4500) return 'S';
+  if (score >= 3000) return 'A';
+  if (score >= 2000) return 'B';
+  if (score >= 1000) return 'C';
+  return 'D';
+}
+function gameOver(){
+  G.state = 'over';
+  setSpray(false);
+  sfx.over();
+  $('endGrade').textContent = gradeFor(G.score);
+  $('endStats').innerHTML =
+    'SCORE ' + Math.floor(G.score) + '<br>' +
+    '🌻 Flowers bloomed: ' + G.bloomedTotal + '<br>' +
+    '🎃 Pumpkins left: ' + G.pumpkins + ' / 3<br>' +
+    '🌊 Waves survived: ' + G.wavesCleared + '<br>' +
+    '🔥 Best combo: ×' + Math.max(1, G.bestCombo);
+  $('endScreen').classList.remove('hidden');
+}
+
+// ============================== bloom / wilt / chew ==============================
+function bloomFlower(f){
+  f.state = 'bloomed'; f.fresh = 12; f.wilt = 0; f.soak = 0;
+  G.bloomedTotal++;
+  if (G.time - G.lastBloomAt <= 2) G.combo++; else G.combo = 1;
+  G.lastBloomAt = G.time;
+  G.bestCombo = Math.max(G.bestCombo, G.combo);
+  const base = f.kind === 'rose' ? 150 : 50;
+  const pts = base + (G.combo - 1) * 25;
+  G.score += pts;
+  popup(f.x, f.y - 34 * U, '+' + pts + (G.combo > 1 ? ' ×' + G.combo : ''), f.kind === 'rose' ? '#ff9ecb' : '#ffe066');
+  burst(f.x, f.y - 24 * U, f.kind === 'rose' ? 16 : 11, f.kind === 'rose' ? '#ff7eb0' : '#ffd94d', 80);
+  sfx.bloom(f.kind === 'rose');
+  if (G.combo === 3) showToast('COMBO ×3!');
+  if (G.combo === 5) showToast('COMBO ×5! 🌻🌻🌻');
+}
+function unbloomFlower(f){
+  f.state = 'zombie'; f.soak = 0; f.wilt = 0; f.fresh = 0;
+  const alive = pumpkins.filter(p => p.alive);
+  if (alive.length) f.tgt = alive[(Math.random() * alive.length) | 0];
+  sfx.groan();
+  popup(f.x, f.y - 34 * U, 'IT TURNED!', '#b6f09a');
+}
+function chewPumpkin(f){
+  const pk = f.tgt;
+  pk.alive = false;
+  G.pumpkins--;
+  G.touchedThisWave = true;
+  burst(pk.x, pk.y, 14, '#ff9f2e', 90);
+  popup(pk.x, pk.y - 26 * U, 'PUMPKIN EATEN!', '#ff9f2e');
+  showToast('🎃 A PUMPKIN IS GONE!');
+  f.state = 'leaving';
+  refreshHud();
+  if (G.pumpkins <= 0) gameOver();
+}
+
+// ============================== update ==============================
+const RANGE = () => 138 * U, HALF_ANGLE = 0.36;
+function nozzlePos(){ return { x: P.x + Math.cos(P.face) * 20 * U, y: P.y - 6 * U + Math.sin(P.face) * 20 * U }; }
+
+function update(dt){
+  const inp = readInput();
+  // keyboard B edge
+  const kbB = !!(keys.KeyK || keys.KeyX || keys.ShiftLeft);
+  keys._bEdge = kbB && !prevKbB; prevKbB = kbB;
+
+  if (G.state !== 'play') { setSpray(false); return; }
+  G.time += dt;
+
+  // --- combo decay ---
+  if (G.combo > 0 && G.time - G.lastBloomAt > 2) G.combo = 0;
+
+  // --- player movement ---
+  const moving = Math.hypot(inp.mx, inp.my) > 0.12;
+  if (moving) P.face = Math.atan2(inp.my, inp.mx);
+  P.dashCD = Math.max(0, P.dashCD - dt);
+  if ((inp.bPressed || keys._bEdge) && P.dashCD <= 0 && P.dashT <= 0) { P.dashT = 0.22; P.dashCD = 1.1; sfx.dash(); }
+  keys._bEdge = false;
+  P.dashT = Math.max(0, P.dashT - dt);
+  const spd = 208 * U * (P.dashT > 0 ? 2.3 : 1);
+  P.x += inp.mx * spd * dt; P.y += inp.my * spd * dt;
+  P.x = Math.max(16 * U, Math.min(W - 16 * U, P.x));
+  P.y = Math.max(30 * U, Math.min(H - 16 * U, P.y));
+  P.walk += dt * (moving ? 11 : 0);
+  P.firing = !!inp.a;
+  setSpray(P.firing);
+
+  // --- spawning / waves ---
+  if (G.toSpawn > 0) {
+    G.spawnT -= dt;
+    if (G.spawnT <= 0) { spawnFlower(); G.toSpawn--; G.spawnT = G.spawnInterval * (0.7 + Math.random() * 0.6); }
+  } else if (G.breather > 0) {
+    G.breather -= dt;
+    if (G.breather <= 0) nextWave();
+  } else if (!flowers.some(f => f.state === 'zombie' || f.state === 'chewing' || f.state === 'leaving')) {
+    G.wavesCleared++;
+    if (!G.touchedThisWave) { G.score += 150; showToast('🎃 PATCH UNTOUCHED +150'); }
+    else showToast('WAVE ' + G.wave + ' CLEAR!');
+    G.breather = 2.4;
+  }
+
+  // --- groans ---
+  G.groanT -= dt;
+  if (G.groanT <= 0) { G.groanT = 2 + Math.random() * 2; if (flowers.some(f => f.state === 'zombie')) sfx.groan(); }
+
+  // --- water stream targeting ---
+  const nz = nozzlePos(), range = RANGE();
+  for (const f of flowers) f.beingWatered = false;
+  if (P.firing) {
+    for (const f of flowers) {
+      if (f.state !== 'zombie' && f.state !== 'bloomed') continue;
+      const dx = f.x - nz.x, dy = (f.y - 22 * U) - nz.y;
+      const d = Math.hypot(dx, dy);
+      if (d > range) continue;
+      let da = Math.atan2(dy, dx) - P.face;
+      while (da > Math.PI) da -= Math.PI * 2; while (da < -Math.PI) da += Math.PI * 2;
+      if (Math.abs(da) < HALF_ANGLE) f.beingWatered = true;
+    }
+    // spray particles
+    for (let i = 0; i < 3; i++) {
+      const a = P.face + (Math.random() - 0.5) * HALF_ANGLE * 1.7;
+      const d = range * (0.35 + Math.random() * 0.65);
+      parts.push({ x: nz.x + Math.cos(a) * d, y: nz.y + Math.sin(a) * d, vx: 0, vy: 26 * U, t: 0, life: 0.22, color: 'rgba(140,205,255,0.85)', r: (1.4 + Math.random() * 1.8) * U });
+    }
+  }
+
+  // --- flowers ---
+  for (let i = flowers.length - 1; i >= 0; i--) {
+    const f = flowers[i];
+    f.wob += dt * 7;
+    if (f.state === 'zombie') {
+      if (f.beingWatered) {
+        f.soak += dt;
+        if (Math.random() < 0.5) parts.push({ x: f.x + (Math.random() - 0.5) * 22 * U, y: f.y - 30 * U + Math.random() * 16 * U, vx: 0, vy: -14 * U, t: 0, life: 0.25, color: 'rgba(160,215,255,0.9)', r: 1.7 * U });
+        if (f.soak >= f.soakNeed) { bloomFlower(f); continue; }
+      } else {
+        f.soak = Math.max(0, f.soak - dt * 0.35);
+      }
+      // crawl toward target pumpkin
+      const t = (f.tgt && f.tgt.alive) ? f.tgt : pumpkins.find(p => p.alive);
+      if (t) {
+        f.tgt = t;
+        const dx = t.x - f.x, dy = t.y - f.y, d = Math.hypot(dx, dy) || 1;
+        const wobA = Math.sin(f.wob * 0.6 + f.seed) * 0.35;
+        const ca = Math.cos(wobA), sa = Math.sin(wobA);
+        const vx = (dx / d * ca - dy / d * sa), vy = (dx / d * sa + dy / d * ca);
+        f.x += vx * f.speed * U * dt; f.y += vy * f.speed * U * dt;
+        if (d < 30 * U) { f.state = 'chewing'; f.chewT = 0.9; f.chompT = 0; }
+      }
+    } else if (f.state === 'chewing') {
+      f.chompT -= dt;
+      if (f.chompT <= 0) { f.chompT = 0.3; noiseBurst(0.07, 650, 0.15); }
+      f.chewT -= dt;
+      if (f.chewT <= 0) { sfx.chew(); chewPumpkin(f); if (G.state !== 'play') return; }
+    } else if (f.state === 'leaving') {
+      const edgeX = f.x < W / 2 ? -40 : W + 40;
+      f.x += Math.sign(edgeX - f.x) * f.speed * 1.5 * U * dt;
+      if (f.x < -50 || f.x > W + 50) flowers.splice(i, 1);
+    } else if (f.state === 'bloomed') {
+      if (f.beingWatered) {
+        if (f.wilt > 0.25) { popup(f.x, f.y - 36 * U, 'REFRESHED!', '#9adcff'); sfx.refresh(); }
+        f.fresh = 12; f.wilt = 0;
+      } else if (f.fresh > 0) {
+        f.fresh -= dt;
+        if (f.fresh <= 0) sfx.wilt();
+      } else {
+        f.wilt += dt / 4;
+        if (f.wilt >= 1) unbloomFlower(f);
+      }
+    }
+  }
+
+  // --- particles & popups ---
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]; p.t += dt;
+    if (p.t >= p.life) { parts.splice(i, 1); continue; }
+    p.x += p.vx * dt; p.y += p.vy * dt;
+  }
+  if (parts.length > 420) parts.splice(0, parts.length - 420);
+  for (let i = pops.length - 1; i >= 0; i--) {
+    const p = pops[i]; p.t += dt; p.y -= 30 * U * dt;
+    if (p.t > 1.1) pops.splice(i, 1);
+  }
+  refreshHud();
+}
+
+// ============================== render ==============================
+function lerpC(c1, c2, t){
+  const a = parseInt(c1.slice(1), 16), b = parseInt(c2.slice(1), 16);
+  const r = ((a >> 16) + (((b >> 16) - (a >> 16)) * t)) | 0;
+  const g = (((a >> 8) & 255) + ((((b >> 8) & 255) - ((a >> 8) & 255)) * t)) | 0;
+  const bl = ((a & 255) + (((b & 255) - (a & 255)) * t)) | 0;
+  return `rgb(${r},${g},${bl})`;
+}
+function drawBG(){
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#12283a'); g.addColorStop(0.35, '#14301f'); g.addColorStop(1, '#0d2415');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // stars + moon
+  ctx.fillStyle = 'rgba(255,255,240,0.8)';
+  for (let i = 0; i < 26; i++) {
+    const sx = ((i * 173.3) % W), sy = ((i * 97.7) % (H * 0.2));
+    ctx.globalAlpha = 0.25 + ((i * 37) % 10) / 14;
+    ctx.fillRect(sx, sy, 2, 2);
+  }
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#f5efc8';
+  ctx.beginPath(); ctx.arc(W - 52 * U, 46 * U, 19 * U, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(18,40,58,0.9)';
+  ctx.beginPath(); ctx.arc(W - 60 * U, 40 * U, 16 * U, 0, 7); ctx.fill();
+  // grass patches
+  ctx.fillStyle = 'rgba(255,255,255,0.03)';
+  for (let i = 0; i < 14; i++) {
+    const gx = ((i * 271.7) % W), gy = ((i * 389.3) % H);
+    ctx.beginPath(); ctx.ellipse(gx, gy, 44 * U, 20 * U, i, 0, 7); ctx.fill();
+  }
+  // dirt patch
+  const c = PATCH();
+  ctx.fillStyle = '#4a3520';
+  ctx.beginPath(); ctx.ellipse(c.x, c.y, 86 * U, 52 * U, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#5a4128';
+  ctx.beginPath(); ctx.ellipse(c.x, c.y, 72 * U, 42 * U, 0, 0, 7); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,200,90,0.25)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.ellipse(c.x, c.y, 86 * U, 52 * U, 0, 0, 7); ctx.stroke();
+}
+function drawPumpkin(pk){
+  if (!pk.alive) {
+    ctx.fillStyle = 'rgba(0,0,0,0.25)';
+    ctx.beginPath(); ctx.ellipse(pk.x, pk.y + 8 * U, 13 * U, 5 * U, 0, 0, 7); ctx.fill();
+    return;
+  }
+  const r = 17 * U;
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath(); ctx.ellipse(pk.x, pk.y + r * 0.8, r * 0.95, r * 0.32, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#e07b24';
+  ctx.beginPath(); ctx.ellipse(pk.x, pk.y, r, r * 0.88, 0, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#b85e14'; ctx.lineWidth = 2 * U;
+  for (const k of [-0.55, 0, 0.55]) {
+    ctx.beginPath(); ctx.ellipse(pk.x, pk.y, r * Math.abs(Math.cos(k)) * 0.98 + 1, r * 0.88, 0, 0, 7); ctx.stroke();
+  }
+  ctx.fillStyle = '#5d7d2c';
+  ctx.fillRect(pk.x - 2.5 * U, pk.y - r * 0.88 - 5 * U, 5 * U, 7 * U);
+  // jack-o face glow
+  ctx.fillStyle = '#ffd94d';
+  ctx.beginPath();
+  ctx.moveTo(pk.x - 7 * U, pk.y - 2 * U); ctx.lineTo(pk.x - 2.5 * U, pk.y - 6 * U); ctx.lineTo(pk.x + 0.5 * U, pk.y - 2 * U); ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(pk.x + 2.5 * U, pk.y - 2 * U); ctx.lineTo(pk.x + 6 * U, pk.y - 6 * U); ctx.lineTo(pk.x + 8.5 * U, pk.y - 2 * U); ctx.closePath(); ctx.fill();
+}
+function drawFlowerHead(cx, cy, r, kind, mood, wilt, seed){
+  // mood: 0 zombie, 1 bloomed; wilt 0..1 droops a bloomed flower
+  const droop = mood === 1 ? wilt : 0.25;
+  ctx.save();
+  ctx.translate(cx, cy + droop * r * 0.35);
+  ctx.rotate(Math.sin(seed * 3 + performance.now() / 900) * 0.05 + droop * 0.4);
+  const petalN = kind === 'rose' ? 9 : 11;
+  const petalCol = kind === 'rose'
+    ? (mood === 1 ? lerpC('#ff5d8f', '#8d7f86', droop) : '#7d5a68')
+    : (mood === 1 ? lerpC('#ffd94d', '#9aa07e', droop) : '#a8b184');
+  ctx.fillStyle = petalCol;
+  for (let i = 0; i < petalN; i++) {
+    const a = (i / petalN) * Math.PI * 2 + seed;
+    const px = Math.cos(a) * r * 0.78, py = Math.sin(a) * r * 0.78;
+    ctx.beginPath(); ctx.ellipse(px, py, r * 0.42, r * 0.24, a, 0, 7); ctx.fill();
+  }
+  if (kind === 'rose') { // inner ring
+    ctx.fillStyle = mood === 1 ? lerpC('#ff8fab', '#97858c', droop) : '#6b4a56';
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + seed + 0.4;
+      ctx.beginPath(); ctx.ellipse(Math.cos(a) * r * 0.42, Math.sin(a) * r * 0.42, r * 0.26, r * 0.16, a, 0, 7); ctx.fill();
+    }
+  }
+  // face disk
+  ctx.fillStyle = kind === 'rose' ? (mood === 1 ? '#8a4b2d' : '#5d4632') : (mood === 1 ? '#8a5a2b' : '#6e6242');
+  ctx.beginPath(); ctx.arc(0, 0, r * 0.52, 0, 7); ctx.fill();
+  ctx.fillStyle = 'rgba(0,0,0,0.85)';
+  if (mood === 1 && wilt < 0.5) {
+    // happy closed eyes + smile
+    ctx.lineWidth = 2 * U; ctx.strokeStyle = 'rgba(0,0,0,0.8)';
+    for (const s of [-1, 1]) {
+      ctx.beginPath(); ctx.arc(s * r * 0.2, -r * 0.08, r * 0.11, Math.PI * 1.1, Math.PI * 1.9); ctx.stroke();
+    }
+    ctx.beginPath(); ctx.arc(0, r * 0.08, r * 0.2, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,120,140,0.5)';
+    ctx.beginPath(); ctx.arc(-r * 0.34, r * 0.14, r * 0.1, 0, 7); ctx.arc(r * 0.34, r * 0.14, r * 0.1, 0, 7); ctx.fill();
+  } else {
+    // zombie / wilting: droopy eyes, open drool mouth
+    for (const s of [-1, 1]) {
+      ctx.beginPath(); ctx.ellipse(s * r * 0.2, -r * 0.1, r * 0.09, r * 0.13, 0, 0, 7); ctx.fill();
+      ctx.fillStyle = '#e8f2d8';
+      ctx.beginPath(); ctx.arc(s * r * 0.2, -r * 0.13, r * 0.035, 0, 7); ctx.fill();
+      ctx.fillStyle = 'rgba(0,0,0,0.85)';
+    }
+    ctx.beginPath(); ctx.ellipse(0, r * 0.18, r * 0.13, r * 0.17, 0, 0, 7); ctx.fill();
+    // drool
+    ctx.strokeStyle = 'rgba(150,220,255,0.85)'; ctx.lineWidth = 2 * U;
+    const dl = r * (0.3 + 0.12 * Math.sin(performance.now() / 300 + seed * 5));
+    ctx.beginPath(); ctx.moveTo(r * 0.1, r * 0.3); ctx.lineTo(r * 0.1, r * 0.3 + dl); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawFlower(f){
+  const s = U * (f.kind === 'rose' ? 1.3 : 1);
+  const mood = f.state === 'bloomed' ? 1 : 0;
+  const wilt = f.state === 'bloomed' ? f.wilt : 0;
+  const bob = f.state === 'zombie' || f.state === 'chewing' ? Math.abs(Math.sin(f.wob)) * 3 * U : Math.sin(performance.now() / 800 + f.seed * 4) * 1.2 * U;
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath(); ctx.ellipse(f.x, f.y + 3 * U, 13 * s, 4.5 * s, 0, 0, 7); ctx.fill();
+  if (f.state === 'bloomed') {
+    // rooted: little mound + still stem
+    ctx.fillStyle = '#4a3520';
+    ctx.beginPath(); ctx.ellipse(f.x, f.y + 2 * U, 11 * s, 4 * s, 0, 0, 7); ctx.fill();
+    ctx.strokeStyle = '#3f7d33'; ctx.lineWidth = 4.5 * s; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(f.x, f.y); ctx.quadraticCurveTo(f.x + 3 * s, f.y - 13 * s, f.x, f.y - 24 * s); ctx.stroke();
+    ctx.fillStyle = '#4c9a3f';
+    ctx.beginPath(); ctx.ellipse(f.x - 6 * s, f.y - 10 * s, 6 * s, 2.8 * s, -0.5, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(f.x + 6 * s, f.y - 15 * s, 6 * s, 2.8 * s, 0.5, 0, 7); ctx.fill();
+  } else {
+    // root-legs stepping
+    const step = Math.sin(f.wob) * 6 * s;
+    ctx.strokeStyle = '#7a5c38'; ctx.lineWidth = 3.4 * s; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(f.x - 4 * s, f.y - 10 * s); ctx.lineTo(f.x - 6 * s + step, f.y + 1 * s); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(f.x + 4 * s, f.y - 10 * s); ctx.lineTo(f.x + 6 * s - step, f.y + 1 * s); ctx.stroke();
+    // hunched stem
+    ctx.strokeStyle = '#5d7d3a'; ctx.lineWidth = 5 * s;
+    ctx.beginPath(); ctx.moveTo(f.x, f.y - 8 * s); ctx.quadraticCurveTo(f.x + 4 * s, f.y - 18 * s, f.x, f.y - 26 * s + bob * 0.4); ctx.stroke();
+    ctx.fillStyle = '#6d8a44';
+    ctx.beginPath(); ctx.ellipse(f.x - 7 * s, f.y - 14 * s, 5.5 * s, 2.4 * s, -0.6, 0, 7); ctx.fill();
+  }
+  drawFlowerHead(f.x, f.y - 30 * s + bob * 0.5, 17.5 * s, f.kind, mood, wilt, f.seed);
+  // soak ring (zombies) / freshness ring (bloomed)
+  if (f.state === 'zombie' && f.soak > 0.02) {
+    ctx.strokeStyle = 'rgba(120,200,255,0.9)'; ctx.lineWidth = 3 * U;
+    ctx.beginPath(); ctx.arc(f.x, f.y - 30 * s, 21 * s, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (f.soak / f.soakNeed)); ctx.stroke();
+  }
+  if (f.state === 'bloomed') {
+    const frac = f.wilt > 0 ? 1 - f.wilt : Math.min(1, f.fresh / 12);
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(f.x - 13 * s, f.y - 56 * s, 26 * s, 4.4 * s);
+    ctx.fillStyle = f.wilt > 0 ? '#ff9f2e' : '#6ee7a0';
+    ctx.fillRect(f.x - 13 * s, f.y - 56 * s, 26 * s * frac, 4.4 * s);
+    if (f.wilt > 0.45) {
+      ctx.font = `900 ${13 * U}px ui-rounded, system-ui`;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffb84d';
+      ctx.fillText('🥀', f.x, f.y - 60 * s);
+    }
+  }
+  if (f.state === 'chewing') {
+    ctx.font = `900 ${15 * U}px ui-rounded, system-ui`;
+    ctx.textAlign = 'center';
+    ctx.fillText('😋', f.x, f.y - 58 * s);
+  }
+}
+function drawStream(){
+  if (!P.firing || G.state !== 'play') return;
+  const nz = nozzlePos(), range = RANGE();
+  const a0 = P.face - HALF_ANGLE, a1 = P.face + HALF_ANGLE;
+  const g = ctx.createRadialGradient(nz.x, nz.y, 4, nz.x, nz.y, range);
+  g.addColorStop(0, 'rgba(170,220,255,0.5)'); g.addColorStop(1, 'rgba(120,190,255,0.05)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.moveTo(nz.x, nz.y);
+  ctx.arc(nz.x, nz.y, range, a0, a1); ctx.closePath(); ctx.fill();
+}
+function drawPlayer(){
+  const s = U;
+  ctx.fillStyle = 'rgba(0,0,0,0.32)';
+  ctx.beginPath(); ctx.ellipse(P.x, P.y + 12 * s, 13 * s, 4.5 * s, 0, 0, 7); ctx.fill();
+  // legs
+  ctx.strokeStyle = '#33507a'; ctx.lineWidth = 5 * s; ctx.lineCap = 'round';
+  const mv = P.walk % (Math.PI * 2);
+  const l1 = Math.sin(mv) * 5 * s, l2 = -l1;
+  ctx.beginPath(); ctx.moveTo(P.x - 4 * s, P.y + 2 * s); ctx.lineTo(P.x - 4 * s + l1, P.y + 12 * s); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(P.x + 4 * s, P.y + 2 * s); ctx.lineTo(P.x + 4 * s + l2, P.y + 12 * s); ctx.stroke();
+  // tank (behind body, opposite facing)
+  const bx = P.x - Math.cos(P.face) * 7 * s, by = P.y - 8 * s - Math.sin(P.face) * 3 * s;
+  ctx.fillStyle = '#7ec8e8';
+  ctx.beginPath(); ctx.roundRect(bx - 6 * s, by - 8 * s, 12 * s, 17 * s, 5 * s); ctx.fill();
+  ctx.fillStyle = '#4a90b8'; ctx.fillRect(bx - 6 * s, by + 2 * s, 12 * s, 3 * s);
+  // body
+  ctx.fillStyle = '#3f6fb5';
+  ctx.beginPath(); ctx.roundRect(P.x - 8 * s, P.y - 12 * s, 16 * s, 16 * s, 6 * s); ctx.fill();
+  ctx.fillStyle = '#ffd94d'; ctx.fillRect(P.x - 8 * s, P.y - 4 * s, 16 * s, 3.4 * s);
+  // head + cap
+  ctx.fillStyle = '#f2c28a';
+  ctx.beginPath(); ctx.arc(P.x, P.y - 19 * s, 7.5 * s, 0, 7); ctx.fill();
+  ctx.fillStyle = '#3f9e4d';
+  ctx.beginPath(); ctx.arc(P.x, P.y - 21 * s, 7.5 * s, Math.PI, Math.PI * 2); ctx.fill();
+  ctx.fillRect(P.x + Math.cos(P.face) * 4 * s - 5 * s, P.y - 22.5 * s, 10 * s, 2.6 * s);
+  // water blaster toward facing
+  const nz = nozzlePos();
+  ctx.strokeStyle = '#274b73'; ctx.lineWidth = 4.4 * s;
+  ctx.beginPath(); ctx.moveTo(P.x + Math.cos(P.face) * 6 * s, P.y - 6 * s); ctx.lineTo(nz.x, nz.y); ctx.stroke();
+  ctx.fillStyle = '#ffd94d';
+  ctx.beginPath(); ctx.arc(nz.x, nz.y, 3 * s, 0, 7); ctx.fill();
+  if (P.dashT > 0) {
+    ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 2 * s;
+    for (let i = -1; i <= 1; i++) {
+      ctx.beginPath();
+      ctx.moveTo(P.x - Math.cos(P.face) * 14 * s + i * 5 * s, P.y + i * 5 * s);
+      ctx.lineTo(P.x - Math.cos(P.face) * 26 * s + i * 5 * s, P.y + i * 5 * s);
+      ctx.stroke();
+    }
+  }
+}
+function render(){
+  drawBG();
+  for (const pk of pumpkins) drawPumpkin(pk);
+  const sorted = [...flowers].sort((a, b) => a.y - b.y);
+  for (const f of sorted) if (f.state === 'bloomed') drawFlower(f);
+  for (const f of sorted) if (f.state !== 'bloomed') drawFlower(f);
+  drawStream();
+  if (G.state !== 'title') drawPlayer();
+  // particles
+  for (const p of parts) {
+    ctx.globalAlpha = Math.max(0, 1 - p.t / p.life);
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  // popups
+  ctx.textAlign = 'center';
+  for (const p of pops) {
+    ctx.globalAlpha = Math.max(0, 1 - p.t / 1.1);
+    ctx.font = `900 ${16 * U}px ui-rounded, system-ui`;
+    ctx.fillStyle = p.color;
+    ctx.fillText(p.txt, p.x, p.y);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ============================== loop / boot ==============================
+let lastT = performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  let dt = (now - lastT) / 1000; lastT = now;
+  dt = Math.min(dt, 0.05);
+  update(dt);
+  render();
+}
+requestAnimationFrame(frame);
+refreshHud();
+
+function startGame(){
+  audioInit();
+  $('titleScreen').classList.add('hidden');
+  $('endScreen').classList.add('hidden');
+  $('hint').style.display = 'none';
+  resetGame();
+  G.state = 'play';
+  refreshHud();
+}
+$('startBtn').addEventListener('click', startGame);
+$('againBtn').addEventListener('click', startGame);
+
+// debug / QA hooks
+window.__dbg = {
+  state: () => G.state,
+  G, player: P,
+  flowers: () => flowers,
+  pumpkins: () => pumpkins,
+  view: () => ({ W, H, U }),
+  snap: () => ({ state: G.state, score: G.score, pumpkins: G.pumpkins, wave: G.wave, bloomed: G.bloomedTotal, combo: G.combo, toSpawn: G.toSpawn, zombies: flowers.filter(f => f.state === 'zombie').length }),
+};
+</script>
+</body>
+</html>
