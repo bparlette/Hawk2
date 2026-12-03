@@ -437,8 +437,12 @@ function readInput(){
   if (keys['s'] || keys['arrowdown']) throttle -= 1;
   const bladeKey = !!(ti && ti.aPressed) || !!keys[' '] || !!keys['e'];
   const hornKey = !!(ti && ti.bPressed) || !!keys['h'] || !!keys['enter'];
+  // STANDARD (Dec 3): input curve on steer + throttle — small deflection = fine
+  // steering / gentle throttle, full throw = full authority (steer rate stays
+  // capped at 1.85 rad/s in the drive code). gptouch supplies the 0.18 deadzone.
+  const curve = v => Math.sign(v) * Math.pow(Math.abs(clamp(v, -1, 1)), 1.5);
   const out = {
-    steer: clamp(steer, -1, 1), throttle: clamp(throttle, -1, 1),
+    steer: curve(steer), throttle: curve(throttle),
     bladePressed: bladeKey && !prevBladeKey, hornPressed: hornKey && !prevHornKey
   };
   prevBladeKey = bladeKey; prevHornKey = hornKey;
@@ -687,6 +691,13 @@ function drawPlow(x, y, ppm){
   b.fillStyle = '#2c2844'; b.fillRect(-0.42*s, -1.0*s, 0.16*s, 0.3*s);
   // headlights
   b.fillStyle = '#fff3c4'; b.fillRect(1.50*s, -0.66*s, 0.1*s, 0.24*s); b.fillRect(1.50*s, 0.42*s, 0.1*s, 0.24*s);
+  // STANDARD (Dec 3): dimensional shading — lit side / shadow side over the flat
+  // body fills (local -y is the lit side), plus a centre highlight ridge.
+  const shg = b.createLinearGradient(0, -1.05*s, 0, 1.05*s);
+  shg.addColorStop(0, 'rgba(255,255,255,0.20)'); shg.addColorStop(0.45, 'rgba(255,255,255,0)');
+  shg.addColorStop(1, 'rgba(10,10,40,0.22)');
+  b.fillStyle = shg; b.fillRect(-1.78*s, -1.02*s, 3.34*s, 2.04*s);
+  b.fillStyle = 'rgba(255,255,255,0.13)'; b.fillRect(-1.78*s, -0.07*s, 3.34*s, 0.14*s);
   // ---- the blade ----
   const bx = BLADE_FWD * s;
   if (plow.bladeDown){
