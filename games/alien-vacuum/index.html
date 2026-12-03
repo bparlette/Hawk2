@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>ALIEN VACUUM</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; touch-action:none; -webkit-tap-highlight-color:transparent; user-select:none; -webkit-user-select:none; }
+  html, body { width:100%; height:100%; overflow:hidden; background:#070b24; font-family:system-ui, -apple-system, sans-serif; }
+  #cv { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  #hud {
+    position:fixed; top:0; left:0; right:0; z-index:1200; pointer-events:none;
+    display:flex; justify-content:space-between; align-items:flex-start;
+    padding:calc(env(safe-area-inset-top, 0px) + 10px) 14px 0 14px;
+    color:#eaf6ff; font-weight:800; text-shadow:0 2px 6px rgba(0,0,0,.85);
+  }
+  #hud .lab { font-size:10px; letter-spacing:.14em; opacity:.75; font-weight:700; }
+  #hud .val { font-size:22px; line-height:1.05; }
+  #shields { font-size:19px; letter-spacing:2px; }
+  #timeBox { text-align:center; }
+  #timeBox .val.warn { color:#ff7a6b; }
+  #combo {
+    position:fixed; top:64px; left:0; right:0; z-index:1200; pointer-events:none;
+    text-align:center; color:#ffd94d; font-weight:900; font-size:20px;
+    text-shadow:0 2px 8px rgba(0,0,0,.85); opacity:0; transition:opacity .15s;
+  }
+  .overlay {
+    position:fixed; inset:0; z-index:1300; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center; padding:24px;
+    background:radial-gradient(ellipse at 50% 42%, rgba(10,16,48,.25), rgba(3,5,18,.88) 78%);
+    color:#eaf6ff;
+  }
+  .overlay h1 { font-size:42px; letter-spacing:.04em; color:#b8ffd9; text-shadow:0 0 22px rgba(120,255,180,.55), 0 3px 0 #123; margin-bottom:6px; }
+  .overlay h2 { font-size:30px; color:#ffd94d; margin-bottom:8px; text-shadow:0 2px 10px rgba(0,0,0,.7); }
+  .overlay p { font-size:15.5px; line-height:1.5; max-width:320px; opacity:.94; }
+  .overlay .big { font-size:19px; }
+  .overlay button {
+    margin-top:22px; pointer-events:auto; cursor:pointer;
+    font-family:inherit; font-weight:900; font-size:20px; letter-spacing:.06em;
+    color:#06130c; background:linear-gradient(180deg,#b6ffd2,#54d97e);
+    border:none; border-radius:999px; padding:15px 44px;
+    box-shadow:0 6px 22px rgba(80,255,150,.35), 0 3px 0 #2c7a44;
+  }
+  .overlay button:active { transform:scale(.95); }
+  .stats { margin-top:10px; font-size:16.5px; line-height:1.65; }
+  .stats b { color:#ffd94d; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div id="hud" class="hidden">
+  <div><div class="lab">SCORE</div><div class="val" id="score">0</div></div>
+  <div id="timeBox"><div class="lab">NIGHT</div><div class="val" id="clock">2:00</div></div>
+  <div><div class="lab">SHIELD</div><div id="shields">🛡️🛡️🛡️</div></div>
+</div>
+<div id="combo"></div>
+
+<div class="overlay" id="titleCard">
+  <h1>🛸 ALIEN VACUUM</h1>
+  <p class="big">One night. One beam. <b>Every cow you can carry.</b></p>
+  <p style="margin-top:10px">🎮 <b>Stick</b> flies the saucer.<br>
+     🔦 Hold <b>A</b> — tractor beam. Cows float up: <b>+100</b>.<br>
+     💨 <b>B</b> dashes sideways.<br>
+     🧑‍🌾 Don't beam the <b>farmer</b> — he'll wreck your ship from inside!<br>
+     🌅 Dawn comes in 2:00. Golden cows are worth <b>500</b>.</p>
+  <button id="startBtn">START</button>
+</div>
+
+<div class="overlay hidden" id="endCard">
+  <h2 id="endTitle">DAWN!</h2>
+  <div class="stats" id="endStats"></div>
+  <button id="againBtn">FLY AGAIN</button>
+</div>
+
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ============================== setup ==============================
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1, horizonY = 0, groundTop = 0;
+let stars = [], bgCanvas = null;
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 3);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  horizonY = H * 0.66;
+  groundTop = H * 0.70;
+  buildBG();
+}
+window.addEventListener('resize', resize);
+
+// Pre-render night sky, moon, hills, pasture, pen, farmhouse.
+function buildBG() {
+  bgCanvas = document.createElement('canvas');
+  bgCanvas.width = Math.round(W * DPR); bgCanvas.height = Math.round(H * DPR);
+  const g = bgCanvas.getContext('2d');
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  // sky
+  const sky = g.createLinearGradient(0, 0, 0, horizonY);
+  sky.addColorStop(0, '#060a26'); sky.addColorStop(0.7, '#14224e'); sky.addColorStop(1, '#1d3263');
+  g.fillStyle = sky; g.fillRect(0, 0, W, horizonY + 2);
+  // stars
+  stars = [];
+  for (let i = 0; i < 90; i++) stars.push({ x: Math.random() * W, y: Math.random() * horizonY * 0.85, r: Math.random() * 1.4 + 0.4, p: Math.random() * 7 });
+  for (const s of stars) { g.beginPath(); g.arc(s.x, s.y, s.r, 0, 7); g.fillStyle = 'rgba(230,240,255,.75)'; g.fill(); }
+  // moon
+  const mx = W * 0.82, my = H * 0.13;
+  g.beginPath(); g.arc(mx, my, 26, 0, 7); g.fillStyle = '#f4ecd2'; g.fill();
+  g.beginPath(); g.arc(mx - 10, my - 6, 5, 0, 7); g.fillStyle = 'rgba(190,180,150,.5)'; g.fill();
+  g.beginPath(); g.arc(mx + 8, my + 10, 4, 0, 7); g.fillStyle = 'rgba(190,180,150,.5)'; g.fill();
+  // hills
+  g.beginPath(); g.moveTo(0, horizonY);
+  for (let x = 0; x <= W; x += 8) g.lineTo(x, horizonY - 16 - Math.sin(x * 0.011 + 2) * 15 - Math.sin(x * 0.031) * 6);
+  g.lineTo(W, horizonY); g.closePath(); g.fillStyle = '#0d2138'; g.fill();
+  // pasture
+  const pg = g.createLinearGradient(0, groundTop, 0, H);
+  pg.addColorStop(0, '#1c4526'); pg.addColorStop(1, '#0f2c17');
+  g.fillStyle = pg; g.fillRect(0, groundTop, W, H - groundTop);
+  // grass speckles
+  for (let i = 0; i < 260; i++) {
+    const x = Math.random() * W, y = groundTop + Math.random() * (H - groundTop);
+    g.fillStyle = `rgba(120,220,140,${0.05 + Math.random() * 0.10})`;
+    g.fillRect(x, y, 2, 2.5);
+  }
+  // back fence along horizon
+  g.strokeStyle = 'rgba(150,110,70,.55)'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(0, groundTop + 6); g.lineTo(W, groundTop + 6); g.stroke();
+  for (let x = 6; x < W; x += 34) { g.fillStyle = 'rgba(120,86,54,.8)'; g.fillRect(x, groundTop - 3, 4, 14); }
+  drawPen(g); drawHouse(g);
+}
+function penRect() { return { x: 10, y: groundTop + 26, w: Math.min(128, W * 0.33), h: H - groundTop - 66 }; }
+function houseRect() { const w = 92; return { x: W - w - 8, y: groundTop - 52, w, h: 78 }; }
+function drawPen(g) {
+  const p = penRect();
+  g.strokeStyle = '#a87f4e'; g.lineWidth = 3.5;
+  g.strokeRect(p.x, p.y, p.w, p.h);
+  g.beginPath();
+  g.moveTo(p.x, p.y + p.h * 0.45); g.lineTo(p.x + p.w, p.y + p.h * 0.45);
+  g.stroke();
+  g.fillStyle = '#caa06a';
+  for (const [px, py] of [[p.x, p.y], [p.x + p.w, p.y], [p.x, p.y + p.h], [p.x + p.w, p.y + p.h]]) g.fillRect(px - 3, py - 3, 6, 6);
+  g.fillStyle = 'rgba(230,240,255,.5)'; g.font = '700 10px system-ui'; g.fillText('PEN', p.x + 6, p.y - 6);
+}
+function drawHouse(g) {
+  const r = houseRect();
+  g.fillStyle = '#4a2f22'; g.fillRect(r.x, r.y + 22, r.w, r.h - 22);
+  g.beginPath(); g.moveTo(r.x - 6, r.y + 24); g.lineTo(r.x + r.w / 2, r.y - 6); g.lineTo(r.x + r.w + 6, r.y + 24); g.closePath();
+  g.fillStyle = '#5d2320'; g.fill();
+  // lit window
+  g.fillStyle = '#ffd873'; g.fillRect(r.x + 12, r.y + 38, 18, 16);
+  g.strokeStyle = '#33200f'; g.lineWidth = 2; g.strokeRect(r.x + 12, r.y + 38, 18, 16);
+  // door
+  g.fillStyle = '#2c1a10'; g.fillRect(r.x + r.w - 30, r.y + 34, 20, r.h - 34);
+}
+
+// ============================== audio ==============================
+let AC = null, beamOsc = null, beamGain = null, beamFilter = null;
+function audio() {
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    beamOsc = AC.createOscillator(); beamOsc.type = 'sawtooth'; beamOsc.frequency.value = 52;
+    beamFilter = AC.createBiquadFilter(); beamFilter.type = 'lowpass'; beamFilter.frequency.value = 300;
+    beamGain = AC.createGain(); beamGain.gain.value = 0;
+    beamOsc.connect(beamFilter); beamFilter.connect(beamGain); beamGain.connect(AC.destination);
+    beamOsc.start();
+  } catch (e) { /* no audio */ }
+}
+function setBeamHum(on) {
+  if (!AC || !beamGain) return;
+  const t = AC.currentTime;
+  beamGain.gain.cancelScheduledValues(t);
+  beamGain.gain.linearRampToValueAtTime(on ? 0.055 : 0, t + 0.08);
+  if (on) beamOsc.frequency.linearRampToValueAtTime(58 + Math.random() * 8, t + 0.1);
+}
+function tone(f0, f1, dur, type = 'sine', vol = 0.16, delay = 0) {
+  if (!AC) return;
+  const t = AC.currentTime + delay;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t);
+  if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t + dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(AC.destination);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+const sfx = {
+  chime() { tone(880, 880, 0.10, 'sine', 0.18); tone(1318, 1318, 0.16, 'sine', 0.16, 0.07); },
+  gold() { tone(1046, 1046, 0.09, 'triangle', 0.2); tone(1318, 1318, 0.09, 'triangle', 0.2, 0.08); tone(1760, 1760, 0.2, 'triangle', 0.2, 0.16); },
+  moo(p) { const f = 150 + p * 130; tone(f, f * 0.72, 0.22, 'sawtooth', 0.05); tone(f * 1.5, f * 1.1, 0.18, 'triangle', 0.03); },
+  yell() { tone(340, 170, 0.16, 'square', 0.14); tone(340, 170, 0.16, 'square', 0.14, 0.2); },
+  whistle() { tone(700, 1700, 0.28, 'sine', 0.07); },
+  thunk() { tone(120, 55, 0.14, 'sine', 0.22); },
+  zap() { tone(900, 200, 0.12, 'square', 0.08); },
+  rooster() { tone(520, 760, 0.14, 'square', 0.12); tone(760, 620, 0.12, 'square', 0.12, 0.15); tone(620, 940, 0.22, 'square', 0.12, 0.3); tone(940, 700, 0.3, 'square', 0.1, 0.55); },
+};
+
+// ============================== input ==============================
+const TC = new TouchController({
+  buttons: [{ id: 'b', label: 'B' }, { id: 'a', label: 'A' }], // defs[0] sits rightmost -> B right, A physically LEFT
+  zIndex: 1150,
+});
+const keys = {};
+let keyBeam = false, keyDashEdge = false;
+window.addEventListener('keydown', e => {
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(e.key)) e.preventDefault();
+  if ((e.key === 'k' || e.key === 'K' || e.key === 'x' || e.key === 'X') && !keys[e.key]) keyDashEdge = true;
+  keys[e.key] = true;
+  keyBeam = !!(keys['j'] || keys['J'] || keys['z'] || keys['Z'] || keys[' ']);
+});
+window.addEventListener('keyup', e => {
+  keys[e.key] = false;
+  keyBeam = !!(keys['j'] || keys['J'] || keys['z'] || keys['Z'] || keys[' ']);
+});
+
+// ============================== state ==============================
+const G = {
+  score: 0, cowsTaken: 0, bestCombo: 0, combo: 0, comboT: 0,
+  shields: 3, timeLeft: 120, elapsed: 0, sabotages: 0, endReason: '',
+};
+let state = 'title'; // title | play | over
+let shakeT = 0, flashT = 0, jamT = 0, mooT = 0;
+
+const ufo = { x: 0, y: 0, vx: 0, vy: 0, face: 1, dashCD: 0, tilt: 0 };
+let cows = [], bales = [], forks = [], pops = [], hold = [];
+const farmer = { x: 0, y: 0, st: 'in', inT: 6, outT: 0, throwCD: 3, speed: 55, vy: 0 };
+let beamOn = false, beamTarget = null;
+
+function groundYFor(e) { return e.homeY; }
+function spawnCow(x, gold) {
+  const p = penRect();
+  cows.push({
+    kind: 'cow', x: x !== undefined ? x : p.x + 20 + Math.random() * (p.w - 40),
+    homeY: groundTop + 60 + Math.random() * (H - groundTop - 90),
+    y: 0, vx: (Math.random() < 0.5 ? -1 : 1) * (gold ? 52 : 14 + Math.random() * 16),
+    st: 'walk', gold: !!gold, stunT: 0, fallV: 0, sway: Math.random() * 7, respawnT: 0,
+  });
+  const c = cows[cows.length - 1]; c.y = c.homeY;
+}
+function spawnBale(x) {
+  bales.push({ kind: 'bale', x: x !== undefined ? x : 40 + Math.random() * (W - 80), homeY: groundTop + 70 + Math.random() * (H - groundTop - 100), y: 0, st: 'idle', fallV: 0, respawnT: 0 });
+  const b = bales[bales.length - 1]; b.y = b.homeY;
+}
+function reset() {
+  G.score = 0; G.cowsTaken = 0; G.bestCombo = 0; G.combo = 0; G.comboT = 0;
+  G.shields = 3; G.timeLeft = 120; G.elapsed = 0; G.sabotages = 0; G.endReason = '';
+  shakeT = 0; flashT = 0; jamT = 0;
+  ufo.x = W / 2; ufo.y = H * 0.30; ufo.vx = 0; ufo.vy = 0; ufo.dashCD = 0;
+  cows = []; bales = []; forks = []; pops = []; hold = [];
+  for (let i = 0; i < 6; i++) spawnCow(30 + Math.random() * (W - 60), false);
+  for (let i = 0; i < 3; i++) spawnBale();
+  const hr = houseRect();
+  farmer.x = hr.x + hr.w - 20; farmer.y = groundTop + 62; farmer.st = 'in'; farmer.inT = 6; farmer.outT = 0; farmer.throwCD = 3; farmer.speed = 55;
+  beamOn = false; beamTarget = null;
+  syncHUD();
+}
+
+// ============================== HUD ==============================
+const el = id => document.getElementById(id);
+const hudEl = el('hud'), scoreEl = el('score'), clockEl = el('clock'), shieldsEl = el('shields'), comboEl = el('combo');
+function syncHUD() {
+  scoreEl.textContent = G.score;
+  const t = Math.max(0, Math.ceil(G.timeLeft));
+  clockEl.textContent = Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0');
+  clockEl.classList.toggle('warn', G.timeLeft <= 15 && state === 'play');
+  shieldsEl.textContent = '🛡️'.repeat(Math.max(0, G.shields));
+  if (G.combo >= 2 && G.comboT > 0) {
+    comboEl.textContent = `COMBO ×${G.combo}`;
+    comboEl.style.opacity = 1;
+  } else comboEl.style.opacity = 0;
+}
+function pop(x, y, txt, color) { pops.push({ x: Math.max(64, Math.min(W - 64, x)), y, txt, color: color || '#ffd94d', t: 0 }); }
+
+// ============================== beam ==============================
+function beamHalfW(y) { // trapezoid: narrow at saucer, wide at ground
+  const t = Math.min(1, Math.max(0, (y - ufo.y) / Math.max(1, groundTop - ufo.y)));
+  return 15 + t * 37;
+}
+function dropTarget(e, stun) {
+  if (!e) return;
+  e.st = 'fall'; e.fallV = 0;
+  if (e.kind === 'cow' && stun) e.stunT = 0.6;
+  if (beamTarget === e) beamTarget = null;
+}
+function pickTarget() {
+  let best = null, bestD = 1e9;
+  const consider = (e, gy) => {
+    if (e.st !== 'walk' && e.st !== 'idle' && e.st !== 'out') return;
+    const d = Math.abs(e.x - ufo.x);
+    if (d < beamHalfW(gy) && d < bestD) { best = e; bestD = d; }
+  };
+  for (const c of cows) consider(c, c.homeY);
+  for (const b of bales) consider(b, b.homeY);
+  if (farmer.st === 'out') consider(farmer, farmer.y);
+  return best;
+}
+function captureCow(c) {
+  const now = G.elapsed;
+  G.combo = (now - G.comboT <= 4) ? G.combo + 1 : 1;
+  G.comboT = now;
+  G.bestCombo = Math.max(G.bestCombo, G.combo);
+  const pts = (c.gold ? 500 : 100) + (G.combo - 1) * 25;
+  G.score += pts; G.cowsTaken++;
+  hold.push(c.gold ? 'gold' : 'cow');
+  pop(c.x, ufo.y - 8, '+' + pts, c.gold ? '#ffd94d' : '#b8ffd9');
+  if (c.gold) sfx.gold(); else sfx.chime();
+  c.st = 'gone'; c.respawnT = 1.4;
+  beamTarget = null;
+  if (farmer.st === 'in') { farmer.st = 'out'; farmer.outT = 0; sfx.yell(); pop(farmer.x, farmer.y - 52, 'HEY!', '#ff9a8a'); }
+  syncHUD();
+}
+function captureBale(b) {
+  b.st = 'gone'; b.respawnT = 6;
+  beamTarget = null; jamT = 0.85; // beam clogged — dumps the bale, needs a second to clear
+  sfx.thunk(); pop(ufo.x, ufo.y - 8, 'CLOG!', '#ffb35c');
+}
+function captureFarmer() {
+  G.sabotages++;
+  G.score = Math.max(0, G.score - 200);
+  shakeT = 0.85; jamT = 0.6;
+  sfx.yell(); sfx.zap();
+  pop(ufo.x, ufo.y - 10, 'SABOTAGE! −200', '#ff7a6b');
+  if (hold.length) { // he knocks your last cow loose on his way out
+    hold.pop();
+    spawnCow(ufo.x + (Math.random() * 30 - 15), false);
+    const c = cows[cows.length - 1];
+    c.y = ufo.y + 20; c.st = 'fall'; c.fallV = 0;
+    pop(ufo.x, ufo.y + 24, 'COW LOOSE!', '#ff9a8a');
+  }
+  farmer.st = 'chute'; farmer.y = ufo.y + 16; farmer.vy = 0;
+  farmer.speed += 14; // madder now
+  beamTarget = null;
+  syncHUD();
+}
+function updateBeam(dt, wantBeam) {
+  const active = wantBeam && jamT <= 0 && state === 'play';
+  if (active !== beamOn) { beamOn = active; setBeamHum(active); }
+  if (!beamOn) { if (beamTarget) dropTarget(beamTarget, false); return; }
+  // keep target while it stays roughly in the beam
+  if (beamTarget && (beamTarget.st !== 'lift' || Math.abs(beamTarget.x - ufo.x) > 78)) {
+    dropTarget(beamTarget, false);
+  }
+  if (!beamTarget) {
+    beamTarget = pickTarget();
+    if (beamTarget) beamTarget.st = 'lift';
+  }
+  if (!beamTarget) return;
+  const e = beamTarget;
+  const liftSpeed = e.kind === 'cow' ? 175 : e.kind === 'bale' ? 95 : 150;
+  e.y -= liftSpeed * dt;
+  e.x += (ufo.x - e.x) * Math.min(1, dt * 5);
+  e.sway = (e.sway || 0) + dt * 6;
+  if (e.kind === 'cow') {
+    mooT -= dt;
+    if (mooT <= 0) { mooT = 0.38; sfx.moo(Math.min(1, 1 - (e.y - ufo.y) / 320)); }
+  }
+  if (e.y <= ufo.y + 30) {
+    if (e.kind === 'cow') captureCow(e);
+    else if (e.kind === 'bale') captureBale(e);
+    else captureFarmer();
+  }
+}
+
+// ============================== farmer ==============================
+function updateFarmer(dt) {
+  const hr = houseRect();
+  const doorX = hr.x + hr.w - 20;
+  if (farmer.st === 'in') {
+    farmer.x = doorX; farmer.y = groundTop + 62;
+    farmer.inT -= dt;
+    if (farmer.inT <= 0) { farmer.st = 'out'; farmer.outT = 0; sfx.yell(); }
+    return;
+  }
+  if (farmer.st === 'out') {
+    farmer.outT += dt;
+    farmer.speed = Math.min(165, 55 + G.cowsTaken * 6 + G.sabotages * 14);
+    const dx = ufo.x - farmer.x;
+    farmer.x += Math.sign(dx) * Math.min(Math.abs(dx), farmer.speed * dt);
+    farmer.x = Math.max(14, Math.min(W - 14, farmer.x));
+    farmer.y = groundTop + 62 + Math.sin(G.elapsed * 2.1) * 3;
+    // head home after a while (less often as he gets angrier)
+    if (farmer.outT > 15 + G.cowsTaken * 1.5) { farmer.st = 'in'; farmer.inT = Math.max(3, 9 - G.cowsTaken * 0.5); }
+    // pitchforks once he's seen enough
+    farmer.throwCD -= dt;
+    const canThrow = G.elapsed >= 40 || G.cowsTaken >= 4;
+    if (canThrow && farmer.throwCD <= 0 && Math.abs(farmer.x - ufo.x) < 150 && ufo.y > H * 0.18) {
+      farmer.throwCD = 2.6;
+      const tx = ufo.x + ufo.vx * 0.35, ty = ufo.y;
+      const d = Math.hypot(tx - farmer.x, ty - farmer.y) || 1;
+      const sp = 355;
+      forks.push({ x: farmer.x + 6, y: farmer.y - 30, vx: (tx - farmer.x) / d * sp, vy: (ty - farmer.y) / d * sp, rot: 0 });
+      sfx.whistle();
+    }
+    return;
+  }
+  if (farmer.st === 'chute') {
+    farmer.y += 62 * dt; // parachute drift down
+    farmer.x += Math.sin(G.elapsed * 3) * 14 * dt;
+    if (farmer.y >= groundTop + 62) { farmer.y = groundTop + 62; farmer.st = 'out'; farmer.outT = 0; }
+    return;
+  }
+  if (farmer.st === 'fall') { // dropped out of the beam mid-lift
+    farmer.fallV = (farmer.fallV || 0) + 620 * dt;
+    farmer.y += farmer.fallV * dt;
+    if (farmer.y >= groundTop + 62) { farmer.y = groundTop + 62; farmer.st = 'out'; farmer.outT = 0; farmer.fallV = 0; }
+    return;
+  }
+  // 'lift' handled by the beam
+}
+
+// ============================== update ==============================
+function update(dt) {
+  if (state !== 'play') return;
+  G.elapsed += dt; G.timeLeft -= dt;
+  if (G.comboT && G.elapsed - G.comboT > 4) { G.combo = 0; syncHUD(); }
+  if (jamT > 0) jamT -= dt;
+  if (shakeT > 0) shakeT -= dt;
+  if (flashT > 0) flashT -= dt;
+
+  // --- input ---
+  const ti = TC.getInput();
+  let ix = ti.x, iy = ti.y;
+  if (keys['ArrowLeft'] || keys['a'] || keys['A']) ix -= 1;
+  if (keys['ArrowRight'] || keys['d'] || keys['D']) ix += 1;
+  if (keys['ArrowUp'] || keys['w'] || keys['W']) iy -= 1;
+  if (keys['ArrowDown'] || keys['s'] || keys['S']) iy += 1;
+  const il = Math.hypot(ix, iy);
+  if (il > 1) { ix /= il; iy /= il; }
+  const wantBeam = ti.a || keyBeam;
+  const dashEdge = ti.bPressed || keyDashEdge; keyDashEdge = false;
+
+  // --- UFO flight ---
+  const SPD = 265;
+  ufo.vx += (ix * SPD - ufo.vx) * Math.min(1, dt * 9);
+  ufo.vy += (iy * SPD - ufo.vy) * Math.min(1, dt * 9);
+  if (ix !== 0) ufo.face = Math.sign(ix);
+  ufo.dashCD -= dt;
+  if (dashEdge && ufo.dashCD <= 0) {
+    const dir = ix !== 0 ? Math.sign(ix) : ufo.face;
+    ufo.vx = dir * 640; ufo.dashCD = 0.7;
+    sfx.zap();
+  }
+  ufo.x += ufo.vx * dt; ufo.y += ufo.vy * dt;
+  ufo.x = Math.max(30, Math.min(W - 30, ufo.x));
+  ufo.y = Math.max(58, Math.min(groundTop - 92, ufo.y));
+  ufo.tilt += ((ufo.vx / SPD) * 0.35 - ufo.tilt) * Math.min(1, dt * 8);
+
+  updateBeam(dt, wantBeam);
+
+  // --- cows ---
+  for (const c of cows) {
+    if (c.st === 'walk') {
+      if (c.stunT > 0) { c.stunT -= dt; continue; }
+      c.x += c.vx * dt;
+      if (c.x < 22) { c.x = 22; c.vx = Math.abs(c.vx); }
+      if (c.x > W - 22) { c.x = W - 22; c.vx = -Math.abs(c.vx); }
+      if (Math.random() < dt * 0.25) c.vx = -c.vx;
+      c.y = c.homeY + Math.sin(G.elapsed * 2 + c.sway) * 1.5;
+    } else if (c.st === 'fall') {
+      c.fallV += 620 * dt; c.y += c.fallV * dt;
+      if (c.y >= c.homeY) { c.y = c.homeY; c.st = 'walk'; }
+    } else if (c.st === 'gone') {
+      c.respawnT -= dt;
+      if (c.respawnT <= 0) {
+        const gold = Math.random() < 0.09;
+        c.gold = gold; c.vx = (Math.random() < 0.5 ? -1 : 1) * (gold ? 52 : 14 + Math.random() * 16);
+        const p = penRect();
+        c.x = p.x + 20 + Math.random() * (p.w - 40);
+        c.homeY = groundTop + 60 + Math.random() * (H - groundTop - 90);
+        c.y = c.homeY; c.st = 'walk'; c.stunT = 0;
+        if (gold) pop(c.x, c.y - 40, 'GOLDEN COW!', '#ffd94d');
+      }
+    }
+  }
+  // --- bales ---
+  for (const b of bales) {
+    if (b.st === 'fall') {
+      b.fallV += 620 * dt; b.y += b.fallV * dt;
+      if (b.y >= b.homeY) { b.y = b.homeY; b.st = 'idle'; }
+    } else if (b.st === 'gone') {
+      b.respawnT -= dt;
+      if (b.respawnT <= 0) { b.x = 40 + Math.random() * (W - 80); b.homeY = groundTop + 70 + Math.random() * (H - groundTop - 100); b.y = b.homeY; b.st = 'idle'; }
+    }
+  }
+  updateFarmer(dt);
+
+  // --- pitchforks ---
+  for (const f of forks) {
+    f.vy += 300 * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.rot += dt * 9;
+    // hits the cow in your beam -> cow drops
+    if (beamTarget && beamTarget.kind === 'cow' && Math.hypot(f.x - beamTarget.x, f.y - beamTarget.y) < 26) {
+      dropTarget(beamTarget, true); f.dead = true; sfx.thunk();
+      pop(f.x, f.y, 'KNOCKED LOOSE!', '#ff9a8a');
+      continue;
+    }
+    if (Math.hypot(f.x - ufo.x, f.y - ufo.y) < 30) {
+      f.dead = true; G.shields--; flashT = 0.35; shakeT = Math.max(shakeT, 0.4);
+      sfx.thunk(); pop(ufo.x, ufo.y - 26, 'SHIELD HIT!', '#ff7a6b');
+      syncHUD();
+      if (G.shields <= 0) { gameOver('down'); return; }
+    }
+    if (f.y > H + 30 || f.x < -30 || f.x > W + 30) f.dead = true;
+  }
+  forks = forks.filter(f => !f.dead);
+
+  // --- popups ---
+  for (const p of pops) { p.t += dt; p.y -= 34 * dt; }
+  pops = pops.filter(p => p.t < 1.1);
+
+  if (G.timeLeft <= 0) { G.timeLeft = 0; gameOver('dawn'); return; }
+  syncHUD();
+}
+
+function grade() {
+  const s = G.score;
+  return s >= 2400 ? 'S' : s >= 1800 ? 'A' : s >= 1200 ? 'B' : s >= 700 ? 'C' : 'D';
+}
+function gameOver(reason) {
+  state = 'over'; G.endReason = reason;
+  setBeamHum(false); beamOn = false;
+  if (reason === 'dawn') sfx.rooster();
+  el('endTitle').textContent = reason === 'dawn' ? '🌅 DAWN!' : '💥 SHOT DOWN!';
+  el('endStats').innerHTML =
+    `SCORE <b>${G.score}</b><br>🐄 Cows taken: <b>${G.cowsTaken}</b><br>` +
+    `🔥 Best combo: <b>×${Math.max(1, G.bestCombo)}</b><br>🧑‍🌾 Times sabotaged: <b>${G.sabotages}</b><br>` +
+    `<span style="font-size:26px">GRADE <b>${grade()}</b></span>`;
+  el('endCard').classList.remove('hidden');
+  hudEl.classList.add('hidden');
+}
+
+// ============================== draw ==============================
+function drawCow(c) {
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  const lifted = c.st === 'lift';
+  if (lifted) ctx.rotate(Math.sin(c.sway) * 0.10);
+  const body = c.gold ? '#f2c14e' : '#e8e4da';
+  const spot = c.gold ? '#c99327' : '#3a3a3a';
+  // legs (dangle when lifted)
+  ctx.strokeStyle = body; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  const dangle = lifted ? Math.sin(c.sway * 1.7) * 4 : 0;
+  for (const lx of [-11, -4, 6, 13]) {
+    ctx.beginPath(); ctx.moveTo(lx, 2); ctx.lineTo(lx + (lifted ? dangle : 0), 13); ctx.stroke();
+  }
+  // body
+  ctx.fillStyle = body;
+  ctx.beginPath(); ctx.ellipse(0, -6, 19, 12, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = spot;
+  ctx.beginPath(); ctx.ellipse(-6, -9, 6, 4.4, 0.4, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(7, -4, 4.6, 3.6, -0.3, 0, 7); ctx.fill();
+  // head
+  const dir = c.vx >= 0 ? 1 : -1;
+  ctx.fillStyle = body;
+  ctx.beginPath(); ctx.ellipse(dir * 20, -10, 7.5, 6, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#e8a0a8';
+  ctx.beginPath(); ctx.ellipse(dir * 24.5, -7.5, 3.6, 2.8, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#222';
+  ctx.beginPath(); ctx.arc(dir * 19, -12, 1.4, 0, 7); ctx.fill();
+  // ears + tail
+  ctx.fillStyle = body;
+  ctx.beginPath(); ctx.ellipse(dir * 14.5, -14, 3.4, 2, -0.5 * dir, 0, 7); ctx.fill();
+  ctx.strokeStyle = body; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(-dir * 18, -12); ctx.quadraticCurveTo(-dir * 23, -4, -dir * 21, 3 + (lifted ? dangle : 0)); ctx.stroke();
+  if (c.st === 'walk' && c.stunT > 0) { // dizzy stars
+    ctx.fillStyle = '#ffd94d'; ctx.font = '10px system-ui';
+    ctx.fillText('✦', -8, -26); ctx.fillText('✦', 4, -30);
+  }
+  ctx.restore();
+}
+function drawBale(b) {
+  ctx.save(); ctx.translate(b.x, b.y);
+  if (b.st === 'lift') ctx.rotate(Math.sin(b.sway || 0) * 0.14);
+  ctx.fillStyle = '#d9a83c';
+  ctx.beginPath(); ctx.ellipse(0, -8, 17, 12, 0, 0, 7); ctx.fill();
+  ctx.strokeStyle = '#a87c22'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.ellipse(0, -8, 11, 7.5, 0, 0, 7); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-6, -19); ctx.lineTo(-6, 3); ctx.moveTo(6, -19); ctx.lineTo(6, 3); ctx.stroke();
+  ctx.restore();
+}
+function drawFarmer() {
+  if (farmer.st === 'in') return;
+  ctx.save(); ctx.translate(farmer.x, farmer.y);
+  if (farmer.st === 'lift') ctx.rotate(Math.sin(G.elapsed * 9) * 0.16);
+  if (farmer.st === 'chute') { // parachute
+    ctx.beginPath(); ctx.arc(0, -52, 20, Math.PI, 0); ctx.fillStyle = '#e8e4da'; ctx.fill();
+    ctx.strokeStyle = '#999'; ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(-19, -52); ctx.lineTo(-5, -26); ctx.moveTo(19, -52); ctx.lineTo(5, -26); ctx.stroke();
+  }
+  const run = farmer.st === 'out' ? Math.sin(G.elapsed * 13) * 5 : 0;
+  // legs (overalls)
+  ctx.strokeStyle = '#2c4a8a'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-3, -14); ctx.lineTo(-3 - run, 0); ctx.moveTo(3, -14); ctx.lineTo(3 + run, 0); ctx.stroke();
+  // torso: red shirt + overalls bib
+  ctx.fillStyle = '#b03a30'; ctx.fillRect(-8, -30, 16, 17);
+  ctx.fillStyle = '#2c4a8a'; ctx.fillRect(-6, -24, 12, 11);
+  // arms — one waves the pitchfork
+  ctx.strokeStyle = '#b03a30'; ctx.lineWidth = 4.5;
+  const wave = farmer.st === 'lift' ? Math.sin(G.elapsed * 14) * 5 : 0;
+  ctx.beginPath(); ctx.moveTo(-7, -27); ctx.lineTo(-13, -18 + wave); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(7, -27); ctx.lineTo(13, -34 - wave); ctx.stroke();
+  // pitchfork
+  ctx.strokeStyle = '#8a6a3a'; ctx.lineWidth = 2.5;
+  ctx.beginPath(); ctx.moveTo(13, -34 - wave); ctx.lineTo(19, -48 - wave); ctx.stroke();
+  ctx.strokeStyle = '#c8ccd4'; ctx.lineWidth = 1.8;
+  for (const o of [-3, 0, 3]) { ctx.beginPath(); ctx.moveTo(19 + o, -48 - wave); ctx.lineTo(19 + o, -55 - wave); ctx.stroke(); }
+  // head + straw hat
+  ctx.fillStyle = '#e8b08a'; ctx.beginPath(); ctx.arc(0, -36, 6.5, 0, 7); ctx.fill();
+  ctx.fillStyle = '#e0bc4e'; ctx.fillRect(-10, -42, 20, 3.5);
+  ctx.fillRect(-5.5, -48, 11, 6);
+  // angry brows
+  ctx.strokeStyle = '#402a18'; ctx.lineWidth = 1.6;
+  ctx.beginPath(); ctx.moveTo(-4.5, -38.5); ctx.lineTo(-1, -37); ctx.moveTo(4.5, -38.5); ctx.lineTo(1, -37); ctx.stroke();
+  ctx.restore();
+}
+function drawUFO() {
+  ctx.save(); ctx.translate(ufo.x, ufo.y); ctx.rotate(ufo.tilt);
+  // beam first (under saucer)
+  if (beamOn) {
+    const topW = 15, botW = 52;
+    const grd = ctx.createLinearGradient(0, 8, 0, groundTop - ufo.y + 40);
+    grd.addColorStop(0, 'rgba(150,255,200,.34)'); grd.addColorStop(1, 'rgba(150,255,200,.10)');
+    ctx.fillStyle = grd;
+    ctx.beginPath();
+    ctx.moveTo(-topW, 8); ctx.lineTo(topW, 8);
+    ctx.lineTo(botW, groundTop - ufo.y + 46); ctx.lineTo(-botW, groundTop - ufo.y + 46);
+    ctx.closePath(); ctx.fill();
+    // sparkles rising in the beam
+    ctx.fillStyle = 'rgba(220,255,235,.8)';
+    for (let i = 0; i < 7; i++) {
+      const p = ((G.elapsed * 0.7 + i / 7) % 1);
+      const yy = 10 + p * (groundTop - ufo.y + 30);
+      const xx = Math.sin(i * 7.3 + G.elapsed * 3) * (topW + p * (botW - topW)) * 0.7;
+      ctx.fillRect(xx - 1.4, yy, 2.8, 2.8);
+    }
+    // ground glow
+    ctx.fillStyle = 'rgba(150,255,200,.16)';
+    ctx.beginPath(); ctx.ellipse(0, groundTop - ufo.y + 46, botW, 10, 0, 0, 7); ctx.fill();
+  }
+  // dome + alien
+  ctx.fillStyle = 'rgba(160,225,255,.5)';
+  ctx.beginPath(); ctx.arc(0, -6, 15, Math.PI, 0); ctx.fill();
+  ctx.fillStyle = '#7ddb8a'; // alien head
+  ctx.beginPath(); ctx.ellipse(0, -9, 6.5, 7.5, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#10240f';
+  ctx.beginPath(); ctx.ellipse(-3, -10, 1.7, 2.6, -0.4, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(3, -10, 1.7, 2.6, 0.4, 0, 7); ctx.fill();
+  // saucer
+  const sg = ctx.createLinearGradient(0, -4, 0, 12);
+  sg.addColorStop(0, '#d7dde8'); sg.addColorStop(0.55, '#9aa5b5'); sg.addColorStop(1, '#5f6a7a');
+  ctx.fillStyle = sg;
+  ctx.beginPath(); ctx.ellipse(0, 3, 34, 11, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = '#454f5e';
+  ctx.beginPath(); ctx.ellipse(0, 9, 20, 5.5, 0, 0, 7); ctx.fill();
+  // rim lights (blink) + held cows peeking in the dome
+  const blink = Math.floor(G.elapsed * 3) % 3;
+  const cols = ['#ff5f6b', '#ffd94d', '#5fd9ff'];
+  for (let i = 0; i < 5; i++) {
+    ctx.fillStyle = (i % 3) === blink ? cols[i % 3] : 'rgba(200,210,225,.45)';
+    ctx.beginPath(); ctx.arc(-24 + i * 12, 5, 2.6, 0, 7); ctx.fill();
+  }
+  if (hold.length) {
+    ctx.fillStyle = '#e8e4da';
+    const n = Math.min(3, hold.length);
+    for (let i = 0; i < n; i++) { ctx.beginPath(); ctx.arc(-8 + i * 8, 1.5, 3.4, 0, 7); ctx.fill(); }
+    ctx.fillStyle = '#222';
+    for (let i = 0; i < n; i++) { ctx.beginPath(); ctx.arc(-8 + i * 8, 0.8, 1, 0, 7); ctx.fill(); }
+  }
+  ctx.restore();
+}
+function draw() {
+  ctx.clearRect(0, 0, W, H);
+  ctx.save();
+  if (shakeT > 0) ctx.translate((Math.random() - 0.5) * 9 * shakeT, (Math.random() - 0.5) * 7 * shakeT);
+  ctx.drawImage(bgCanvas, 0, 0, W, H);
+  // star twinkle
+  for (const s of stars) {
+    const a = 0.35 + 0.3 * Math.sin(G.elapsed * 2 + s.p);
+    ctx.fillStyle = `rgba(230,240,255,${a})`;
+    ctx.fillRect(s.x, s.y, s.r, s.r);
+  }
+  // entities sorted by y for depth
+  const ents = [];
+  for (const c of cows) if (c.st !== 'gone') ents.push(c);
+  for (const b of bales) if (b.st !== 'gone') ents.push(b);
+  if (farmer.st !== 'in') ents.push(farmer);
+  ents.sort((a, b) => a.y - b.y);
+  for (const e of ents) {
+    if (e.kind === 'cow') drawCow(e);
+    else if (e.kind === 'bale') drawBale(e);
+    else drawFarmer();
+  }
+  drawUFO();
+  // pitchforks
+  for (const f of forks) {
+    ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rot);
+    ctx.strokeStyle = '#8a6a3a'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(0, 9); ctx.stroke();
+    ctx.strokeStyle = '#c8ccd4'; ctx.lineWidth = 1.8;
+    for (const o of [-3.4, 0, 3.4]) { ctx.beginPath(); ctx.moveTo(o, -9); ctx.lineTo(o, -15); ctx.stroke(); }
+    ctx.restore();
+  }
+  // popups
+  ctx.textAlign = 'center';
+  for (const p of pops) {
+    ctx.globalAlpha = Math.max(0, 1 - p.t / 1.1);
+    ctx.fillStyle = p.color; ctx.font = '900 17px system-ui';
+    ctx.fillText(p.txt, p.x, p.y);
+  }
+  ctx.globalAlpha = 1; ctx.textAlign = 'left';
+  ctx.restore();
+  if (flashT > 0) { ctx.fillStyle = `rgba(255,60,50,${flashT * 0.5})`; ctx.fillRect(0, 0, W, H); }
+  // dawn creep in the last seconds
+  if (state === 'play' && G.timeLeft < 12) {
+    ctx.fillStyle = `rgba(255,170,90,${(12 - G.timeLeft) / 12 * 0.18})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+// ============================== loop / boot ==============================
+let lastT = 0;
+function frame(ts) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.033, lastT ? (ts - lastT) / 1000 : 0.016);
+  lastT = ts;
+  if (state === 'play') update(dt);
+  draw();
+}
+function startGame() {
+  audio();
+  reset();
+  state = 'play';
+  el('titleCard').classList.add('hidden');
+  el('endCard').classList.add('hidden');
+  hudEl.classList.remove('hidden');
+}
+el('startBtn').addEventListener('click', startGame);
+el('againBtn').addEventListener('click', startGame);
+
+window.__dbg = {
+  state: () => state, G,
+  ufo: () => ({ x: ufo.x, y: ufo.y, vx: ufo.vx, vy: ufo.vy }),
+  cows: () => cows.map(c => ({ x: c.x, y: c.y, st: c.st, gold: c.gold })),
+  bales: () => bales.map(b => ({ x: b.x, y: b.y, st: b.st })),
+  farmer: () => ({ x: farmer.x, y: farmer.y, st: farmer.st }),
+  beam: () => ({ on: beamOn, target: beamTarget ? (beamTarget.kind || 'farmer') : null, jam: jamT }),
+  groundTop: () => groundTop,
+};
+resize();
+reset();
+state = 'title';
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
