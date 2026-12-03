@@ -511,7 +511,11 @@ function readInput(){
   if (keys['ShiftLeft'] || keys['ShiftRight'] || keys['KeyX']) dash = true;
   const m = Math.hypot(x, y);
   if (m > 1) { x/=m; y/=m; }
-  return { x, y, mag: Math.min(1, m), a, dash };
+  // standard pass: radial input curve (fine control at small throw, full throw unchanged)
+  const mag0 = Math.min(1, m);
+  if (mag0 > 0.001) { const cm = Math.pow(mag0, 1.5), sc = cm / mag0; x *= sc; y *= sc;
+    return { x, y, mag: cm, a, dash }; }
+  return { x, y, mag: mag0, a, dash };
 }
 
 // ---------- toast ----------
@@ -616,7 +620,11 @@ function update(dt){
   game.stringing = !!inp.a;
   const speed = inp.dash ? 6.4 : (game.stringing ? 3.3 : 3.7);
   player.dashing = inp.dash && inp.mag > 0.3;
-  player.vx = inp.x * speed * inp.mag; player.vy = inp.y * speed * inp.mag;
+  // standard pass: eased start/stop (velocity approaches target, glides out on release)
+  { const tvx = inp.x * speed * inp.mag, tvy = inp.y * speed * inp.mag;
+    const ez = 1 - Math.exp(-11 * dt);
+    player.vx += (tvx - player.vx) * ez; player.vy += (tvy - player.vy) * ez;
+    if (inp.mag === 0 && Math.hypot(player.vx, player.vy) < 0.02) { player.vx = 0; player.vy = 0; } }
   const prevPX = player.x, prevPY = player.y;
   player.x += player.vx*dt; player.y += player.vy*dt;
   const pd = Math.hypot(player.x/WORLD_RX, player.y/WORLD_RY);
@@ -880,8 +888,12 @@ function render(){
       const step = Math.sin(player.walk*6) * s*0.07;
       b.fillStyle = '#3c3f66'; b.fillRect(-s*0.16, -s*0.26 + Math.max(0,step), s*0.13, s*0.26); b.fillRect(s*0.04, -s*0.26 + Math.max(0,-step), s*0.13, s*0.26);
       b.fillStyle = PAL.charCoat; b.fillRect(-s*0.24, -s*0.72, s*0.48, s*0.5);
+      { const cg = b.createLinearGradient(0, -s*0.72, 0, -s*0.22);   // standard pass: lit top -> shadow hem
+        cg.addColorStop(0, 'rgba(255,255,255,0.30)'); cg.addColorStop(0.5, 'rgba(255,255,255,0)');
+        cg.addColorStop(1, 'rgba(8,8,36,0.32)'); b.fillStyle = cg; b.fillRect(-s*0.24, -s*0.72, s*0.48, s*0.5); }
       b.fillStyle = '#2e9e7b'; b.fillRect(-s*0.24, -s*0.60, s*0.48, s*0.10);            // scarf band
       b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -s*0.86, s*0.155, 0, 7); b.fill(); // head
+      b.fillStyle = 'rgba(255,255,255,0.35)'; b.beginPath(); b.arc(-s*0.05, -s*0.91, s*0.06, 0, 7); b.fill(); // head highlight
       b.fillStyle = PAL.charHat; b.fillRect(-s*0.17, -s*1.06, s*0.34, s*0.13);           // hat
       b.fillStyle = '#fff'; b.beginPath(); b.arc(0, -s*1.09, s*0.06, 0, 7); b.fill();     // bobble
       if (game.stringing){ // the spool of lights in hand
