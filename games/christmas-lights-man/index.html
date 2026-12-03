@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Christmas Lights Man — light the whole village</title>
+<style>
+  *{touch-action:none !important;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#0a0f24;
+    -webkit-user-select:none;user-select:none;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;
+    text-shadow:0 2px 0 rgba(8,10,40,.6),0 0 12px rgba(30,50,120,.6);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:8px;right:8px;display:flex;justify-content:space-between;align-items:flex-start;gap:6px;}
+  .chip{background:rgba(14,20,52,.62);border:2px solid rgba(170,200,255,.4);border-radius:14px;padding:4px 10px;font-weight:800;font-size:16px;letter-spacing:.3px;backdrop-filter:blur(2px);text-align:center;min-width:64px;}
+  .chip small{display:block;font-size:9px;font-weight:700;opacity:.85;letter-spacing:1.4px;color:#a8c8ff;}
+  .chip.warn{color:#ffb08a;border-color:rgba(255,140,90,.7);}
+  #toast{top:19%;left:50%;transform:translateX(-50%);font-size:27px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;color:#ffe9b0;}
+  #subtoast{top:calc(19% + 40px);left:50%;transform:translateX(-50%);font-size:15px;font-weight:800;text-align:center;opacity:0;white-space:nowrap;color:#fff;}
+  .ov{position:fixed;inset:0;z-index:1400;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:radial-gradient(ellipse at 50% 38%,rgba(10,14,44,.16) 0%,rgba(6,8,30,.6) 78%);text-align:center;padding:20px;}
+  .ov.hidden{display:none;}
+  .titleName{font-size:50px;font-weight:900;letter-spacing:1px;color:#fff;line-height:.98;
+    text-shadow:0 3px 0 #a52a2a,0 6px 0 rgba(20,40,20,.5),0 10px 26px rgba(0,0,0,.65);}
+  .titleName .lit{color:#ffd166;}
+  .tagline{margin-top:10px;font-size:16px;font-weight:700;color:#cfe2ff;text-shadow:0 2px 8px rgba(0,0,0,.75);max-width:330px;}
+  .bigbtn{margin-top:26px;pointer-events:auto;cursor:pointer;border:3px solid #ffe1a0;border-radius:999px;
+    padding:16px 42px;font-size:22px;font-weight:900;letter-spacing:.6px;color:#fff;
+    background:linear-gradient(180deg,#3f9e58,#2a7a40);box-shadow:0 6px 22px rgba(30,120,60,.5),0 3px 0 #1c5529;
+    font-family:inherit;animation:pulse 1.5s ease-in-out infinite;}
+  .bigbtn:active{transform:scale(.96);}
+  @keyframes pulse{0%,100%{box-shadow:0 6px 22px rgba(30,120,60,.5),0 3px 0 #1c5529,0 0 0 0 rgba(255,209,102,.5);}50%{box-shadow:0 6px 22px rgba(30,120,60,.5),0 3px 0 #1c5529,0 0 0 12px rgba(255,209,102,0);}}
+  .hintline{margin-top:18px;font-size:13px;font-weight:700;color:rgba(255,255,255,.9);text-shadow:0 1px 6px rgba(0,0,0,.85);line-height:1.55;}
+  .panel{background:rgba(12,18,50,.85);border:2px solid rgba(170,200,255,.5);border-radius:20px;padding:18px 22px;max-width:330px;backdrop-filter:blur(3px);}
+  .panel h2{margin:0 0 8px;font-size:24px;color:#ffd166;letter-spacing:.5px;}
+  .panel .row{display:flex;justify-content:space-between;font-size:15px;font-weight:700;color:#fff;padding:3px 0;min-width:250px;}
+  .panel .row span:last-child{color:#a8c8ff;font-weight:900;}
+  #gradeEl{font-size:74px;font-weight:900;color:#ffd166;line-height:1;text-shadow:0 4px 0 #a52a2a,0 8px 22px rgba(0,0,0,.65);}
+  #sndBtn{position:fixed;top:calc(64px + env(safe-area-inset-top));right:10px;z-index:1300;width:44px;height:44px;border-radius:50%;
+    border:2px solid rgba(170,200,255,.5);background:rgba(14,20,52,.62);color:#fff;font-size:20px;cursor:pointer;pointer-events:auto;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div class="hud" id="hudTop">
+  <div class="chip"><small>HOUSES</small><span id="hudHouses">0/16</span></div>
+  <div class="chip"><small>STRAND</small><span id="hudStrand">0%</span></div>
+  <div class="chip" id="chipTime"><small>MOON</small><span id="hudTime">🌙 0:00</span></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="subtoast"></div>
+<button id="sndBtn" data-ui aria-label="toggle sound">🔊</button>
+
+<div class="ov" id="titleOv">
+  <div class="titleName">CHRISTMAS<br><span class="lit">LIGHTS</span> MAN</div>
+  <div class="tagline">The village is dark. Sprint the snowy rooftops,<br>hang a strand on every house…<br>then plug in and LIGHT IT ALL UP.</div>
+  <button class="bigbtn" id="startBtn" data-ui>▶ TAP TO CLIMB UP</button>
+  <div class="hintline">🕹️ stick — pace &nbsp;•&nbsp; 🎄 A — hop / LEAP the wide gaps<br>🧎 B — duck the antennas &nbsp;•&nbsp; he auto-jumps the small gaps<br>
+  stumbles tear the strand — a torn strand stays dark!</div>
+</div>
+
+<div class="ov hidden" id="scoreOv">
+  <div id="gradeEl">S</div>
+  <div class="panel" style="margin-top:10px">
+    <h2 id="scoreTitle">THE VILLAGE GLOWS!</h2>
+    <div id="scoreBody"></div>
+    <div class="row" style="border-top:2px solid rgba(170,200,255,.4);margin-top:6px;padding-top:8px"><span>TOTAL</span><span id="scoreTotal">0</span></div>
+  </div>
+  <button class="bigbtn" id="againBtn" data-ui>↻ LIGHT IT AGAIN</button>
+  <div class="hintline">every strand you hung is shining out there</div>
+</div>
+
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ---------- guards: no double-tap zoom / gestures ----------
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive:false });
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
+
+// ---------- utils ----------
+const clamp = (v,a,c) => v<a?a:(v>c?c:v);
+const lerp = (a,c,t) => a+(c-a)*t;
+const TAU = Math.PI*2;
+function mulberry32(seed){ let t = seed>>>0; return function(){ t+=0x6D2B79F5; let r=Math.imul(t^t>>>15,1|t); r^=r+Math.imul(r^r>>>7,61|r); return ((r^r>>>14)>>>0)/4294967296; }; }
+const fmt = n => Math.floor(n).toLocaleString('en-US');
+const easeIO = t => t<.5 ? 4*t*t*t : 1-Math.pow(-2*t+2,3)/2;
+
+// ---------- audio: all synthesized, created on first gesture ----------
+const AU = {
+  ctx:null, master:null, muted:false, _chordT:0, _chordI:0, _pluckT:0,
+  ensure(){
+    if (this.ctx) { if (this.ctx.state==='suspended') this.ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    try { if (navigator.audioSession) navigator.audioSession.type='playback'; } catch(e){}
+    this.ctx = new AC();
+    this.master = this.ctx.createGain(); this.master.gain.value = 0.5; this.master.connect(this.ctx.destination);
+  },
+  now(){ return this.ctx ? this.ctx.currentTime : 0; },
+  env(g, t, peak, dur){ g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t+0.012); g.gain.exponentialRampToValueAtTime(0.0001, t+dur); },
+  tone(freq, dur, type, peak, when=0, slideTo=null){
+    if (!this.ctx || this.muted) return;
+    const t = this.now()+when, o = this.ctx.createOscillator(), g = this.ctx.createGain();
+    o.type = type||'sine'; o.frequency.setValueAtTime(freq, t);
+    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t+dur);
+    this.env(g, t, peak||0.2, dur); o.connect(g); g.connect(this.master); o.start(t); o.stop(t+dur+0.05);
+  },
+  noise(dur, peak, freq, q, when=0, slideTo=null, type='bandpass'){
+    if (!this.ctx || this.muted) return;
+    const t = this.now()+when, len = Math.max(1,(dur+0.05)*this.ctx.sampleRate)|0;
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate), d = buf.getChannelData(0);
+    for (let i=0;i<len;i++) d[i] = Math.random()*2-1;
+    const src = this.ctx.createBufferSource(); src.buffer = buf;
+    const f = this.ctx.createBiquadFilter(); f.type=type; f.frequency.setValueAtTime(freq, t); f.Q.value = q||0.9;
+    if (slideTo) f.frequency.exponentialRampToValueAtTime(slideTo, t+dur);
+    const g = this.ctx.createGain(); this.env(g, t, peak, dur);
+    src.connect(f); f.connect(g); g.connect(this.master); src.start(t); src.stop(t+dur+0.05);
+  },
+  // soft winter pad: alternating Cmaj7 / Fmaj7 chords + sparse music-box plucks
+  music(dt){
+    if (!this.ctx || this.muted) return;
+    this._chordT -= dt; this._pluckT -= dt;
+    if (this._chordT <= 0){
+      this._chordT = 4.2;
+      const chords = [[130.81,164.81,196.00,246.94],[87.31,130.81,174.61,220.00],[98.00,146.83,196.00,293.66],[110.00,164.81,220.00,261.63]];
+      const ch = chords[this._chordI++ % chords.length];
+      for (const f of ch) { this.tone(f, 4.4, 'triangle', 0.028); this.tone(f*2.001, 4.4, 'sine', 0.010); }
+    }
+    if (this._pluckT <= 0){
+      this._pluckT = 0.9 + Math.random()*1.6;
+      const scale = [523.25,587.33,659.25,783.99,880.00,1046.50];
+      if (Math.random() < 0.75) this.tone(scale[(Math.random()*scale.length)|0], 0.7, 'sine', 0.035);
+    }
+  },
+  tick(){ this.tone(1400 + Math.random()*500, 0.03, 'sine', 0.022); },
+  section(){ // a drape section clicks home: pop + twinkle
+    this.tone(660, 0.07, 'triangle', 0.10, 0, 990);
+    this.tone(1560, 0.16, 'sine', 0.05, 0.03);
+    this.noise(0.05, 0.03, 3800, 1.4);
+  },
+  thud(){ this.noise(0.22, 0.20, 300, 0.7, 0, 90, 'lowpass'); this.tone(95, 0.22, 'sine', 0.16, 0, 48); },
+  whoosh(big){ this.noise(big?0.3:0.18, big?0.10:0.06, 500, 0.8, 0, big?1400:950); },
+  plug(){
+    this.tone(1900, 0.04, 'square', 0.10);
+    this.tone(220, 0.16, 'sawtooth', 0.10, 0.05, 40);
+    this.noise(0.14, 0.12, 2600, 0.7, 0.05, 500);
+  },
+  chime(i){ // music-box note per igniting house, climbing as the wave spreads
+    const scale = [523.25,587.33,659.25,783.99,880.00,1046.50,1174.66,1318.51];
+    const f = scale[clamp(i,0,scale.length-1)];
+    this.tone(f, 0.9, 'sine', 0.075); this.tone(f*2, 0.5, 'sine', 0.03);
+  },
+  swell(){
+    const scale = [261.63,329.63,392.00,523.25,659.25,783.99];
+    scale.forEach((f,i)=> this.tone(f, 1.6, 'triangle', 0.05, i*0.09));
+  }
+};
+
+// ---------- canvas ----------
+const cv = document.getElementById('game'), ctx = cv.getContext('2d');
+let VW = 0, VH = 0, DPR = 1;
+function resize(){
+  DPR = Math.min(3, window.devicePixelRatio || 1);
+  VW = window.innerWidth; VH = window.innerHeight;
+  cv.width = Math.round(VW * DPR); cv.height = Math.round(VH * DPR);
+}
+addEventListener('resize', resize); resize();
+
+// ---------- world ----------
+// World units are meters. x runs along the street; y is DOWN-positive, street surface = 0,
+// so roofs live at negative y. Houses are generated once (seeded) — same village every run.
+const BULB_COLORS = ['#ff5a5a','#ffd166','#7ee081','#6ab8ff','#ff9de2'];
+const HOUSE_COLORS = ['#5a2e35','#274b52','#3d2c50','#31435f','#5c4526','#402e4e','#2c4a3e','#59353b','#2e4055','#513f2a'];
+const rng = mulberry32(20261225);
+const HOUSES = [];
+const WIDE_AFTER = { 4:true, 9:true, 13:true };   // house index -> the gap AFTER it is a leap gap
+{
+  const widths = [11,12.5,10.5,13,11.5,12,10,13.5,11,12.5,10.5,12,13,11,12,12.5];
+  let x = 0, ridge = -9.4;
+  for (let i=0;i<16;i++){
+    const w = widths[i];
+    ridge = clamp(ridge + (rng()*2-1)*1.15, -11.6, -7.8);
+    const h = {
+      i, x0:x, x1:x+w, w, cx:x+w/2, ridgeY:ridge,
+      pitch: 1.05 + rng()*0.5,
+      color: HOUSE_COLORS[i % HOUSE_COLORS.length],
+      roofColor: ['#3a2b3f','#2e3a55','#43303a','#33424e'][i % 4],
+      windows: [], obstacles: [], ice: null,
+      cov: [],            // laid strand coverage: sorted [s0,s1] intervals in roof-local meters
+      gapUntil: 0,        // strand stays torn until local s passes this
+      sectionsDone: 0,    // drape sections (pins every 2.4 m) completed — for the pop sound
+      igniteT: -1, winLit: 0
+    };
+    // windows: 2 cols x 2 rows on the face, jittered
+    const cols = w > 11.5 ? 3 : 2;
+    for (let c=0;c<cols;c++) for (let r=0;r<2;r++){
+      h.windows.push({ dx: w*(c+0.72)/(cols+0.44) - 0.55, dy: 2.1 + r*2.15, lit: 0, warm: 0.75 + rng()*0.25 });
+    }
+    h.doorX = w * (0.3 + rng()*0.4);
+    // obstacles
+    if (i > 0){
+      const kinds = [];
+      const n = rng() < 0.55 ? 2 : 1;
+      const used = [];
+      for (let k=0;k<n;k++){
+        const kind = ['chimney','snowman','antenna'][(rng()*3)|0];
+        let s = 2.2 + rng()*(w-4.4);
+        if (used.some(u => Math.abs(u-s) < 2.6)) continue;
+        if (WIDE_AFTER[i] && s > w-3.2) continue;   // keep the leap runway clear
+        used.push(s); kinds.push({ kind, s, w: kind==='antenna'?1.35:0.8, h: kind==='chimney'?1.18:(kind==='snowman'?1.05:1.5) });
+      }
+      h.obstacles = kinds;
+      if (rng() < 0.42){ const len = 1.9 + rng()*1.4, s0 = 1.8 + rng()*(w-3.6-len); h.ice = { s0, s1: s0+len }; }
+    }
+    HOUSES.push(h);
+    const gap = WIDE_AFTER[i] ? 3.6 + rng()*0.7 : 1.7 + rng()*0.9;
+    x += w + gap;
+  }
+}
+const WORLD_W = HOUSES[15].x1 + 6;
+const POLE_X = HOUSES[15].x1 - 0.7;
+const TOTAL_BULBS = HOUSES.reduce((a,h)=> a + Math.floor(h.w/0.42), 0);
+
+function surfY(h, x){ const s = clamp(x - h.x0, 0, h.w); return h.ridgeY + h.pitch * Math.abs(s - h.w/2) / (h.w/2); }
+function houseAt(x){ for (const h of HOUSES) if (x >= h.x0 - 0.05 && x <= h.x1 + 0.05) return h; return null; }
+function nextHouse(h){ return HOUSES[h.i + 1] || null; }
+function gapAfter(h){ const n = nextHouse(h); return n ? n.x0 - h.x1 : 0; }
+function covered(h, s){
+  for (const iv of h.cov) if (s >= iv[0] - 0.001 && s <= iv[1] + 0.001) return true;
+  return false;
+}
+function covLen(h){ let L = 0; for (const iv of h.cov) L += iv[1]-iv[0]; return L; }
+function layStrand(h, s0, s1){
+  if (s1 <= s0) return;
+  s0 = Math.max(0, s0); s1 = Math.min(h.w, s1);
+  if (s1 <= s0) return;
+  let merged = false;
+  for (const iv of h.cov){
+    if (s0 <= iv[1] + 0.02 && s1 >= iv[0] - 0.02){ iv[0] = Math.min(iv[0], s0); iv[1] = Math.max(iv[1], s1); merged = true; break; }
+  }
+  if (!merged){ h.cov.push([s0, s1]); h.cov.sort((a,b)=>a[0]-b[0]); }
+  // drape-section pop: each 2.4 m pin reached
+  const lead = h.cov.reduce((m,iv)=> Math.max(m, iv[1]), 0);
+  const sec = Math.floor(lead / 2.4);
+  if (sec > h.sectionsDone){ h.sectionsDone = sec; AU.section(); sparkle(h.x0 + lead, strandY(h, lead) + 0.3, 5); }
+}
+function strandY(h, s){
+  const edge = h.ridgeY + h.pitch * Math.abs(s - h.w/2) / (h.w/2);
+  const frac = (s % 2.4) / 2.4;
+  return edge + 0.5 + Math.sin(frac * Math.PI) * 0.4;
+}
+
+// scenery: stars, distant pines, street lamps, snowfield sparkles
+const STARS = []; { const r = mulberry32(777); for (let i=0;i<130;i++) STARS.push({ x:r()*1.3-0.15, y:r()*0.55, s:r()*1.4+0.4, tw:r()*TAU }); }
+const PINES = []; { const r = mulberry32(4242); for (let i=0;i<46;i++) PINES.push({ x:r()*(WORLD_W+30)-15, h:2.2+r()*2.6, back:r()<0.5 }); }
+const LAMPS = []; for (let x=6; x<WORLD_W; x+=17.3) LAMPS.push({ x:x + (rng()*4-2), lit:0 });
+const snowflakes = []; for (let i=0;i<110;i++) snowflakes.push({ x:Math.random(), y:Math.random(), s:0.5+Math.random()*1.3, v:0.008+Math.random()*0.02, ph:Math.random()*TAU });
+const particles = [];   // sparkles / snow poofs (world space)
+function sparkle(x, y, n){ for (let i=0;i<n;i++) particles.push({ x:x+(Math.random()-0.5)*0.5, y:y+(Math.random()-0.5)*0.4, vx:(Math.random()-0.5)*1.6, vy:-Math.random()*1.8-0.4, life:0.5+Math.random()*0.4, t:0, col:BULB_COLORS[(Math.random()*5)|0] }); }
+function poof(x, y, n){ for (let i=0;i<n;i++) particles.push({ x:x+(Math.random()-0.5)*0.7, y:y-0.1, vx:(Math.random()-0.5)*2.4, vy:-Math.random()*1.4, life:0.45+Math.random()*0.3, t:0, col:'#eaf2ff' }); }
+
+// ---------- input ----------
+const TC = new TouchController({ buttons:[{ id:'b', label:'🧎' }, { id:'a', label:'🎄' }], zIndex:1100 });
+const keys = {};
+addEventListener('keydown', e => { keys[e.code] = true; if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault(); });
+addEventListener('keyup', e => { keys[e.code] = false; });
+let prevA = false, prevB = false;
+function readInput(){
+  const ti = TC.getInput();
+  let sx = ti.x;
+  const kx = (keys.ArrowRight||keys.KeyD ? 1:0) - (keys.ArrowLeft||keys.KeyA ? 1:0);
+  if (kx) sx = kx;
+  const aHeld = ti.a || keys.KeyJ || keys.ArrowUp || keys.KeyW;
+  const bHeld = ti.b || keys.KeyK || keys.ArrowDown || keys.KeyS || keys.Space;
+  const inp = { x: clamp(sx,-1,1), aHeld, bHeld,
+    aPressed: (aHeld && !prevA) || ti.aPressed, bPressed: (bHeld && !prevB) || ti.bPressed };
+  prevA = aHeld; prevB = bHeld;
+  return inp;
+}
+
+// ---------- state ----------
+const $ = id => document.getElementById(id);
+const toastEl = $('toast'), subEl = $('subtoast');
+let toastTimer = null;
+function toast(main, sub, dur){
+  toastEl.textContent = main||''; subEl.textContent = sub||'';
+  toastEl.style.opacity = main ? 1 : 0; subEl.style.opacity = sub ? 1 : 0;
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { toastEl.style.opacity = 0; subEl.style.opacity = 0; }, dur||1700);
+}
+toastEl.style.transition = 'opacity .3s'; subEl.style.transition = 'opacity .3s';
+function showOv(id){ for (const o of ['titleOv','scoreOv']) $(o).classList.toggle('hidden', o !== id); }
+function hideOv(){ for (const o of ['titleOv','scoreOv']) $(o).classList.add('hidden'); }
+
+const G = { phase:'title', time:0, runTime:0, score:0, stumbles:0, camX:0, camY:-9, camS:28, finT:0, waveT:0, plugDone:false, warnedGap:-1, halfway:false };
+const P = { x:2, y:0, vx:3.6, vy:0, house:HOUSES[0], grounded:true, duck:false, slide:false,
+  stumbleT:0, bankT:0, climbT:0, runPh:0, hasJumped:false, leapReady:false, tickAcc:0, prevS:0, face:1 };
+P.y = surfY(P.house, P.x);
+
+const cam = { x:0, yTop:-16, s:28 };
+function runScale(){ return Math.max(VW/13.8, VH/16.5); }
+function fitScale(){ return Math.min(VW/(WORLD_W+9), VH/19.5); }
+
+// ---------- flow ----------
+function resetWorld(){
+  for (const h of HOUSES){ h.cov = []; h.gapUntil = 0; h.sectionsDone = 0; h.igniteT = -1; h.winLit = 0; for (const w of h.windows) w.lit = 0; }
+  for (const l of LAMPS) l.lit = 0;
+  particles.length = 0;
+}
+function startRun(){
+  AU.ensure();
+  resetWorld();
+  G.phase = 'run'; G.runTime = 0; G.score = 0; G.stumbles = 0; G.finT = 0; G.waveT = 0; G.plugDone = false; G.warnedGap = -1; G.halfway = false;
+  P.x = 1.2; P.house = HOUSES[0]; P.lastHouse = HOUSES[0]; P.y = surfY(P.house, P.x);
+  P.vx = 3.6; P.vy = 0; P.grounded = true; P.duck = false; P.slide = false;
+  P.stumbleT = 0; P.bankT = 0; P.climbT = 0; P.hasJumped = false; P.runPh = 0; P.tickAcc = 0; P.prevS = P.x - P.house.x0; P.iceToast = false;
+  cam.s = runScale(); cam.x = 0; cam.yTop = P.y - (VH/cam.s)*0.44;
+  hideOv();
+}
+function stats(){
+  let bulbs = 0, full = 0, hung = 0;
+  for (const h of HOUSES){
+    const frac = covLen(h) / h.w;
+    if (frac >= 0.6) hung++;
+    if (frac >= 0.92) full++;
+    bulbs += Math.round(covLen(h) / 0.42);
+  }
+  return { bulbs, full, hung, pct: bulbs / TOTAL_BULBS };
+}
+
+// ---------- run physics ----------
+function ballisticTo(n, landS, minVx){
+  const tx = n.x0 + landS, ty = surfY(n, tx);
+  const vxE = Math.max(P.vx, minVx);
+  const t = Math.max(0.3, (tx - P.x) / vxE);
+  let vy = (ty - P.y - 0.5*22*t*t) / t;
+  P.vx = vxE; P.vy = clamp(vy, -11, -5.0); P.hasJumped = true; P.grounded = false;
+}
+function doStumble(h, s){
+  if (P.stumbleT > 0 || P.bankT > 0 || P.climbT > 0) return;
+  P.stumbleT = 0.85; G.stumbles++;
+  P.house = h; P.grounded = true; P.vy = 0; P.y = surfY(h, P.x);
+  h.gapUntil = Math.max(h.gapUntil, s + 1.35);
+  AU.thud(); poof(P.x, P.y, 7);
+  toast('STUMBLE!', 'the strand tore…', 1300);
+}
+function leaveRoof(){
+  const h = P.house, n = nextHouse(h);
+  P.lastHouse = h;
+  if (!n){ startFinale(); return; }
+  const gap = n.x0 - h.x1;
+  if (!WIDE_AFTER[h.i] && gap <= 2.8){
+    ballisticTo(n, 0.9, 3.6);
+    AU.whoosh(false);
+  } else {
+    P.grounded = false; P.hasJumped = false; P.vy = 0.5;   // runs off — the player must LEAP
+  }
+}
+function land(h){
+  const newHouse = h !== P.lastHouse && h !== P.house;
+  P.y = surfY(h, P.x); P.vy = 0; P.grounded = true; P.house = h;
+  P.prevS = P.x - h.x0;
+  P.vx *= 0.94;
+  poof(P.x, P.y, 3);
+  if (newHouse && h.i === 8 && !G.halfway){ G.halfway = true; toast('HALFWAY THERE!', 'the pole is waiting at the far end', 1500); }
+}
+function runUpdate(dt, inp){
+  G.runTime += dt;
+  // snowbank / climb-back states freeze normal running
+  if (P.bankT > 0){
+    P.bankT -= dt;
+    if (P.bankT <= 0){
+      P.climbT = 0.55; P.climbFrom = { x:P.x, y:0 };
+      P.respawn = nextHouse(P.lastHouse) || P.lastHouse;
+    }
+    return;
+  }
+  if (P.climbT > 0){
+    P.climbT -= dt;
+    const r = P.respawn, tx = r.x0 + 0.5, ty = surfY(r, tx), k = 1 - Math.max(0, P.climbT)/0.55;
+    P.x = lerp(P.climbFrom.x, tx, k); P.y = lerp(0, ty, k*k);
+    if (P.climbT <= 0){
+      P.house = r; P.lastHouse = r; P.grounded = true; P.vy = 0; P.vx = 3.2;
+      P.prevS = P.x - r.x0; r.gapUntil = Math.max(r.gapUntil, P.prevS + 1.5);
+    }
+    return;
+  }
+
+  if (P.stumbleT > 0) P.stumbleT -= dt;
+  P.duck = inp.bHeld && P.grounded;
+
+  // --- horizontal speed: stick sets pace; ice steals control ---
+  const hNow = P.grounded ? P.house : houseAt(P.x);
+  P.slide = !!(P.grounded && P.house.ice && (P.x - P.house.x0) >= P.house.ice.s0 && (P.x - P.house.x0) <= P.house.ice.s1);
+  if (P.stumbleT > 0) P.vx = lerp(P.vx, 0.5, dt*8);
+  else if (P.slide){ P.vx = lerp(P.vx, 5.7, dt*0.9); if (!P.iceToast){ P.iceToast = true; toast('ICE!', 'no grip — ride it out!', 1100); } }
+  else if (P.grounded) P.vx = lerp(P.vx, 3.6 + inp.x*1.9, dt*6);
+  else P.vx = clamp(P.vx + inp.x*3.4*dt, 1.4, 8.8);
+
+  // --- A button: hop / leap ---
+  if (inp.aPressed){
+    if (P.grounded && P.stumbleT <= 0){
+      const h = P.house, n = nextHouse(h);
+      if (n && WIDE_AFTER[h.i] && h.x1 - P.x < 2.6){ ballisticTo(n, 1.3, 6.0); AU.whoosh(true); }
+      else { P.vy = -7.3; P.grounded = false; P.hasJumped = true; AU.whoosh(false); }
+    } else if (!P.grounded && !P.hasJumped && P.vy > -1){
+      P.vx = clamp(P.vx + 2.4, 0, 8.6); P.vy = -8.4; P.hasJumped = true; AU.whoosh(true);
+    }
+  }
+
+  // --- integrate ---
+  if (P.grounded){
+    const h = P.house;
+    P.x += P.vx * dt;
+    P.y = surfY(h, P.x);
+    P.runPh += P.vx * dt * 2.6;
+    if (P.x >= h.x1){ leaveRoof(); }
+    else {
+      // strand laying
+      const s = P.x - h.x0;
+      if (P.stumbleT <= 0 && s > h.gapUntil){
+        const from = Math.max(P.prevS, h.gapUntil);
+        if (s > from){
+          layStrand(h, from, s);
+          P.tickAcc += s - from;
+          if (P.tickAcc > 1.26){ P.tickAcc = 0; AU.tick(); }
+        }
+      }
+      P.prevS = s;
+      // wide-gap warning
+      if (WIDE_AFTER[h.i] && h.x1 - P.x < 4.2 && G.warnedGap !== h.i){
+        G.warnedGap = h.i; toast('WIDE GAP AHEAD!', 'tap 🎄 at the edge — or mid-fall — to LEAP', 1900);
+      }
+      // reached the pole?
+      if (h.i === 15 && P.x >= POLE_X - 0.75){ startFinale(); return; }
+    }
+  } else {
+    P.vy += 22 * dt;
+    P.x += P.vx * dt;
+    P.y += P.vy * dt;
+    P.runPh += dt * 6;
+    if (P.vy > 0){
+      const h = houseAt(P.x);
+      if (h){ const sy = surfY(h, P.x); if (P.y >= sy && P.y - P.vy*dt <= sy + 0.7){ land(h); } }
+      if (!P.grounded && P.y >= -0.1 && !houseAt(P.x)){
+        // snowbank on the street
+        P.y = 0; P.bankT = 1.05; G.stumbles++;
+        AU.thud(); poof(P.x, 0, 12);
+        const rh = nextHouse(P.lastHouse);
+        if (rh) rh.gapUntil = Math.max(rh.gapUntil, 2.0);
+        toast('INTO THE SNOWBANK!', 'brr. climb up and carry on…', 1400);
+        return;
+      }
+    }
+  }
+
+  // --- obstacle collisions (grounded or passing over the roof) ---
+  const hCol = P.grounded ? P.house : houseAt(P.x);
+  if (hCol && P.bankT <= 0 && P.climbT <= 0){
+    const s = P.x - hCol.x0, sy = surfY(hCol, P.x);
+    for (const ob of hCol.obstacles){
+      if (Math.abs(s - ob.s) > ob.w/2 + 0.24) continue;
+      let clear;
+      if (ob.kind === 'antenna') clear = (P.duck && P.grounded) || P.y < sy - 1.04;
+      else clear = P.y < sy - ob.h + 0.34;
+      if (!clear){ doStumble(hCol, s); break; }
+    }
+  }
+
+  // --- camera follows ---
+  const ts = runScale();
+  cam.s = lerp(cam.s, ts, 1 - Math.exp(-dt*3));
+  const viewW = VW / cam.s;
+  const tx = clamp(P.x - viewW*0.34, 0, Math.max(0, WORLD_W - viewW + 5));
+  cam.x = lerp(cam.x, tx, 1 - Math.exp(-dt*5));
+  const ty = P.y - (VH/cam.s)*0.44;
+  cam.yTop = lerp(cam.yTop, ty, 1 - Math.exp(-dt*5));
+}
+
+// ---------- finale ----------
+function startFinale(){
+  G.phase = 'finale'; G.finT = 0; G.plugDone = false;
+  G.camFrom = { x:cam.x, yTop:cam.yTop, s:cam.s };
+  const s = fitScale();
+  G.camTo = { s, x: WORLD_W/2 - (VW/s)/2, yTop: -5.4 - (VH/s)*0.44 };
+  P.vx = 0; P.duck = false;
+  toast('YOU MADE IT!', 'plug it in…', 1600);
+}
+function finaleUpdate(dt){
+  G.finT += dt;
+  const t = G.finT;
+  // camera zoom-out
+  const k = easeIO(clamp(t/2.4, 0, 1));
+  cam.x = lerp(G.camFrom.x, G.camTo.x, k);
+  cam.yTop = lerp(G.camFrom.yTop, G.camTo.yTop, k);
+  cam.s = lerp(G.camFrom.s, G.camTo.s, k);
+  // he walks the last steps to the pole
+  if (t < 2.4 && P.x < POLE_X - 0.15){ P.x = Math.min(POLE_X - 0.15, P.x + dt*0.9); P.y = surfY(P.house, P.x); P.runPh += dt*5; }
+  // plug moment
+  if (t >= 2.55 && !G.plugDone){
+    G.plugDone = true; AU.plug();
+    sparkle(POLE_X, surfY(HOUSES[15], POLE_X) - 1.15, 16);
+  }
+  // the wave: houses ignite from the plug end back across the village
+  const waveStart = 3.1;
+  if (t >= waveStart){
+    for (let i=15;i>=0;i--){
+      const h = HOUSES[i], it = waveStart + (15-i)*0.23;
+      if (t >= it && h.igniteT < 0){
+        h.igniteT = it; AU.chime(15-i);
+        sparkle(h.cx, h.ridgeY - 0.4, 6);
+      }
+      if (h.igniteT > 0) h.winLit = clamp((t - h.igniteT)/0.7, 0, 1);
+    }
+    for (const l of LAMPS){
+      const lt = waveStart + Math.max(0, (POLE_X - l.x)) / 63;
+      if (t >= lt) l.lit = clamp((t - lt)/0.5, 0, 1);
+    }
+  }
+  if (t > waveStart + 16*0.23 + 1.2) finishGame();
+}
+function finishGame(){
+  const st = stats();
+  G.score = st.bulbs*10 + st.full*500 + (G.stumbles === 0 ? 1000 : 0);
+  const grade = st.pct >= 0.95 ? 'S' : st.pct >= 0.87 ? 'A' : st.pct >= 0.74 ? 'B' : st.pct >= 0.55 ? 'C' : 'D';
+  $('gradeEl').textContent = grade;
+  $('scoreTitle').textContent = st.pct >= 0.95 ? 'A PERFECT GLOW!' : st.pct >= 0.8 ? 'THE VILLAGE GLOWS!' : st.pct >= 0.55 ? 'MOSTLY LIT!' : 'A DIMMER YEAR…';
+  const mm = Math.floor(G.runTime/60), ss = String(Math.floor(G.runTime%60)).padStart(2,'0');
+  $('scoreBody').innerHTML =
+    `<div class="row"><span>Houses fully lit</span><span>${st.full} / 16</span></div>` +
+    `<div class="row"><span>Strand completeness</span><span>${Math.round(st.pct*100)}%</span></div>` +
+    `<div class="row"><span>Bulbs shining</span><span>${fmt(st.bulbs)}</span></div>` +
+    `<div class="row"><span>Stumbles</span><span>${G.stumbles}</span></div>` +
+    (G.stumbles === 0 ? `<div class="row"><span>Clean-run bonus</span><span>+1,000</span></div>` : '') +
+    `<div class="row"><span>Time</span><span>${mm}:${ss}</span></div>`;
+  $('scoreTotal').textContent = fmt(G.score);
+  G.phase = 'score';
+  AU.swell();
+  showOv('scoreOv');
+}
+
+// ---------- drawing ----------
+const TREES = [];
+for (let i=0;i<15;i++){ const a = HOUSES[i], b = HOUSES[i+1]; if (b.x0 - a.x1 > 2.2) TREES.push({ x:(a.x1 + b.x0)/2, h:2.6 + ((i*37)%10)/10*1.6 }); }
+function lw(px){ return Math.min(px / cam.s, 0.34); }
+function mixc(c1, c2, t){
+  const a = parseInt(c1.slice(1),16), b = parseInt(c2.slice(1),16);
+  const r = Math.round(lerp(a>>16, b>>16, t)), g = Math.round(lerp((a>>8)&255, (b>>8)&255, t)), bl = Math.round(lerp(a&255, b&255, t));
+  return `rgb(${r},${g},${bl})`;
+}
+function draw(){
+  const t = G.time;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  // sky
+  const sky = ctx.createLinearGradient(0,0,0,VH);
+  sky.addColorStop(0,'#070b20'); sky.addColorStop(0.55,'#14224e'); sky.addColorStop(1,'#2a3d68');
+  ctx.fillStyle = sky; ctx.fillRect(0,0,VW,VH);
+  // stars
+  for (const st of STARS){
+    const sx = ((st.x*VW - cam.x*cam.s*0.06) % VW + VW) % VW, sy = st.y*VH*0.8;
+    ctx.globalAlpha = 0.35 + 0.4*Math.abs(Math.sin(t*0.7 + st.tw));
+    ctx.fillStyle = '#dfe9ff'; ctx.fillRect(sx, sy, st.s, st.s);
+  }
+  ctx.globalAlpha = 1;
+  // moon
+  const mx = VW*0.8, my = VH*0.13, mr = Math.min(VW,VH)*0.055;
+  const mg = ctx.createRadialGradient(mx,my,mr*0.4, mx,my,mr*3.4);
+  mg.addColorStop(0,'rgba(240,246,255,0.5)'); mg.addColorStop(1,'rgba(240,246,255,0)');
+  ctx.fillStyle = mg; ctx.fillRect(mx-mr*3.4, my-mr*3.4, mr*6.8, mr*6.8);
+  ctx.fillStyle = '#eef4ff'; ctx.beginPath(); ctx.arc(mx,my,mr,0,TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(190,205,235,0.5)';
+  ctx.beginPath(); ctx.arc(mx-mr*0.3,my-mr*0.2,mr*0.16,0,TAU); ctx.arc(mx+mr*0.25,my+mr*0.3,mr*0.11,0,TAU); ctx.fill();
+  // distant snowy hills + pine silhouettes (screen space, parallax)
+  ctx.fillStyle = '#18264e';
+  ctx.beginPath(); ctx.moveTo(0,VH);
+  for (let x=0;x<=VW;x+=14){
+    const wx = x + cam.x*cam.s*0.22;
+    ctx.lineTo(x, VH*0.66 + Math.sin(wx*0.004)*16 + Math.sin(wx*0.0013+2)*24);
+  }
+  ctx.lineTo(VW,VH); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#101b3c';
+  for (const p of PINES){
+    if (p.back) continue;
+    const sx = ((p.x*cam.s*0.4 - cam.x*cam.s*0.22) % (VW+80) + VW+80) % (VW+80) - 40;
+    const base = VH*0.7 + Math.sin((sx + cam.x*cam.s*0.22)*0.004)*14, hh = p.h*cam.s*0.4;
+    ctx.beginPath(); ctx.moveTo(sx-9, base); ctx.lineTo(sx, base-hh); ctx.lineTo(sx+9, base); ctx.closePath(); ctx.fill();
+  }
+
+  // ---- world space ----
+  ctx.setTransform(DPR*cam.s, 0, 0, DPR*cam.s, -DPR*cam.s*cam.x, -DPR*cam.s*cam.yTop);
+  const viewL = cam.x - 2, viewR = cam.x + VW/cam.s + 2;
+  // snowfield / street
+  const sg = ctx.createLinearGradient(0,0,0,7);
+  sg.addColorStop(0,'#d7e5fa'); sg.addColorStop(0.25,'#b9cdea'); sg.addColorStop(1,'#8fa9d4');
+  ctx.fillStyle = sg; ctx.fillRect(viewL, 0, viewR-viewL, 8);
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.beginPath(); ctx.moveTo(viewL, 0.06);
+  for (let x=viewL;x<=viewR;x+=3) ctx.lineTo(x, 0.06 + Math.sin(x*0.8)*0.07 + Math.sin(x*0.23)*0.05);
+  ctx.lineTo(viewR, 0.9); ctx.lineTo(viewL, 0.9); ctx.closePath(); ctx.fill();
+  // warm haze gathering over the village as the wave lights it
+  if (G.phase === 'finale' || G.phase === 'score'){
+    const litAvg = HOUSES.reduce((a,h)=> a + h.winLit, 0) / 16;
+    if (litAvg > 0.02){
+      const hg = ctx.createRadialGradient(WORLD_W/2, -4.5, 10, WORLD_W/2, -4.5, WORLD_W*0.58);
+      hg.addColorStop(0, `rgba(255,178,92,${0.20*litAvg})`); hg.addColorStop(1, 'rgba(255,178,92,0)');
+      ctx.fillStyle = hg;
+      ctx.save(); ctx.translate(WORLD_W/2, -4.5); ctx.scale(1, 0.16); ctx.translate(-WORLD_W/2, 4.5);
+      ctx.fillRect(0, -4.5 - WORLD_W*0.58, WORLD_W, WORLD_W*1.16);
+      ctx.restore();
+    }
+  }
+
+  for (const h of HOUSES){ if (h.x1 < viewL - 2 || h.x0 > viewR + 2) continue; drawHouse(h, t); }
+  for (const tr of TREES){ if (tr.x < viewL || tr.x > viewR) continue; drawTree(tr, t); }
+  for (const l of LAMPS){ if (l.x < viewL || l.x > viewR) continue; drawLamp(l, t); }
+  drawPole(t);
+  drawParticles();
+  drawPlayer(t);
+
+  // foreground hill silhouettes while the whole village is on show (finale / score)
+  if (G.phase === 'finale' || G.phase === 'score'){
+    ctx.setTransform(DPR,0,0,DPR,0,0);
+    ctx.fillStyle = 'rgba(6,10,28,0.92)';
+    ctx.beginPath(); ctx.moveTo(0, VH);
+    ctx.lineTo(0, VH*0.9 + Math.sin(cam.x*0.01)*6);
+    for (let x=0;x<=VW;x+=26) ctx.lineTo(x, VH*0.9 + Math.sin(x*0.011 + 2)*7 + Math.sin(x*0.003)*5);
+    ctx.lineTo(VW, VH); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#060a1e';
+    for (const [fx, fh] of [[0.05,120],[0.13,84],[0.9,104],[0.97,136]]){
+      const bx = fx*VW, by = VH*0.995;
+      ctx.beginPath(); ctx.moveTo(bx-fh*0.32, by); ctx.lineTo(bx, by-fh); ctx.lineTo(bx+fh*0.32, by); ctx.closePath(); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(bx-fh*0.24, by-fh*0.42); ctx.lineTo(bx, by-fh*1.18); ctx.lineTo(bx+fh*0.24, by-fh*0.42); ctx.closePath(); ctx.fill();
+    }
+  }
+
+  // falling snow (screen space)
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  for (const f of snowflakes){
+    f.y += f.v * 0.016; f.x += Math.sin(t*0.6 + f.ph)*0.0004;
+    if (f.y > 1.02){ f.y = -0.02; f.x = Math.random(); }
+    ctx.globalAlpha = 0.25 + f.s*0.3;
+    ctx.beginPath(); ctx.arc(f.x*VW, f.y*VH, f.s*1.4, 0, TAU); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  // vignette
+  const vg = ctx.createRadialGradient(VW/2,VH*0.45, Math.min(VW,VH)*0.42, VW/2,VH*0.5, Math.max(VW,VH)*0.78);
+  vg.addColorStop(0,'rgba(4,6,20,0)'); vg.addColorStop(1,'rgba(4,6,20,0.34)');
+  ctx.fillStyle = vg; ctx.fillRect(0,0,VW,VH);
+}
+function drawHouse(h, t){
+  const eaveY = h.ridgeY + h.pitch;
+  // body
+  const bg = ctx.createLinearGradient(0, eaveY, 0, 0);
+  bg.addColorStop(0, mixc(h.color, '#9a744e', h.winLit*0.35)); bg.addColorStop(1, mixc(h.color, '#060a1c', 0.45));
+  ctx.fillStyle = bg; ctx.fillRect(h.x0, eaveY, h.w, -eaveY);
+  // warm light spilling onto the snow once this house is lit
+  if (h.winLit > 0.02){
+    const pg = ctx.createRadialGradient(h.cx, 0.35, 0.2, h.cx, 0.35, h.w*0.62);
+    pg.addColorStop(0, `rgba(255,196,100,${0.34*h.winLit})`); pg.addColorStop(1, 'rgba(255,196,100,0)');
+    ctx.fillStyle = pg;
+    ctx.save(); ctx.translate(h.cx, 0.35); ctx.scale(1, 0.24); ctx.translate(-h.cx, -0.35);
+    ctx.fillRect(h.cx - h.w*0.62, 0.35 - h.w*0.62, h.w*1.24, h.w*1.24);
+    ctx.restore();
+  }
+  // roof: dark body + snow cap
+  ctx.fillStyle = h.roofColor;
+  ctx.beginPath();
+  ctx.moveTo(h.x0-0.4, eaveY+0.42); ctx.lineTo(h.cx, h.ridgeY-0.02); ctx.lineTo(h.x1+0.4, eaveY+0.42); ctx.lineTo(h.x1+0.4, eaveY+0.78); ctx.lineTo(h.x0-0.4, eaveY+0.78); ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#e8f1ff'; ctx.lineWidth = lw(5); ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(h.x0-0.4, eaveY+0.4); ctx.lineTo(h.cx, h.ridgeY-0.04); ctx.lineTo(h.x1+0.4, eaveY+0.4); ctx.stroke();
+  // windows
+  for (const w of h.windows){
+    const wx = h.x0 + w.dx, wy = eaveY + w.dy, lit = Math.max(w.lit, h.winLit * w.warm);
+    if (lit > 0.03){
+      const g = ctx.createRadialGradient(wx+0.42, wy+0.55, 0.1, wx+0.42, wy+0.55, 1.5);
+      g.addColorStop(0, `rgba(255,205,110,${0.4*lit})`); g.addColorStop(1, 'rgba(255,205,110,0)');
+      ctx.fillStyle = g; ctx.fillRect(wx-1.1, wy-0.95, 3.1, 3.1);
+    }
+    ctx.fillStyle = mixc('#241a12', '#ffd98a', lit);
+    ctx.fillRect(wx, wy, 0.85, 1.12);
+    ctx.strokeStyle = 'rgba(10,8,18,0.65)'; ctx.lineWidth = lw(1.4);
+    ctx.strokeRect(wx, wy, 0.85, 1.12);
+    ctx.beginPath(); ctx.moveTo(wx+0.425, wy); ctx.lineTo(wx+0.425, wy+1.12); ctx.moveTo(wx, wy+0.56); ctx.lineTo(wx+0.85, wy+0.56); ctx.stroke();
+    ctx.fillStyle = '#e8f1ff'; ctx.fillRect(wx-0.06, wy+1.12, 0.97, 0.09);
+  }
+  // door + wreath
+  const dx = h.x0 + h.doorX;
+  ctx.fillStyle = mixc('#2c1c14', '#7a4a26', h.winLit*0.5);
+  ctx.fillRect(dx, -2.05, 0.95, 2.05);
+  ctx.strokeStyle = '#3f9e58'; ctx.lineWidth = lw(3);
+  ctx.beginPath(); ctx.arc(dx+0.475, -1.35, 0.21, 0, TAU); ctx.stroke();
+  ctx.fillStyle = '#ff5a5a'; ctx.beginPath(); ctx.arc(dx+0.475, -1.16, 0.06, 0, TAU); ctx.fill();
+
+  drawStrand(h, t);
+  // obstacles
+  for (const ob of h.obstacles) drawObstacle(h, ob, t);
+  // ice patch
+  if (h.ice){
+    ctx.strokeStyle = 'rgba(170,225,255,0.75)'; ctx.lineWidth = lw(4); ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let s=h.ice.s0; s<=h.ice.s1; s+=0.3){ const x = h.x0+s, y = surfY(h,x)+0.03; s===h.ice.s0 ? ctx.moveTo(x,y) : ctx.lineTo(x,y); }
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255,255,255,0.8)';
+    for (let s=h.ice.s0+0.3; s<h.ice.s1; s+=0.7){ const x=h.x0+s; ctx.fillRect(x, surfY(h,x)-0.05, 0.07, 0.07); }
+  }
+}
+function drawStrand(h, t){
+  if (!h.cov.length) return;
+  const inFinale = G.phase === 'finale' || G.phase === 'score';
+  const sweep = h.igniteT > 0 ? clamp((G.finT - h.igniteT)/0.22, 0, 1) : 0;
+  ctx.lineCap = 'round';
+  for (const iv of h.cov){
+    // wire
+    ctx.strokeStyle = 'rgba(12,12,20,0.9)'; ctx.lineWidth = lw(1.6);
+    ctx.beginPath();
+    for (let s=iv[0]; s<=iv[1]+0.001; s+=0.3){ const x=h.x0+s, y=strandY(h, Math.min(s, h.w)); s===iv[0] ? ctx.moveTo(x,y) : ctx.lineTo(x,y); }
+    ctx.stroke();
+    // dangling torn ends
+    for (const endS of [iv[0], iv[1]]){
+      if (endS > 0.05 && endS < h.w - 0.05){
+        const x = h.x0 + endS, y = strandY(h, endS);
+        ctx.strokeStyle = 'rgba(12,12,20,0.9)'; ctx.lineWidth = lw(1.4);
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x+0.07, y+0.22, x+0.02, y+0.4); ctx.stroke();
+      }
+    }
+    // bulbs
+    const first = Math.ceil(iv[0]/0.42), last = Math.floor(iv[1]/0.42);
+    for (let bi=first; bi<=last; bi++){
+      const s = bi*0.42, x = h.x0 + s, y = strandY(h, s) + 0.07;
+      const col = BULB_COLORS[bi % 5];
+      let lit = 0.22;
+      if (inFinale && h.igniteT > 0) lit = s <= sweep * h.w ? 1 : 0.06;
+      if (G.phase === 'score') lit = 0.86 + 0.14*Math.sin(t*3.1 + bi*1.7 + h.i*2.3);
+      // at finale zoom the bulbs must still blaze: enforce screen-space minimums
+      const bulbR = clamp(2.1/cam.s, 0.068, 0.2);
+      const glowR = clamp(7.5/cam.s, 0.5, 2.8);
+      if (lit > 0.45){
+        const g = ctx.createRadialGradient(x, y, 0.02, x, y, glowR);
+        g.addColorStop(0, col); g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.globalAlpha = (lit-0.45)*1.35; ctx.fillStyle = g;
+        ctx.fillRect(x-glowR, y-glowR, glowR*2, glowR*2); ctx.globalAlpha = 1;
+      }
+      ctx.fillStyle = '#14141e'; ctx.beginPath(); ctx.arc(x, y, bulbR*1.25, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 0.3 + 0.7*lit; ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(x, y, bulbR, 0, TAU); ctx.fill(); ctx.globalAlpha = 1;
+    }
+  }
+}
+function drawObstacle(h, ob, t){
+  const x = h.x0 + ob.s, base = surfY(h, x);
+  if (ob.kind === 'chimney'){
+    ctx.fillStyle = '#6e3a3a'; ctx.fillRect(x-ob.w/2, base-ob.h, ob.w, ob.h);
+    ctx.fillStyle = 'rgba(0,0,0,0.22)'; ctx.fillRect(x-ob.w/2, base-ob.h*0.62, ob.w, 0.07); ctx.fillRect(x-ob.w/2, base-ob.h*0.3, ob.w, 0.07);
+    ctx.fillStyle = '#e8f1ff'; ctx.fillRect(x-ob.w/2-0.06, base-ob.h-0.1, ob.w+0.12, 0.12);
+  } else if (ob.kind === 'snowman'){
+    ctx.fillStyle = '#f2f7ff';
+    ctx.beginPath(); ctx.arc(x, base-0.3, 0.34, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(x, base-0.8, 0.235, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#ff8c42'; ctx.beginPath(); ctx.moveTo(x+0.2, base-0.8); ctx.lineTo(x+0.48, base-0.74); ctx.lineTo(x+0.2, base-0.7); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#20222e'; ctx.beginPath(); ctx.arc(x+0.08, base-0.86, 0.03, 0, TAU); ctx.arc(x-0.08, base-0.86, 0.03, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#d23b3b'; ctx.lineWidth = lw(3.4);
+    ctx.beginPath(); ctx.moveTo(x-0.2, base-0.62); ctx.lineTo(x+0.2, base-0.58); ctx.stroke();
+  } else { // antenna
+    ctx.strokeStyle = '#8b98b8'; ctx.lineWidth = lw(2.6);
+    ctx.beginPath(); ctx.moveTo(x, base); ctx.lineTo(x, base-ob.h); ctx.stroke();
+    ctx.lineWidth = lw(2);
+    ctx.beginPath(); ctx.moveTo(x-ob.w/2, base-1.1); ctx.lineTo(x+ob.w/2, base-1.1); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(x-0.42, base-1.36); ctx.lineTo(x+0.42, base-1.36); ctx.stroke();
+    ctx.fillStyle = (Math.sin(t*2.4 + x) > 0) ? '#ff5a5a' : '#7a2a2a';
+    ctx.beginPath(); ctx.arc(x, base-ob.h-0.07, 0.055, 0, TAU); ctx.fill();
+  }
+}
+function drawTree(tr, t){
+  const lit = LAMPS.reduce((m,l)=> Math.max(m, (l.x < tr.x && G.phase!=='run') ? l.lit : 0), 0);
+  ctx.fillStyle = '#5a4632'; ctx.fillRect(tr.x-0.09, -0.7, 0.18, 0.7);
+  ctx.fillStyle = '#173d2a';
+  for (let k=0;k<3;k++){
+    const wdt = 1.5 - k*0.36, yb = -0.5 - k*0.72;
+    ctx.beginPath(); ctx.moveTo(tr.x-wdt/2, yb); ctx.lineTo(tr.x, yb-1.05); ctx.lineTo(tr.x+wdt/2, yb); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle = 'rgba(232,241,255,0.85)';
+  for (let k=0;k<3;k++){
+    const wdt = 1.5 - k*0.36, yb = -0.5 - k*0.72;
+    ctx.beginPath(); ctx.moveTo(tr.x-wdt*0.3, yb-0.62); ctx.lineTo(tr.x, yb-1.05); ctx.lineTo(tr.x+wdt*0.3, yb-0.62); ctx.closePath(); ctx.fill();
+  }
+  if (lit > 0.05){
+    for (let k=0;k<6;k++){
+      const a = k*1.13 + tr.x, bx = tr.x + Math.sin(a)*(0.55 - (k%3)*0.13), by = -0.9 - (k%3)*0.62 - Math.floor(k/3)*0.5;
+      ctx.fillStyle = BULB_COLORS[k%5]; ctx.globalAlpha = lit;
+      ctx.beginPath(); ctx.arc(bx, by, 0.06, 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+}
+function drawLamp(l, t){
+  ctx.strokeStyle = '#232c44'; ctx.lineWidth = lw(3.4);
+  ctx.beginPath(); ctx.moveTo(l.x, 0.1); ctx.lineTo(l.x, -3.0); ctx.lineTo(l.x+0.55, -3.0); ctx.stroke();
+  if (l.lit > 0.03){
+    const g = ctx.createRadialGradient(l.x+0.6, -2.9, 0.1, l.x+0.6, -2.9, 2.1);
+    g.addColorStop(0, `rgba(255,205,110,${0.5*l.lit})`); g.addColorStop(1, 'rgba(255,205,110,0)');
+    ctx.fillStyle = g; ctx.fillRect(l.x-1.5, -5, 4.2, 4.2);
+  }
+  ctx.fillStyle = mixc('#39415c', '#ffd98a', l.lit);
+  ctx.beginPath(); ctx.arc(l.x+0.6, -2.92, 0.13, 0, TAU); ctx.fill();
+}
+function drawPole(t){
+  const h = HOUSES[15], base = surfY(h, POLE_X);
+  ctx.strokeStyle = '#4a3826'; ctx.lineWidth = lw(6);
+  ctx.beginPath(); ctx.moveTo(POLE_X, base); ctx.lineTo(POLE_X, base-2.5); ctx.stroke();
+  ctx.lineWidth = lw(4);
+  ctx.beginPath(); ctx.moveTo(POLE_X-0.55, base-2.28); ctx.lineTo(POLE_X+0.55, base-2.28); ctx.stroke();
+  // outlet box
+  ctx.fillStyle = '#d8dee9'; ctx.fillRect(POLE_X-0.16, base-1.32, 0.32, 0.4);
+  ctx.fillStyle = '#20222e';
+  ctx.fillRect(POLE_X-0.08, base-1.24, 0.05, 0.12); ctx.fillRect(POLE_X+0.03, base-1.24, 0.05, 0.12);
+  // the cord: dangles from the last strand until plugged, then connects
+  const sx = h.x1 - 0.15, sy = strandY(h, h.w - 0.15);
+  ctx.strokeStyle = '#101018'; ctx.lineWidth = lw(2.2);
+  ctx.beginPath(); ctx.moveTo(sx, sy);
+  if (G.plugDone){
+    ctx.quadraticCurveTo((sx+POLE_X)/2, Math.max(sy, base-1.1)+0.35, POLE_X-0.05, base-1.12);
+  } else {
+    ctx.quadraticCurveTo(sx+0.25, sy+0.5, sx+0.12, sy+0.85);
+  }
+  ctx.stroke();
+  if (G.plugDone && G.phase === 'finale' && G.finT < 3.4){
+    ctx.fillStyle = '#fff3b0';
+    ctx.beginPath(); ctx.arc(POLE_X-0.05, base-1.12, 0.09 + 0.04*Math.sin(t*40), 0, TAU); ctx.fill();
+  }
+}
+function drawParticles(){
+  for (const p of particles){
+    ctx.globalAlpha = Math.max(0, 1 - p.t/p.life) * 0.9;
+    ctx.fillStyle = p.col;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.smoke ? 0.16 + p.t*0.35 : 0.055, 0, TAU); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+function drawPlayer(t){
+  if (P.bankT > 0){
+    // just a bobble hat above the snowbank
+    ctx.fillStyle = '#eef4ff';
+    ctx.beginPath(); ctx.ellipse(P.x, -0.05, 0.75, 0.3, 0, Math.PI, TAU); ctx.fill();
+    ctx.fillStyle = '#f2c79b'; ctx.beginPath(); ctx.arc(P.x, -0.32, 0.15, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#d23b3b'; ctx.beginPath(); ctx.arc(P.x, -0.47, 0.13, Math.PI, TAU); ctx.fill();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(P.x, -0.58, 0.055, 0, TAU); ctx.fill();
+    return;
+  }
+  ctx.save();
+  ctx.translate(P.x, P.y);
+  const duckK = P.duck ? 0.66 : 1;
+  ctx.scale(1, duckK);
+  if (P.stumbleT > 0) ctx.rotate(-0.35 + Math.sin(t*30)*0.06);
+  const air = !P.grounded && P.bankT <= 0 && P.climbT <= 0;
+  const ph = P.runPh;
+  ctx.lineCap = 'round';
+  // legs
+  ctx.strokeStyle = '#26304d'; ctx.lineWidth = 0.11;
+  let l1x, l1y, l2x, l2y;
+  if (air){ l1x = -0.13; l1y = -0.1; l2x = 0.2; l2y = -0.16; }
+  else { const s1 = Math.sin(ph*2), s2 = Math.sin(ph*2 + Math.PI); l1x = s1*0.17; l1y = -Math.abs(Math.cos(ph*2))*0.07; l2x = s2*0.17; l2y = -Math.abs(Math.cos(ph*2+Math.PI))*0.07; }
+  ctx.beginPath(); ctx.moveTo(0, -0.46); ctx.lineTo(l1x, l1y); ctx.moveTo(0, -0.46); ctx.lineTo(l2x, l2y); ctx.stroke();
+  ctx.fillStyle = '#5a4632';
+  ctx.fillRect(l1x-0.07, l1y-0.03, 0.15, 0.06); ctx.fillRect(l2x-0.07, l2y-0.03, 0.15, 0.06);
+  // coat
+  ctx.fillStyle = '#c93333';
+  ctx.beginPath();
+  ctx.moveTo(-0.17, -0.44); ctx.lineTo(-0.14, -0.86); ctx.quadraticCurveTo(0, -0.95, 0.15, -0.86); ctx.lineTo(0.19, -0.44); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#f2f7ff'; ctx.fillRect(-0.17, -0.5, 0.36, 0.07);
+  // scarf (trails behind)
+  ctx.strokeStyle = '#2e9e57'; ctx.lineWidth = 0.09;
+  ctx.beginPath(); ctx.moveTo(-0.08, -0.84);
+  ctx.quadraticCurveTo(-0.3, -0.8 + Math.sin(t*7)*0.04, -0.44 - (air?0.1:0), -0.72 + Math.sin(t*7+1)*0.06); ctx.stroke();
+  // arms: back arm swings; front arm reaches up to hang a bulb while grounded & laying
+  ctx.strokeStyle = '#a52a2a'; ctx.lineWidth = 0.095;
+  const laying = P.grounded && G.phase === 'run' && P.stumbleT <= 0;
+  const backSwing = air ? -0.3 : Math.sin(ph*2 + Math.PI)*0.16;
+  ctx.beginPath(); ctx.moveTo(-0.1, -0.8); ctx.lineTo(-0.2 + backSwing, -0.48); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(0.11, -0.8);
+  if (laying) ctx.lineTo(0.34, -1.06 + Math.sin(t*9)*0.03);
+  else if (air) ctx.lineTo(0.36, -0.62);
+  else ctx.lineTo(0.2 + Math.sin(ph*2)*0.16, -0.48);
+  ctx.stroke();
+  if (laying){ ctx.fillStyle = BULB_COLORS[Math.floor(P.x/0.42)%5]; ctx.beginPath(); ctx.arc(0.36, -1.08 + Math.sin(t*9)*0.03, 0.06, 0, TAU); ctx.fill(); }
+  // head + bobble hat
+  ctx.fillStyle = '#f2c79b'; ctx.beginPath(); ctx.arc(0.05, -1.02, 0.155, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#d23b3b'; ctx.beginPath(); ctx.arc(0.05, -1.08, 0.16, Math.PI*0.95, TAU*1.02); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.fillRect(-0.11, -1.13, 0.32, 0.06);
+  ctx.beginPath(); ctx.arc(0.05, -1.26, 0.055, 0, TAU); ctx.fill();
+  ctx.restore();
+  // stumble stars
+  if (P.stumbleT > 0){
+    ctx.fillStyle = '#ffd166';
+    for (let k=0;k<3;k++){
+      const a = t*7 + k*2.1, sx = P.x + Math.cos(a)*0.3, sy = P.y - 1.3 + Math.sin(a)*0.09;
+      ctx.beginPath(); ctx.arc(sx, sy, 0.05, 0, TAU); ctx.fill();
+    }
+  }
+}
+
+// ---------- main loop ----------
+let last = performance.now(), hudT = 0;
+function frame(now){
+  requestAnimationFrame(frame);
+  let dt = (now - last)/1000; last = now;
+  dt = Math.min(dt, 0.05);
+  G.time += dt;
+  const inp = readInput();
+  if (G.phase === 'run') runUpdate(dt, inp);
+  else if (G.phase === 'finale') finaleUpdate(dt);
+  else if (G.phase === 'title'){
+    cam.s = runScale();
+    cam.x = lerp(cam.x, 3 + Math.sin(G.time*0.07)*2.5, 0.02);
+    cam.yTop = lerp(cam.yTop, P.y - (VH/cam.s)*0.44, 0.04);
+  }
+  if (AU.ctx) AU.music(dt);
+  // chimney smoke
+  if (Math.random() < dt*7){
+    const h = HOUSES[(Math.random()*16)|0];
+    for (const ob of h.obstacles) if (ob.kind === 'chimney' && Math.abs(h.x0 + ob.s - P.x) < 26)
+      particles.push({ x:h.x0+ob.s, y:surfY(h, h.x0+ob.s)-ob.h-0.2, vx:0.25, vy:-0.85, life:1.7, t:0, col:'rgba(190,200,225,0.55)', smoke:true });
+  }
+  // particles
+  for (let i=particles.length-1;i>=0;i--){
+    const p = particles[i]; p.t += dt;
+    if (p.t >= p.life){ particles.splice(i,1); continue; }
+    p.x += p.vx*dt; p.y += p.vy*dt;
+    if (!p.smoke) p.vy += 2.2*dt;
+  }
+  draw();
+  // HUD
+  hudT -= dt;
+  if (hudT <= 0){
+    hudT = 0.12;
+    const st = stats();
+    const litCount = HOUSES.filter(h => h.winLit > 0.6).length;
+    $('hudHouses').textContent = (G.phase === 'finale' || G.phase === 'score' ? litCount : st.hung) + '/16';
+    $('hudStrand').textContent = Math.round(st.pct*100) + '%';
+    const mm = Math.floor(G.runTime/60), ss = String(Math.floor(G.runTime%60)).padStart(2,'0');
+    $('hudTime').textContent = '🌙 ' + mm + ':' + ss;
+  }
+}
+requestAnimationFrame(frame);
+
+// ---------- buttons ----------
+$('startBtn').addEventListener('click', startRun);
+$('againBtn').addEventListener('click', startRun);
+$('sndBtn').addEventListener('click', () => { AU.ensure(); AU.muted = !AU.muted; $('sndBtn').textContent = AU.muted ? '🔇' : '🔊'; });
+addEventListener('pointerdown', () => AU.ensure(), { once:true });
+
+// ---------- QA / debug ----------
+window.__dbg = {
+  G, P, HOUSES,
+  state: () => G.phase,
+  stats,
+  player: () => ({ x:P.x, y:P.y, vx:P.vx, vy:P.vy, grounded:P.grounded, house:P.house ? P.house.i : -1, slide:P.slide, stumbleT:P.stumbleT, bankT:P.bankT }),
+  finT: () => G.finT,
+  startRun,
+  forceStumble: () => { if (P.grounded && P.house) doStumble(P.house, P.x - P.house.x0); },
+  gotoHouse(i, opts={}){
+    if (G.phase !== 'run') startRun();
+    const gapH = (opts && opts.gapHouse !== undefined) ? opts.gapHouse : -1;
+    for (let j=0;j<i;j++){
+      const h = HOUSES[j];
+      h.cov = (j === gapH) ? [[0, h.w*0.38],[h.w*0.55, h.w]] : [[0, h.w]];
+      h.gapUntil = 0;
+    }
+    const h = HOUSES[i];
+    h.cov = []; h.gapUntil = 0;
+    P.house = h; P.lastHouse = HOUSES[Math.max(0, i-1)];
+    P.x = h.x0 + 1.0; P.y = surfY(h, P.x);
+    P.grounded = true; P.vy = 0; P.vx = 3.6; P.stumbleT = 0; P.bankT = 0; P.climbT = 0; P.prevS = 1.0;
+    cam.x = clamp(P.x - (VW/cam.s)*0.34, 0, WORLD_W);
+  }
+};
+</script>
+</body>
+</html>
