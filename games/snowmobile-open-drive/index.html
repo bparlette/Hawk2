@@ -225,6 +225,7 @@ const SLEDSPR = mkSprite(56, 30, (g) => {
   g.fillStyle = '#c93b3b';                                    // body
   g.beginPath(); g.moveTo(16, 6); g.lineTo(40, 8); g.lineTo(50, 12); g.lineTo(50, 18); g.lineTo(40, 22); g.lineTo(16, 24); g.closePath(); g.fill();
   g.fillStyle = '#e05252'; g.beginPath(); g.moveTo(20, 8); g.lineTo(38, 10); g.lineTo(44, 13); g.lineTo(24, 13); g.closePath(); g.fill();
+  g.fillStyle = 'rgba(20,10,40,0.20)'; g.fillRect(16, 15, 34, 9);   // STANDARD: shadow side of the body (lit side already highlighted above)
   g.fillStyle = '#8a2432'; g.fillRect(14, 10, 12, 10);        // seat
   g.fillStyle = 'rgba(190,225,255,0.9)';                      // windshield
   g.beginPath(); g.moveTo(38, 10); g.lineTo(45, 12); g.lineTo(45, 18); g.lineTo(38, 20); g.closePath(); g.fill();
@@ -565,13 +566,17 @@ function update(dt){
 
   // --- steering: heading chases the stick direction (vehicle stick) ---
   sled.angVel = 0;
-  if (inp.mag > 0.15 && !airborne){
+  // STANDARD (Dec 3): gptouch already deadzones (0.18) + rescales upstream, so the
+  // game layer must NOT stack a second 0.15 threshold on the rescaled mag (that
+  // inflated the effective deadzone to ~30% raw throw). Turn rate is now curved
+  // by throw: small deflection = fine steering, full throw = full capped rate.
+  if (inp.mag > 0.02 && !airborne){
     const desired = Math.atan2(inp.y, inp.x);
     const diff = wrapA(desired - sled.ang);
-    const turnRate = P.turn * clamp(1.12 - Math.abs(vf)*0.011, 0.5, 1);
+    const turnRate = P.turn * clamp(1.12 - Math.abs(vf)*0.011, 0.5, 1) * (0.30 + 0.70*Math.pow(inp.mag, 1.5));
     const step = clamp(diff, -turnRate*dt, turnRate*dt);
     sled.ang += step; sled.angVel = step / Math.max(dt, 0.001);
-  } else if (airborne && inp.mag > 0.15){
+  } else if (airborne && inp.mag > 0.02){
     const desired = Math.atan2(inp.y, inp.x);
     const diff = wrapA(desired - sled.ang);
     sled.ang += clamp(diff, -1.1*dt, 1.1*dt);                // you can twist a little in the air
@@ -598,7 +603,7 @@ function update(dt){
       vf = Math.abs(vf) <= dec ? 0 : vf - Math.sign(vf)*dec;
       if (vf > 5) spray(sled.x - nfx*1.2, sled.y - nfy*1.2, 2, 1.2, Math.atan2(-sled.vy, -sled.vx));
     } else {
-      const target = inp.mag * P.max * (sled.boostOn ? 1.42 : 1);
+      const target = Math.pow(inp.mag, 1.35) * P.max * (sled.boostOn ? 1.42 : 1);   // STANDARD: curved throttle — fine low-speed control
       if (vf < target) vf = Math.min(target, vf + P.accel * (sled.boostOn ? 1.8 : 1) * dt);
       else vf = Math.max(target, vf - P.coast*dt);
     }
