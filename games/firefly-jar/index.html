@@ -306,8 +306,18 @@ function update(dt) {
   }
   let tvx = 0, tvy = 0;
   if (!stunned) {
-    if (mLen > 0.12) player.face = Math.atan2(my, mx);
-    tvx = mx * 252; tvy = my * 252;
+    // input curve: fine control at small deflection, full speed at full throw
+    let cmx = mx, cmy = my;
+    if (mLen > 0.001) { const cm = Math.pow(Math.min(mLen, 1), 1.6) / mLen; cmx = mx * cm; cmy = my * cm; }
+    // capped turn toward the stick (no snap-spin): ~490 deg/s at full throw, gentler at partial throw
+    if (mLen > 0.12) {
+      let d = Math.atan2(my, mx) - player.face;
+      while (d > Math.PI) d -= Math.PI * 2;
+      while (d < -Math.PI) d += Math.PI * 2;
+      const maxTurn = 8.5 * (0.3 + 0.7 * Math.min(mLen, 1)) * dt;
+      player.face += Math.max(-maxTurn, Math.min(maxTurn, d));
+    }
+    tvx = cmx * 252; tvy = cmy * 252;
     if (player.dashT > 0) {
       player.dashT -= dt;
       tvx = Math.cos(player.dashA) * 640; tvy = Math.sin(player.dashA) * 640;
@@ -528,31 +538,43 @@ function drawPlayer(t) {
   const p = player;
   ctx.save();
   ctx.translate(p.x, p.y);
-  // shadow
-  ctx.beginPath(); ctx.ellipse(0, 13, 14, 4.5, 0, 0, 7);
+  // shadow (screen space, does not rotate)
+  ctx.beginPath(); ctx.ellipse(0, 10, 13.5, 4.5, 0, 0, 7);
   ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fill();
-  const bob = Math.sin(p.walk * 2) * 1.6;
-  ctx.translate(0, bob * 0.4);
-  // legs
-  ctx.strokeStyle = '#2c3550'; ctx.lineWidth = 4.6; ctx.lineCap = 'round';
-  const lp = Math.sin(p.walk * 2) * 5;
-  ctx.beginPath(); ctx.moveTo(-3, 4); ctx.lineTo(-3 + lp * 0.5, 12); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(3, 4); ctx.lineTo(3 - lp * 0.5, 12); ctx.stroke();
-  // body
-  ctx.beginPath();
-  ctx.roundRect(-8, -8, 16, 14, 6);
-  ctx.fillStyle = '#2e8f86'; ctx.fill();
-  // head
-  ctx.beginPath(); ctx.arc(0, -13, 7, 0, 7);
-  ctx.fillStyle = '#f2c79b'; ctx.fill();
-  // cap
-  ctx.beginPath(); ctx.arc(0, -15.5, 7, Math.PI, 0);
-  ctx.fillStyle = '#d64545'; ctx.fill();
-  ctx.fillRect(-1, -16.5, 11, 2.6);
-  // arm + jar in facing direction
-  const jx = Math.cos(p.face) * 13, jy = Math.sin(p.face) * 10 + 1;
+  // TRUE TOP-DOWN kid: drawn in the facing frame (forward = +x), symmetric
+  // about the heading axis, so rotation reads naturally at any heading.
+  ctx.rotate(p.face);
+  const bob = Math.sin(p.walk * 2) * 1.1;
+  const lp = Math.sin(p.walk * 2) * 3.6;
+  // feet stepping along the heading axis at the back sides
+  ctx.fillStyle = '#232a42';
+  for (const sd of [-1, 1]) {
+    ctx.beginPath(); ctx.ellipse(-6 + (sd < 0 ? lp : -lp), sd * 6, 4.4, 2.8, 0, 0, 7); ctx.fill();
+  }
+  // body: hoodie seen from above, gradient lit toward the front
+  const bg = ctx.createRadialGradient(4, 0, 2, 0, 0, 12);
+  bg.addColorStop(0, '#3fb3a9'); bg.addColorStop(0.6, '#2e8f86'); bg.addColorStop(1, '#1c5a54');
+  ctx.fillStyle = bg;
+  ctx.beginPath(); ctx.ellipse(0, bob * 0.3, 11.5, 10.5, 0, 0, 7); ctx.fill();
+  // free arm swinging at the back-left side
+  const sw = Math.sin(p.walk * 2) * 2.4;
+  ctx.strokeStyle = '#2e8f86'; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(1, -9); ctx.lineTo(-4 + sw * 0.5, -13); ctx.stroke();
+  ctx.fillStyle = '#f2c79b';
+  ctx.beginPath(); ctx.arc(-4.5 + sw * 0.5, -13.5, 2.4, 0, 7); ctx.fill();
+  // head from above: skin ring at the back rim, red cap dome, brim at the front
+  ctx.fillStyle = '#f2c79b';
+  ctx.beginPath(); ctx.arc(3, 0, 7.4, 0, 7); ctx.fill();
+  const cg = ctx.createRadialGradient(4.5, -1, 1, 3, 0, 7);
+  cg.addColorStop(0, '#ef6464'); cg.addColorStop(1, '#a82e2e');
+  ctx.fillStyle = cg;
+  ctx.beginPath(); ctx.arc(3, 0, 6.8, 0, 7); ctx.fill();
+  ctx.fillStyle = '#a82e2e';
+  ctx.beginPath(); ctx.ellipse(9.8, 0, 3, 4.4, 0, 0, 7); ctx.fill();
+  // arm + jar held out at the front-right
+  const jx = 14, jy = 4;
   ctx.strokeStyle = '#f2c79b'; ctx.lineWidth = 3.6;
-  ctx.beginPath(); ctx.moveTo(0, -3); ctx.lineTo(jx, jy); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(6, 5); ctx.lineTo(jx, jy); ctx.stroke();
   ctx.translate(jx, jy);
   if (p.jarOpen) {
     const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 46);
