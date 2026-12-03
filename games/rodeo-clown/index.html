@@ -530,6 +530,7 @@ function stepClown(inp, dt){
     else { clown.diveDx = clown.face; clown.diveDz = 0; }
     AU.noise(0.15, { type:'bandpass', f0:500, f1:200, gain:0.12 });
   }
+  const prevDiveT = clown.diveT;
   if (clown.diveT > 0){
     clown.diveT -= dt;
     const sp = 30 * (clown.diveT / 0.38) + 6;
@@ -537,12 +538,27 @@ function stepClown(inp, dt){
     clown.z += clown.diveDz * sp * 0.55 * dt;
     clown.moving = true;
     if (Math.random() < dt * 20) dust(clown.x, clown.z, 1, 0.7);
+    if (prevDiveT > 0 && clown.diveT <= 0) clown.diveRecT = 0.16;   // recovery squash (visual)
   } else {
+    // STANDARD-PASS controls: game-level deadzone (0.18) + smoothstep curve,
+    // velocity EASES toward the stick target (accel and glide) — was instant
+    // vx = inp * 19 with an instant stop and instant facing flip.
+    if (clown.diveRecT > 0) clown.diveRecT -= dt;
     const sp = 19;
-    clown.vx = inp.x * sp; clown.vz = inp.y * sp * 0.62;
+    const mag = Math.hypot(inp.x, inp.y);
+    let tvx = 0, tvz = 0;
+    if (mag > 0.18){
+      const cm = (mag - 0.18) / 0.82, curved = cm * cm * (3 - 2 * cm);
+      const sc = curved / mag;
+      tvx = inp.x * sc * sp; tvz = inp.y * sc * sp * 0.62;
+    }
+    const ease = 1 - Math.exp(-dt * 9);
+    clown.vx = lerp(clown.vx, tvx, ease); clown.vz = lerp(clown.vz, tvz, ease);
     clown.x += clown.vx * dt; clown.z += clown.vz * dt;
-    clown.moving = Math.hypot(inp.x, inp.y) > 0.15;
-    if (clown.moving){ clown.face = inp.x !== 0 ? Math.sign(inp.x) : clown.face; clown.run += dt * 12 * Math.max(Math.abs(inp.x), Math.abs(inp.y)); }
+    const spd = Math.hypot(clown.vx, clown.vz);
+    clown.moving = spd > 1.2;
+    if (Math.abs(clown.vx) > 2.5) clown.face = Math.sign(clown.vx);   // flip only at real speed
+    if (clown.moving) clown.run += dt * 12 * Math.min(1, spd / sp);
   }
   clown.x = clamp(clown.x, 2, 98); clown.z = clamp(clown.z, 2, 63);
 }
@@ -643,26 +659,36 @@ function drawBull(bl){
   const buck = bl.state === 'ride' ? Math.abs(Math.sin(G.time * 9)) * 3.4 : 0;
   const gallop = charging ? Math.sin(G.time * 34) * 1.6 : (bl.state === 'stalk' ? Math.sin(bl.walk * 2.2) * 0.9 : 0);
   const bodyH = 6.4 * s, bodyL = 16.5 * s, legL = 3.6 * s;
-  const bodyY = by - legL - bodyH + (telling ? 0.6 : 0) - buck;
+  // STANDARD-PASS: gallop bob — body rises/falls with the stride while charging
+  const gallopBob = charging ? -Math.abs(Math.sin(G.time * 17)) * 0.9 * s : 0;
+  const bodyY = by - legL - bodyH + (telling ? 0.6 : 0) - buck + gallopBob;
   const f = bl.face;
   shadow(bl.x, bl.z, 8.5 * s, buck * 2);
-  // legs
-  b.fillStyle = '#4a2c17';
-  const legSwing = charging || bl.state === 'stalk' ? gallop : 0;
-  for (const [lx, ph] of [[-6, 0], [-4.6, 2.4], [4.8, 3.1], [6.2, 0.8]]){
+  // STANDARD-PASS legs: real fore/aft swing while charging/stalking (were
+  // static columns that only bounced vertically); far-side legs darker.
+  const stride = charging ? Math.sin(G.time * 17) : (bl.state === 'stalk' ? Math.sin(bl.walk * 2.2) : 0);
+  for (const [lx, ph, far] of [[-6, 0, 1], [-4.6, 2.4, 0], [4.8, 3.1, 1], [6.2, 0.8, 0]]){
     let ox = lx * s * f, oy = 0;
     if (telling && lx > 4) { ox += Math.sin(bl.pawPh) * 1.8 * s * f; oy = Math.max(0, Math.sin(bl.pawPh)) * 1.2; }
-    else if (charging || bl.state === 'stalk') oy = Math.abs(Math.sin(G.time * (charging ? 34 : 10) + ph)) * -1.1;
-    R(bx + ox - 0.8, bodyY + bodyH + oy, 1.7, legL - oy, '#4a2c17');
+    else if (charging || bl.state === 'stalk'){
+      const sw = Math.sin((charging ? G.time * 17 : bl.walk * 2.2) + ph);
+      ox += sw * (charging ? 2.0 : 1.1) * s * f;
+      oy = -Math.abs(Math.cos((charging ? G.time * 17 : bl.walk * 2.2) + ph)) * 1.1;
+    }
+    R(bx + ox - 0.8, bodyY + bodyH + oy, 1.7, legL - oy, far ? '#3c2412' : '#4a2c17');
   }
   // tail
   const tw = Math.sin(G.time * 5 + bl.x) * 1.6;
   R(bx - f * (bodyL / 2) - f * 1, bodyY + 1, f * 1.1, 5.5 * s, '#4a2c17');
   C(bx - f * (bodyL / 2 + 1), bodyY + 5.5 * s + tw * 0.3, 1.2 * s, '#33200f');
-  // body
-  R(bx - bodyL / 2, bodyY, bodyL, bodyH, '#6b4226');
-  R(bx - bodyL / 2, bodyY + bodyH * 0.55, bodyL, bodyH * 0.45, '#5a3620');
-  C(bx + f * bodyL * 0.28, bodyY + 0.5, bodyH * 0.52, '#75502e');   // shoulder hump
+  // STANDARD-PASS body: vertical gradient (lit back → shadowed belly) + a
+  // charge lean — front end dips so the charge reads head-low, legs driving.
+  const bodyG = b.createLinearGradient(0, bodyY, 0, bodyY + bodyH);
+  bodyG.addColorStop(0, '#7d4c2a'); bodyG.addColorStop(0.55, '#6b4226'); bodyG.addColorStop(1, '#4e2f1a');
+  const dip = charging ? 0.7 * s : 0;
+  R(bx - bodyL / 2, bodyY + (f > 0 ? 0 : dip), bodyL / 2, bodyH, bodyG);
+  R(bx, bodyY + (f > 0 ? dip : 0), bodyL / 2, bodyH, bodyG);
+  C(bx + f * bodyL * 0.28, bodyY + 0.5 + dip, bodyH * 0.52, '#75502e');   // shoulder hump
   // head (drops when telling / charging)
   const hx = bx + f * (bodyL / 2 + 2.6 * s), hy = bodyY + (telling || charging ? 2.6 * s : 0.8 * s);
   R(hx - 2.6 * s, hy, 5.4 * s, 4.6 * s, '#5f3a20');
@@ -768,25 +794,43 @@ function drawClown(){
       C(-1.9 * s, -4.4 * s, 1.05 * s, '#ff8a3c'); C(1.9 * s, -4.4 * s, 1.05 * s, '#ff8a3c');
       b.restore();
     } else if (clown.diveT > 0){
-      // rolling dive: low ball of clown, spinning wig
-      const roll = (0.38 - clown.diveT) / 0.38 * 6.28;
-      C(bx, by - 2.6 * s, 2.9 * s, '#d84f4f');
-      C(bx + Math.cos(roll) * 2.2 * s, by - 2.6 * s + Math.sin(roll) * 2.2 * s, 1.15 * s, '#ff8a3c');
-      C(bx - Math.cos(roll) * 2.2 * s, by - 2.6 * s - Math.sin(roll) * 2.2 * s, 1.3 * s, '#fff2e0');
-      C(bx + Math.sin(roll * 1.3) * 2.4 * s, by - 1 * s, 0.9 * s, '#3c6ad8');
+      // rolling dive: STANDARD-PASS anticipation — the first fifth is a low
+      // crouch (squashed, leaning into the dive direction) before the roll.
+      const prog = (0.38 - clown.diveT) / 0.38, roll = prog * 6.28;
+      if (prog < 0.2){
+        const df = clown.diveDx >= 0 ? 1 : -1;
+        b.save(); b.translate(bx, by); b.scale(1.18, 0.78);
+        C(0, -2.2 * s, 2.9 * s, '#d84f4f'); C(df * 1.8 * s, -3.4 * s, 1.3 * s, '#fff2e0'); C(df * 2.6 * s, -3.2 * s, 0.6 * s, '#e03c2e');
+        b.restore();
+      } else {
+        C(bx, by - 2.6 * s, 2.9 * s, '#d84f4f');
+        C(bx + Math.cos(roll) * 2.2 * s, by - 2.6 * s + Math.sin(roll) * 2.2 * s, 1.15 * s, '#ff8a3c');
+        C(bx - Math.cos(roll) * 2.2 * s, by - 2.6 * s - Math.sin(roll) * 2.2 * s, 1.3 * s, '#fff2e0');
+        C(bx + Math.sin(roll * 1.3) * 2.4 * s, by - 1 * s, 0.9 * s, '#3c6ad8');
+      }
     } else {
       const running = clown.moving, taunting = clown.tauntT > 0;
       const rp = clown.run;
       const bobY = taunting ? -Math.abs(Math.sin(G.time * 10)) * 1.1 : (running ? -Math.abs(Math.sin(rp)) * 0.8 : Math.sin(G.time * 2.4) * 0.3);
       const gy = by + bobY;
-      // baggy pants + big shoes
-      const l1 = running ? Math.sin(rp) * 2.4 * s : 0, l2 = running ? Math.sin(rp + 3.14) * 2.4 * s : 0;
-      R(bx - 1.5 * s + l1 * 0.45, gy - 5 * s, 2.2 * s, 5 * s, '#3c6ad8');
-      R(bx + 0.2 * s + l2 * 0.45, gy - 5 * s, 2.2 * s, 5 * s, '#335fc0');
-      R(bx - 1.9 * s + l1, gy - 1.1 * s, 3 * s, 1.15 * s, '#d83c3c');
-      R(bx + 0.1 * s + l2, gy - 1.1 * s, 3 * s, 1.15 * s, '#d83c3c');
-      // striped torso
-      R(bx - 1.6 * s, gy - 9.8 * s, 3.4 * s, 5 * s, '#e03c2e');
+      // STANDARD-PASS: dive recovery squash for a beat after the roll ends
+      const recK = clown.diveRecT > 0 ? Math.sin((clown.diveRecT / 0.16) * Math.PI) : 0;
+      // STANDARD-PASS legs: swinging two-shade legs pivoting at the hip with
+      // the shoe carried at the swing angle (were vertical columns that slid)
+      const legSwing = (ph, col, shoeCol) => {
+        const a = running ? Math.sin(ph) * 0.34 : 0;
+        const hx = bx + (ph === rp ? -0.8 : 0.6) * s, hy = gy - 4.6 * s;
+        const fx2 = hx + Math.sin(a) * 4.6 * s, fy2 = hy + Math.cos(a) * 4.6 * s;
+        b.strokeStyle = col; b.lineWidth = 2.1 * s; b.lineCap = 'round';
+        b.beginPath(); b.moveTo(hx, hy); b.lineTo(fx2, fy2); b.stroke();
+        R(fx2 - 0.3 * s, fy2 - 0.5 * s, 2.3 * s, 1.15 * s, shoeCol);
+      };
+      legSwing(rp + 3.14, '#335fc0', '#b92e2e');
+      legSwing(rp, '#3c6ad8', '#d83c3c');
+      // striped torso — gradient wash so the red isn't a flat block
+      const torG = b.createLinearGradient(0, gy - 9.8 * s, 0, gy - 4.8 * s);
+      torG.addColorStop(0, '#ef5040'); torG.addColorStop(1, '#c22e24');
+      R(bx - 1.6 * s, gy - 9.8 * s, 3.4 * s, 5 * s - recK * 1.2 * s, torG);
       R(bx - 1.6 * s, gy - 8.6 * s, 3.4 * s, 1.1 * s, '#fff2e0');
       R(bx - 1.6 * s, gy - 6.6 * s, 3.4 * s, 1.1 * s, '#fff2e0');
       // arms
