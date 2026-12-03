@@ -1,0 +1,616 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Crane Claw — you ARE the claw</title>
+<style>
+  *{touch-action:none !important;}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#1b1035;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;
+    text-shadow:0 2px 0 rgba(20,8,50,.6),0 0 12px rgba(120,60,220,.55);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;
+    display:flex;justify-content:space-between;align-items:flex-start;gap:6px;}
+  .chip{background:rgba(30,16,70,.62);border:2px solid rgba(255,255,255,.35);border-radius:14px;
+    padding:5px 10px;font-weight:800;font-size:16px;letter-spacing:.3px;backdrop-filter:blur(2px);white-space:nowrap;}
+  .chip small{display:block;font-size:9px;font-weight:700;opacity:.85;letter-spacing:1.2px;}
+  #toast{top:19%;left:50%;transform:translateX(-50%);font-size:27px;font-weight:900;
+    text-align:center;opacity:0;white-space:nowrap;transition:opacity .18s;}
+  #hint{bottom:calc(10px + env(safe-area-inset-bottom));left:10px;font-size:12px;font-weight:700;opacity:.85;}
+  .overlay{position:fixed;inset:0;z-index:1400;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:rgba(16,8,40,.72);color:#fff;text-align:center;padding:24px;box-sizing:border-box;}
+  .overlay h1{font-size:44px;margin:0 0 6px;letter-spacing:1px;
+    text-shadow:0 3px 0 #6d28d9,0 0 26px rgba(167,139,250,.8);}
+  .overlay p{font-size:16px;line-height:1.45;max-width:340px;margin:6px 0;font-weight:600;}
+  .bigbtn{margin-top:18px;padding:16px 38px;border-radius:999px;border:3px solid #ffd98a;cursor:pointer;
+    background:linear-gradient(180deg,#7c3aed,#5b21b6);color:#fff;font-size:21px;font-weight:900;letter-spacing:.6px;
+    box-shadow:0 6px 22px rgba(124,58,237,.55);font-family:inherit;}
+  .bigbtn:active{transform:scale(.96);}
+  #endCard{display:none;}
+  #endStats{font-size:18px;line-height:1.7;font-weight:700;}
+  #endGrade{font-size:64px;font-weight:900;color:#ffd94d;text-shadow:0 3px 0 #b45309,0 0 30px rgba(255,217,77,.7);}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div class="hud" id="hudTop">
+  <div class="chip"><small>SCORE</small><span id="hudScore">0</span></div>
+  <div class="chip"><small>DROPS LEFT</small><span id="hudDrops">10</span></div>
+  <div class="chip" style="text-align:right"><small>CLAW POWER</small><span id="hudPower">▰▰▱▱▱▱</span></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="hint">stick: move claw &nbsp;·&nbsp; A: drop / let go &nbsp;·&nbsp; B: nudge the pile</div>
+
+<div class="overlay" id="titleCard">
+  <h1>🦞 CRANE CLAW</h1>
+  <p>You ARE the claw. 10 drops. Line up over a prize, hit <b>A</b> to drop —
+     the grip is honest: centered and snug holds, sloppy slips.</p>
+  <p>Carry your prize <i>gently</i> to the glowing chute, top-left.
+     Thrashing shakes a weak grip loose. Every prize you bank makes the claw stronger.</p>
+  <p>The <b style="color:#ffd94d">golden duck</b> is buried in the pile. It's heavy. Dig it out.</p>
+  <button class="bigbtn" id="startBtn">INSERT TOKEN</button>
+</div>
+
+<div class="overlay" id="endCard">
+  <div style="font-size:20px;font-weight:800;letter-spacing:2px;">TOKENS GONE</div>
+  <div id="endGrade">S</div>
+  <div id="endStats"></div>
+  <button class="bigbtn" id="againBtn">PLAY AGAIN</button>
+</div>
+
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ---------- guards: no double-tap zoom / gestures ----------
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
+document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+
+// ---------- canvas ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+function resize(){
+  DPR = Math.min(3, window.devicePixelRatio || 1);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  layout();
+}
+addEventListener('resize', resize);
+
+// ---------- layout ----------
+const PIT = { x: 14, y: 92, w: 0, h: 0 };
+const CHUTE = { x: 0, y: 0, w: 96, h: 96 };
+function layout(){
+  PIT.w = W - 28; PIT.h = H - PIT.y - 14;
+  CHUTE.x = PIT.x + 8; CHUTE.y = PIT.y + 8;
+}
+const pitR = () => PIT.x + PIT.w, pitB = () => PIT.y + PIT.h;
+const inChute = (x, y, pad=0) => x > CHUTE.x - pad && x < CHUTE.x + CHUTE.w + pad &&
+                                 y > CHUTE.y - pad && y < CHUTE.y + CHUTE.h + pad;
+
+// ---------- audio (all synthesized, in-file) ----------
+const AU = { ctx: null, master: null,
+  init(){ if (this.ctx) return;
+    try { this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.master = this.ctx.createGain(); this.master.gain.value = 0.5;
+      this.master.connect(this.ctx.destination); } catch(e) {}
+    // servo hum: a quiet oscillator whose gain/freq track carriage speed
+    if (this.ctx) {
+      this.servo = this.ctx.createOscillator(); this.servoGain = this.ctx.createGain();
+      this.servo.type = 'sawtooth'; this.servo.frequency.value = 55; this.servoGain.gain.value = 0;
+      const f = this.ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 300;
+      this.servo.connect(f); f.connect(this.servoGain); this.servoGain.connect(this.master);
+      this.servo.start();
+    }
+  },
+  resume(){ if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); }
+};
+function tone(freq, t0, dur, type, vol, slideTo){
+  if (!AU.ctx) return; const c = AU.ctx, t = c.currentTime + t0;
+  const o = c.createOscillator(), g = c.createGain();
+  o.type = type || 'sine'; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t + dur);
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol || 0.15, t + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(AU.master); o.start(t); o.stop(t + dur + 0.05);
+}
+function noiseBurst(t0, dur, vol, freq){
+  if (!AU.ctx) return; const c = AU.ctx, t = c.currentTime + t0;
+  const len = Math.max(1, (dur * c.sampleRate) | 0);
+  const buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = c.createBufferSource(); src.buffer = buf;
+  const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq || 2400; f.Q.value = 1.2;
+  const g = c.createGain(); g.gain.value = vol || 0.12;
+  src.connect(f); f.connect(g); g.connect(AU.master); src.start(t);
+}
+const sndClink  = () => noiseBurst(0, 0.05, 0.05 + Math.random() * 0.05, 2000 + Math.random() * 1800);
+const sndWinch  = () => tone(220, 0, 0.5, 'triangle', 0.10, 130);
+const sndCreak  = grip => { // pitch tells the truth: high & tight = good grip
+  const f = 130 + grip * 260;
+  tone(f, 0, 0.28, 'sawtooth', 0.07, f * 0.82); tone(f * 1.5, 0.05, 0.2, 'sawtooth', 0.04, f * 1.2);
+};
+const sndSlip   = () => { tone(500, 0, 0.16, 'square', 0.08, 1150); noiseBurst(0.02, 0.08, 0.06, 900); };
+const sndDuck   = () => { tone(880, 0, 0.09, 'square', 0.10, 660); tone(880, 0.13, 0.12, 'square', 0.10, 590); };
+const sndJingle = () => { [659.25, 783.99, 987.77, 1318.5, 1567.98].forEach((f, i) => tone(f, i * 0.07, 0.5, 'triangle', 0.14)); };
+const sndThud   = () => tone(120, 0, 0.14, 'sine', 0.14, 55);
+const sndNudge  = () => { noiseBurst(0, 0.12, 0.14, 300); tone(90, 0, 0.16, 'sine', 0.16, 50); };
+
+// ---------- input: gptouch (defs [{b},{a}] -> A physically LEFT of B) + keyboard ----------
+const tc = new TouchController({ buttons: [ { id: 'b', label: 'B' }, { id: 'a', label: 'A' } ], zIndex: 1100 });
+const keys = {};
+let keyA = false, keyB = false; // edge latches for keyboard
+addEventListener('keydown', e => {
+  AU.init(); AU.resume();
+  const k = e.key.toLowerCase();
+  if (['arrowup','arrowdown','arrowleft','arrowright',' '].includes(k)) e.preventDefault();
+  if ((k === ' ' || k === 'j' || k === 'z') && !keys[k]) keyA = true;
+  if ((k === 'k' || k === 'x') && !keys[k]) keyB = true;
+  keys[k] = true;
+});
+addEventListener('keyup', e => { keys[e.key.toLowerCase()] = false; });
+addEventListener('pointerdown', () => { AU.init(); AU.resume(); }, { passive: true });
+function readInput(){
+  let x = 0, y = 0, aP = false, bP = false;
+  const ti = tc.getInput();
+  if (ti) { x += ti.x; y += ti.y; aP = ti.aPressed; bP = ti.bPressed; }
+  if (keys['arrowleft']) x -= 1; if (keys['arrowright']) x += 1;
+  if (keys['arrowup']) y -= 1; if (keys['arrowdown']) y += 1;
+  if (keyA) { aP = true; keyA = false; }
+  if (keyB) { bP = true; keyB = false; }
+  const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; }
+  return { x, y, mag: Math.min(1, Math.hypot(x, y)), aP, bP };
+}
+
+// ---------- prizes & physics ----------
+const RND = (a, b) => a + Math.random() * (b - a);
+const PLUSH_COLORS = ['#ef6aa5','#f59e0b','#38bdf8','#a3e635','#c084fc','#fb7185','#34d399','#facc15','#f97316'];
+let prizes = [];
+function makePrize(type, x, y){
+  let r, value, weight, color;
+  if (type === 'duck')        { r = 24; value = 500; weight = 11;  color = '#ffd94d'; }
+  else if (type === 'big')    { r = RND(33, 36); value = 150; weight = 9; color = PLUSH_COLORS[(Math.random() * PLUSH_COLORS.length) | 0]; }
+  else if (type === 'capsule'){ r = RND(14, 17); value = 30;  weight = 2.5; color = PLUSH_COLORS[(Math.random() * PLUSH_COLORS.length) | 0]; }
+  else                        { r = RND(19, 30); value = 50 + Math.round(r); weight = 3.2 + r / 5.5; color = PLUSH_COLORS[(Math.random() * PLUSH_COLORS.length) | 0]; }
+  return { type, x, y, vx: 0, vy: 0, r, value, weight, color,
+           mass: r * r / 100, held: false, gone: false, seed: Math.random() * 10, clinkCd: 0 };
+}
+function buildPile(){
+  prizes = [];
+  // the golden duck goes in first, low in the pit — then we bury it
+  const duck = makePrize('duck', W / 2 + RND(-20, 20), pitB() - 60);
+  prizes.push(duck);
+  for (let i = 0; i < 6; i++)
+    prizes.push(makePrize('plush', duck.x + RND(-55, 55), duck.y - RND(10, 90)));
+  for (let i = 0; i < 20; i++)
+    prizes.push(makePrize(Math.random() < 0.14 ? 'big' : 'plush', PIT.x + RND(30, PIT.w - 30), PIT.y + RND(50, PIT.h * 0.55)));
+  for (let i = 0; i < 8; i++)
+    prizes.push(makePrize('capsule', PIT.x + RND(30, PIT.w - 30), PIT.y + RND(40, PIT.h * 0.4)));
+  for (let i = 0; i < 3; i++)
+    prizes.push(makePrize('big', PIT.x + RND(50, PIT.w - 50), PIT.y + RND(60, PIT.h * 0.4)));
+}
+function physStep(dt){
+  const G = 900;
+  for (const p of prizes){
+    if (p.gone || p.held) continue;
+    p.vy += G * dt;
+    p.vx *= 0.995; p.vy *= 0.999;
+    p.x += p.vx * dt; p.y += p.vy * dt;
+    if (p.x < PIT.x + p.r) { p.x = PIT.x + p.r; p.vx = Math.abs(p.vx) * 0.25; }
+    if (p.x > pitR() - p.r) { p.x = pitR() - p.r; p.vx = -Math.abs(p.vx) * 0.25; }
+    if (p.y < PIT.y + p.r) { p.y = PIT.y + p.r; p.vy = Math.abs(p.vy) * 0.25; }
+    if (p.y > pitB() - p.r) { p.y = pitB() - p.r; p.vy = -Math.abs(p.vy) * 0.2; p.vx *= 0.86; }
+    if (p.clinkCd > 0) p.clinkCd -= dt;
+  }
+  // circle vs circle, two relaxation passes
+  for (let pass = 0; pass < 2; pass++){
+    for (let i = 0; i < prizes.length; i++){
+      const a = prizes[i]; if (a.gone || a.held) continue;
+      for (let j = i + 1; j < prizes.length; j++){
+        const b = prizes[j]; if (b.gone || b.held) continue;
+        const dx = b.x - a.x, dy = b.y - a.y, rr = a.r + b.r;
+        const d2 = dx * dx + dy * dy;
+        if (d2 >= rr * rr || d2 < 0.01) continue;
+        const d = Math.sqrt(d2), overlap = rr - d, nx = dx / d, ny = dy / d;
+        const ima = 1 / a.mass, imb = 1 / b.mass, im = ima + imb;
+        a.x -= nx * overlap * (ima / im); a.y -= ny * overlap * (ima / im);
+        b.x += nx * overlap * (imb / im); b.y += ny * overlap * (imb / im);
+        const rvx = b.vx - a.vx, rvy = b.vy - a.vy, vn = rvx * nx + rvy * ny;
+        if (vn < 0){
+          const imp = -vn * 0.35;
+          a.vx -= nx * imp * (ima / im) * 2; a.vy -= ny * imp * (ima / im) * 2;
+          b.vx += nx * imp * (imb / im) * 2; b.vy += ny * imp * (imb / im) * 2;
+          if (vn < -90 && a.clinkCd <= 0 && b.clinkCd <= 0){ sndClink(); a.clinkCd = b.clinkCd = 0.15; }
+        }
+        // contact friction so the pile settles instead of jittering forever
+        a.vx *= 0.94; a.vy *= 0.94; b.vx *= 0.94; b.vy *= 0.94;
+      }
+    }
+  }
+  // final wall clamp after relaxation
+  for (const p of prizes){
+    if (p.gone || p.held) continue;
+    p.x = Math.max(PIT.x + p.r, Math.min(pitR() - p.r, p.x));
+    p.y = Math.max(PIT.y + p.r, Math.min(pitB() - p.r, p.y));
+    if (Math.hypot(p.vx, p.vy) < 6) { p.vx *= 0.8; p.vy *= 0.8; }
+  }
+}
+
+// ---------- game state ----------
+const G = {
+  mode: 'title',            // title | play | over
+  score: 0, drops: 10, power: 0, won: 0, slips: 0,
+  best: null,               // {name, value}
+  nudgeCd: 0,
+};
+const CLAW_R = 40, MAX_SPEED = 300;
+const claw = {
+  x: 0, y: 0, vx: 0, vy: 0, pvx: 0, pvy: 0,
+  state: 'aim',             // aim | descend | close | rise | carry
+  t: 0, holding: null, grip: 0, strain: 0, sway: 0,
+};
+const clawStrength = () => 6 + G.power * 1.3;
+const toastEl = document.getElementById('toast');
+let toastTimer = 0;
+function toast(text, ms){
+  toastEl.textContent = text; toastEl.style.opacity = 1;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.style.opacity = 0, ms || 1500);
+}
+const PRIZE_NAME = { plush: 'PLUSH', big: 'BIG PLUSH', capsule: 'CAPSULE', duck: 'THE GOLDEN DUCK' };
+
+function startDrop(){
+  if (claw.state !== 'aim' || G.drops <= 0) return;
+  G.drops--; updateHUD();
+  claw.state = 'descend'; claw.t = 0;
+  sndWinch();
+}
+function resolveGrab(){
+  // candidates the claw actually landed on
+  let best = null, bestGrip = -1;
+  for (const p of prizes){
+    if (p.gone || p.held) continue;
+    const d = Math.hypot(p.x - claw.x, p.y - claw.y);
+    if (d > CLAW_R + p.r * 0.55) continue;
+    // --- the honest grip model ---
+    const centerQ = 1 - Math.min(1, d / (CLAW_R + p.r));            // dead-center is everything
+    const sizeQ = 1 - Math.min(1, Math.abs(p.r - 25) / 30);         // claw likes a snug mid-size prize
+    const weightQ = clawStrength() / (clawStrength() + p.weight);  // heavy needs power
+    let neighbours = 0;
+    for (const q of prizes){
+      if (q === p || q.gone || q.held) continue;
+      if (Math.hypot(q.x - p.x, q.y - p.y) < p.r + q.r + 8) neighbours++;
+    }
+    const crowdQ = Math.max(0.55, 1 - 0.07 * neighbours);           // buried prizes are hard to grip
+    const grip = Math.min(1, (0.52 * centerQ + 0.18 * sizeQ + 0.30 * weightQ)) * crowdQ;
+    if (grip > bestGrip) { bestGrip = grip; best = p; }
+  }
+  // the claw shoves the pile a little as it lands — digging is real
+  for (const p of prizes){
+    if (p.gone || p.held) continue;
+    const d = Math.hypot(p.x - claw.x, p.y - claw.y);
+    if (d < CLAW_R + p.r && d > 1){
+      const push = (CLAW_R + p.r - d) * 0.35;
+      p.vx += (p.x - claw.x) / d * push * 3; p.vy += (p.y - claw.y) / d * push * 3 - 14;
+    }
+  }
+  if (!best) { claw.holding = null; claw.grip = 0; return; }
+  claw.grip = bestGrip;
+  sndCreak(bestGrip);
+  const holdChance = Math.max(0.04, Math.min(0.97, (bestGrip - 0.24) / 0.5));
+  if (Math.random() < holdChance){
+    claw.holding = best; best.held = true; claw.strain = 0;
+  } else {
+    // squirts out as the claw rises — the claw machine truth
+    best.vx = RND(-70, 70) + (best.x - claw.x) * 2.2; best.vy = RND(-30, 10);
+    G.slips++; sndSlip();
+    if (best.type === 'duck') sndDuck();
+    toast('IT SLIPPED OUT! 😖', 1300);
+    claw.holding = null;
+  }
+}
+function releasePrize(scored){
+  const p = claw.holding; if (!p) return;
+  claw.holding = null; p.held = false;
+  if (scored){
+    p.gone = true;
+    G.score += p.value; G.won++;
+    if (!G.best || p.value > G.best.value) G.best = { name: PRIZE_NAME[p.type], value: p.value };
+    if (G.power < 5) { G.power++; toast('GOT IT! +' + p.value + ' · CLAW POWER UP 💪', 1700); }
+    else toast('GOT IT! +' + p.value, 1500);
+    sndJingle(); if (p.type === 'duck') sndDuck();
+  } else {
+    p.vx = claw.vx * 0.35; p.vy = claw.vy * 0.35 + 30;
+  }
+  updateHUD();
+}
+function slipCarry(){
+  const p = claw.holding; if (!p) return;
+  claw.holding = null; p.held = false;
+  p.vx = claw.vx * 0.45; p.vy = claw.vy * 0.45 + 60;
+  G.slips++; sndSlip(); if (p.type === 'duck') sndDuck();
+  toast('IT SLIPPED! 😱', 1300);
+}
+function doNudge(){
+  if (G.nudgeCd > 0 || claw.state !== 'aim') return;
+  G.nudgeCd = 5; sndNudge();
+  for (const p of prizes){
+    if (p.gone || p.held) continue;
+    const d = Math.hypot(p.x - claw.x, p.y - claw.y);
+    if (d < 150){
+      const a = Math.atan2(p.y - claw.y, p.x - claw.x) + RND(-0.5, 0.5);
+      const f = (150 - d) * RND(0.7, 1.4);
+      p.vx += Math.cos(a) * f; p.vy += Math.sin(a) * f - 26;
+    }
+  }
+}
+function endGame(){
+  G.mode = 'over';
+  const s = G.score;
+  const grade = s >= 1400 ? 'S' : s >= 1000 ? 'A' : s >= 650 ? 'B' : s >= 350 ? 'C' : 'D';
+  document.getElementById('endGrade').textContent = grade;
+  document.getElementById('endStats').innerHTML =
+    'SCORE ' + s + '<br>PRIZES WON ' + G.won + '<br>BEST PRIZE ' +
+    (G.best ? G.best.name + ' (+' + G.best.value + ')' : '— none, brutal —') +
+    '<br>SLIPS ' + G.slips + ' (honest ones)';
+  document.getElementById('endCard').style.display = 'flex';
+}
+function reset(){
+  G.score = 0; G.drops = 10; G.power = 0; G.won = 0; G.slips = 0; G.best = null; G.nudgeCd = 0;
+  claw.state = 'aim'; claw.holding = null; claw.strain = 0;
+  claw.x = W / 2; claw.y = PIT.y + PIT.h * 0.42;
+  buildPile(); updateHUD();
+}
+function updateHUD(){
+  document.getElementById('hudScore').textContent = G.score;
+  document.getElementById('hudDrops').textContent = G.drops;
+  let pips = '';
+  for (let i = 0; i < 6; i++) pips += i <= G.power ? '▰' : '▱';
+  document.getElementById('hudPower').textContent = pips;
+}
+document.getElementById('startBtn').addEventListener('click', () => {
+  AU.init(); AU.resume();
+  document.getElementById('titleCard').style.display = 'none';
+  G.mode = 'play'; toast('10 DROPS. MAKE THEM COUNT.', 1700);
+});
+document.getElementById('againBtn').addEventListener('click', () => {
+  AU.init(); AU.resume();
+  document.getElementById('endCard').style.display = 'none';
+  reset(); G.mode = 'play';
+});
+
+// ---------- update ----------
+let lastInput = { x: 0, y: 0, mag: 0, aP: false, bP: false };
+function update(dt){
+  const inp = G.mode === 'play' ? readInput() : { x: 0, y: 0, mag: 0, aP: false, bP: false };
+  lastInput = inp;
+  if (G.nudgeCd > 0) G.nudgeCd -= dt;
+
+  // carriage movement (locked while the claw cycles)
+  claw.pvx = claw.vx; claw.pvy = claw.vy;
+  if (claw.state === 'aim' || claw.state === 'carry'){
+    // stick vector already carries magnitude; scale to carriage speed
+    claw.vx = inp.x * MAX_SPEED; claw.vy = inp.y * MAX_SPEED;
+    claw.x += claw.vx * dt; claw.y += claw.vy * dt;
+    claw.x = Math.max(PIT.x + 22, Math.min(pitR() - 22, claw.x));
+    claw.y = Math.max(PIT.y + 22, Math.min(pitB() - 22, claw.y));
+  } else { claw.vx = 0; claw.vy = 0; }
+
+  // servo hum follows carriage speed
+  if (AU.ctx && AU.servoGain){
+    const sp = Math.hypot(claw.vx, claw.vy);
+    AU.servoGain.gain.value = Math.min(0.05, sp / MAX_SPEED * 0.05);
+    AU.servo.frequency.value = 50 + sp / MAX_SPEED * 70;
+  }
+
+  if (inp.aP){
+    if (claw.state === 'aim') startDrop();
+    else if (claw.state === 'carry'){
+      const p = claw.holding;
+      releasePrize(p && inChute(p.x, p.y, p.r * 0.25));
+      claw.state = 'aim';
+    }
+  }
+  if (inp.bP) doNudge();
+
+  // claw state machine
+  claw.t += dt;
+  if (claw.state === 'descend' && claw.t >= 0.55){ claw.state = 'close'; claw.t = 0; sndThud(); }
+  else if (claw.state === 'close' && claw.t >= 0.45){ resolveGrab(); claw.state = 'rise'; claw.t = 0; sndWinch(); }
+  else if (claw.state === 'rise' && claw.t >= 0.55){
+    claw.t = 0;
+    if (claw.holding) { claw.state = 'carry'; toast('GOT A GRIP… carry it GENTLY', 1200); }
+    else {
+      claw.state = 'aim';
+      if (G.mode === 'play' && G.drops <= 0) endGame();
+    }
+  }
+
+  // carrying: strain from speed + jerk; weak grips shake loose
+  if (claw.state === 'carry' && claw.holding){
+    const sp = Math.hypot(claw.vx, claw.vy), spN = sp / MAX_SPEED;
+    const acc = Math.hypot(claw.vx - claw.pvx, claw.vy - claw.pvy) / Math.max(dt, 1e-4);
+    if (spN > 0.35) claw.strain += Math.pow(spN - 0.35, 2) * 2.4 * dt;
+    if (acc > 800) claw.strain += (acc - 800) * 0.00045 * dt * 60;
+    if (spN < 0.3) claw.strain = Math.max(0, claw.strain - 0.3 * dt);
+    claw.sway += dt * (2 + spN * 6);
+    if (claw.strain > claw.grip * 1.05 + 0.08) { slipCarry(); claw.state = 'aim'; }
+  }
+
+  // held prize rides under the claw, lagging & swinging
+  if (claw.holding){
+    const p = claw.holding;
+    const lag = 0.055, swing = Math.sin(claw.sway) * Math.min(14, Math.hypot(claw.vx, claw.vy) * 0.05);
+    p.x += ((claw.x + swing) - p.x) * Math.min(1, dt / lag);
+    p.y += ((claw.y + 16) - p.y) * Math.min(1, dt / lag);
+    p.vx = claw.vx; p.vy = claw.vy;
+  }
+
+  // physics (sub-stepped for a stable pile)
+  const sub = 2, sdt = Math.min(dt, 1 / 30) / sub;
+  for (let i = 0; i < sub; i++) physStep(sdt);
+
+  // tokens spent and the claw is back at rest -> the show is over
+  if (G.mode === 'play' && G.drops <= 0 && claw.state === 'aim' && !claw.holding) endGame();
+}
+
+// ---------- render ----------
+function drawPrize(p, t){
+  const wob = Math.sin(t * 2 + p.seed) * 0.02;
+  ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(wob);
+  // soft shadow
+  ctx.fillStyle = 'rgba(10,4,30,.30)';
+  ctx.beginPath(); ctx.ellipse(2, p.r * 0.55, p.r * 0.95, p.r * 0.5, 0, 0, Math.PI * 2); ctx.fill();
+  if (p.type === 'capsule'){
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(0, 0, p.r, Math.PI * 0.5, Math.PI * 1.5); ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath(); ctx.arc(0, 0, p.r, -Math.PI * 0.5, Math.PI * 0.5); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,.65)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(0, 0, p.r - 1, 0, Math.PI * 2); ctx.stroke();
+  } else {
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(0, 0, p.r, 0, Math.PI * 2); ctx.fill();
+    // plush ears
+    ctx.beginPath(); ctx.arc(-p.r * 0.55, -p.r * 0.62, p.r * 0.34, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(p.r * 0.55, -p.r * 0.62, p.r * 0.34, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.35)';
+    ctx.beginPath(); ctx.arc(-p.r * 0.3, -p.r * 0.35, p.r * 0.38, 0, Math.PI * 2); ctx.fill();
+    // face
+    ctx.fillStyle = '#1f2430';
+    ctx.beginPath(); ctx.arc(-p.r * 0.32, -p.r * 0.05, p.r * 0.09, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(p.r * 0.32, -p.r * 0.05, p.r * 0.09, 0, Math.PI * 2); ctx.fill();
+    if (p.type === 'duck'){
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath(); ctx.ellipse(0, p.r * 0.28, p.r * 0.34, p.r * 0.18, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#b45309'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, 0, p.r - 1, 0, Math.PI * 2); ctx.stroke();
+    } else {
+      ctx.fillStyle = '#1f2430';
+      ctx.beginPath(); ctx.ellipse(0, p.r * 0.22, p.r * 0.13, p.r * 0.09, 0, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+  ctx.restore();
+}
+function drawClaw(t){
+  // depth: 0 = hovering high, 1 = down in the pile
+  let depth = 0, open = 1;
+  if (claw.state === 'descend') { depth = claw.t / 0.55; open = 1; }
+  else if (claw.state === 'close') { depth = 1; open = 1 - claw.t / 0.45; }
+  else if (claw.state === 'rise') { depth = 1 - claw.t / 0.55; open = claw.holding ? 0 : claw.t / 0.55; }
+  else if (claw.state === 'carry') { depth = 0; open = 0; }
+  const scale = 0.78 + depth * 0.42;
+  const R = CLAW_R * scale;
+  // cables up to the top rail
+  ctx.strokeStyle = 'rgba(200,200,220,.5)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(claw.x - 14, claw.y - R * 0.4); ctx.lineTo(claw.x - 14, PIT.y - 30); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(claw.x + 14, claw.y - R * 0.4); ctx.lineTo(claw.x + 14, PIT.y - 30); ctx.stroke();
+  // shadow on the pile (shrinks & darkens as the claw lands)
+  ctx.fillStyle = 'rgba(8,2,24,' + (0.18 + depth * 0.25) + ')';
+  ctx.beginPath(); ctx.ellipse(claw.x, claw.y + 10 - depth * 6, R * 1.05, R * 0.6, 0, 0, Math.PI * 2); ctx.fill();
+  // strain warning: the claw shakes when the grip is about to go
+  let jx = 0, jy = 0;
+  if (claw.state === 'carry' && claw.holding && claw.strain > claw.grip * 0.6){
+    jx = RND(-2.4, 2.4); jy = RND(-2.4, 2.4);
+  }
+  ctx.save(); ctx.translate(claw.x + jx, claw.y + jy);
+  // three prongs
+  ctx.strokeStyle = '#d7dce6'; ctx.lineWidth = 6 * scale + 2; ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++){
+    const a = -Math.PI / 2 + i * (Math.PI * 2 / 3) + 0.5;
+    const spread = R * (0.55 + open * 0.5);
+    const x1 = Math.cos(a) * R * 0.3, y1 = Math.sin(a) * R * 0.3;
+    const x2 = Math.cos(a) * spread, y2 = Math.sin(a) * spread + R * 0.25;
+    const x3 = Math.cos(a) * spread * (1 - (1 - open) * 0.45), y3 = y2 + R * (0.42 - (1 - open) * 0.1);
+    ctx.beginPath(); ctx.moveTo(x1, y1); ctx.quadraticCurveTo(x2, y2, x3, y3); ctx.stroke();
+  }
+  // hub
+  const grad = ctx.createRadialGradient(-4, -6, 2, 0, 0, R * 0.5);
+  grad.addColorStop(0, '#f4f6fb'); grad.addColorStop(1, '#8b93a7');
+  ctx.fillStyle = grad;
+  ctx.beginPath(); ctx.arc(0, 0, R * 0.42, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#5b21b6';
+  ctx.beginPath(); ctx.arc(0, 0, R * 0.16, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  // aim ring on the pile while aiming
+  if (claw.state === 'aim'){
+    ctx.strokeStyle = 'rgba(255,217,77,.75)'; ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath(); ctx.arc(claw.x, claw.y, CLAW_R, 0, Math.PI * 2); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+function render(now){
+  const t = now / 1000;
+  // cabinet backdrop
+  const bg = ctx.createLinearGradient(0, 0, 0, H);
+  bg.addColorStop(0, '#2a1650'); bg.addColorStop(1, '#170b31');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  // top rail
+  ctx.fillStyle = '#3b2470'; ctx.fillRect(0, PIT.y - 34, W, 20);
+  ctx.fillStyle = '#55348f'; ctx.fillRect(0, PIT.y - 34, W, 4);
+  // pit floor
+  ctx.fillStyle = '#241145'; ctx.fillRect(PIT.x, PIT.y, PIT.w, PIT.h);
+  const fg = ctx.createRadialGradient(W / 2, PIT.y + PIT.h * 0.6, 60, W / 2, PIT.y + PIT.h * 0.6, PIT.h * 0.75);
+  fg.addColorStop(0, 'rgba(124,58,237,.20)'); fg.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = fg; ctx.fillRect(PIT.x, PIT.y, PIT.w, PIT.h);
+  // chute (glowing, top-left)
+  const pulse = 0.65 + Math.sin(t * 3.2) * 0.2;
+  ctx.fillStyle = '#0d051f'; ctx.fillRect(CHUTE.x, CHUTE.y, CHUTE.w, CHUTE.h);
+  ctx.strokeStyle = 'rgba(255,217,77,' + pulse + ')'; ctx.lineWidth = 3;
+  ctx.strokeRect(CHUTE.x + 2, CHUTE.y + 2, CHUTE.w - 4, CHUTE.h - 4);
+  ctx.fillStyle = 'rgba(255,217,77,.95)';
+  ctx.font = '900 12px ui-rounded, system-ui'; ctx.textAlign = 'center';
+  ctx.fillText('PRIZE', CHUTE.x + CHUTE.w / 2, CHUTE.y + 30);
+  ctx.fillText('CHUTE', CHUTE.x + CHUTE.w / 2, CHUTE.y + 46);
+  ctx.font = '16px system-ui';
+  ctx.fillText('▼', CHUTE.x + CHUTE.w / 2, CHUTE.y + 70);
+  // prizes (sorted by y so the pile reads), held prize last (on top)
+  const sorted = prizes.filter(p => !p.gone && !p.held).slice().sort((a, b) => a.y - b.y);
+  for (const p of sorted) drawPrize(p, t);
+  if (claw.holding) drawPrize(claw.holding, t);
+  drawClaw(t);
+  // pit glass frame
+  ctx.strokeStyle = '#7c5cd6'; ctx.lineWidth = 4;
+  ctx.strokeRect(PIT.x, PIT.y, PIT.w, PIT.h);
+  ctx.strokeStyle = 'rgba(255,255,255,.25)'; ctx.lineWidth = 1;
+  ctx.strokeRect(PIT.x + 4, PIT.y + 4, PIT.w - 8, PIT.h - 8);
+  // nudge cooldown hint
+  if (G.mode === 'play' && G.nudgeCd > 0){
+    ctx.fillStyle = 'rgba(255,255,255,.5)';
+    ctx.font = '700 11px system-ui'; ctx.textAlign = 'left';
+    ctx.fillText('nudge recharging… ' + G.nudgeCd.toFixed(0) + 's', PIT.x + 8, pitB() - 8);
+  }
+}
+
+// ---------- main loop ----------
+let last = performance.now();
+function frame(now){
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  update(dt);
+  render(now);
+  requestAnimationFrame(frame);
+}
+
+// ---------- boot ----------
+resize();
+reset();
+G.mode = 'title';
+requestAnimationFrame(frame);
+
+// ---------- QA / bot hook ----------
+window.__dbg = {
+  G, claw,
+  state: () => claw.state, mode: () => G.mode,
+  prizes: () => prizes.filter(p => !p.gone).map(p => ({ x: p.x, y: p.y, r: p.r, type: p.type, held: p.held })),
+  chute: () => ({ ...CHUTE }),
+  start: () => { document.getElementById('titleCard').style.display = 'none'; G.mode = 'play'; },
+};
+</script>
+</body>
+</html>
