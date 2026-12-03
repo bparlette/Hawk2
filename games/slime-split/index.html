@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Slime Split — every swing makes it worse</title>
+<style>
+  *{touch-action:none;}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#12291f;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;
+    text-shadow:0 2px 0 rgba(6,30,18,.6),0 0 12px rgba(20,80,50,.55);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;}
+  .chip{background:rgba(8,44,30,.58);border:2px solid rgba(255,255,255,.35);border-radius:14px;padding:5px 11px;font-weight:800;font-size:17px;letter-spacing:.3px;backdrop-filter:blur(2px);}
+  .chip small{display:block;font-size:10px;font-weight:700;opacity:.85;letter-spacing:1.2px;}
+  #hudHearts{text-align:center;min-width:74px;font-size:16px;}
+  #toast{top:22%;left:50%;transform:translateX(-50%);font-size:30px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
+  #waveBanner{top:34%;left:50%;transform:translateX(-50%);font-size:27px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;}
+  #hint{bottom:calc(10px + env(safe-area-inset-bottom));left:10px;font-size:12.5px;font-weight:700;opacity:.92;width:50vw;line-height:1.45;}
+  .screen{position:fixed;inset:0;z-index:1300;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:radial-gradient(ellipse at 50% 35%,rgba(52,150,95,.34),rgba(5,26,16,.8));color:#fff;text-align:center;padding:20px;}
+  .screen h1{font-size:44px;margin:0 0 4px;letter-spacing:1px;text-shadow:0 3px 0 rgba(6,30,18,.6),0 0 26px rgba(140,255,180,.45);}
+  .screen p{font-size:16.5px;font-weight:600;line-height:1.5;margin:6px 0;max-width:520px;text-shadow:0 1px 3px rgba(0,25,12,.85);}
+  .bigbtn{pointer-events:auto;margin-top:18px;padding:15px 42px;font-size:21px;font-weight:900;letter-spacing:.6px;color:#0a2e1c;
+    background:linear-gradient(180deg,#c8ffd9,#5fd68a);border:3px solid #fff;border-radius:999px;cursor:pointer;
+    box-shadow:0 5px 20px rgba(0,30,15,.5);font-family:inherit;}
+  .bigbtn:active{transform:scale(.94);}
+  #endStats{font-size:18px;font-weight:700;line-height:1.65;}
+  #endGrade{font-size:64px;font-weight:900;color:#ffd94d;text-shadow:0 3px 0 rgba(90,60,0,.55),0 0 30px rgba(255,200,60,.55);margin:2px 0;}
+  .hidden{display:none !important;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="hudTop">
+  <div class="chip"><small>SCORE</small><span id="hudScore">0</span></div>
+  <div class="chip" id="hudHearts"><small>WAVE <span id="hudWave">1</span></small><span id="hudHeartIcons">❤️❤️❤️</span></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="waveBanner"></div>
+<div class="hud" id="hint">🕹️ move &nbsp;•&nbsp; A 🔨 swing &nbsp;•&nbsp; B 💨 dash<br>Hit a slime and it SPLITS. Pop the small ones!</div>
+
+<div class="screen" id="titleScreen">
+  <h1>SLIME SPLIT</h1>
+  <p>🧙 Your cellar is flooded with slimes. One problem: every mallet hit <b>splits</b> them.<br>
+  Big → 2 medium → 2 small → <b>POP!</b> 💥</p>
+  <p>Thin the small ones first. Don't swing wild into a pack of big ones.<br>Chain pops for combo points. Don't let them touch you — 3 hearts!</p>
+  <button class="bigbtn" id="startBtn">🔨 &nbsp;START SPLITTING</button>
+</div>
+
+<div class="screen hidden" id="endScreen">
+  <h1 id="endTitle">SLIMED OUT!</h1>
+  <div id="endGrade">S</div>
+  <div id="endStats"></div>
+  <button class="bigbtn" id="retryBtn">↻ &nbsp;SWING AGAIN</button>
+</div>
+
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ============================== setup ==============================
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+}
+addEventListener('resize', resize); resize();
+
+const tc = new TouchController({
+  buttons: [ { id:'b', label:'B', size:62 }, { id:'a', label:'A', size:88 } ],
+  zIndex: 1100,
+});
+const keys = {};
+const keyEdge = {};
+addEventListener('keydown', e => {
+  if (!keys[e.code]) keyEdge[e.code] = true;
+  keys[e.code] = true;
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+
+// ============================== audio ==============================
+const AU = {
+  ctx: null,
+  init(){
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { /* no audio */ }
+  },
+  _noiseBuffer(){
+    const C = this.ctx, buf = C.createBuffer(1, C.sampleRate * 0.5, C.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    return buf;
+  },
+  _burst(dur, freqA, freqB, type, gain){
+    if (!this.ctx) return;
+    const C = this.ctx, t = C.currentTime;
+    const s = C.createBufferSource(); s.buffer = this._noiseBuffer();
+    const f = C.createBiquadFilter(); f.type = type;
+    f.frequency.setValueAtTime(freqA, t); f.frequency.exponentialRampToValueAtTime(Math.max(freqB, 20), t + dur);
+    const g = C.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    s.connect(f).connect(g).connect(C.destination); s.start(t); s.stop(t + dur + 0.05);
+  },
+  _tone(freqA, freqB, dur, type, gain, delay = 0){
+    if (!this.ctx) return;
+    const C = this.ctx, t = C.currentTime + delay;
+    const o = C.createOscillator(); o.type = type;
+    o.frequency.setValueAtTime(freqA, t); o.frequency.exponentialRampToValueAtTime(Math.max(freqB, 1), t + dur);
+    const g = C.createGain(); g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    o.connect(g).connect(C.destination); o.start(t); o.stop(t + dur + 0.05);
+  },
+  whiff(){ this._burst(0.13, 1400, 300, 'bandpass', 0.12); },
+  thunk(){ this._tone(140, 60, 0.12, 'sine', 0.30); this._burst(0.08, 500, 150, 'lowpass', 0.20); },
+  boing(size){ // pitch rises as slimes get smaller
+    const base = size === 2 ? 300 : 430;
+    this._tone(base, base * 0.55, 0.16, 'sine', 0.22);
+    this._tone(base * 1.5, base * 0.8, 0.12, 'triangle', 0.10);
+  },
+  pop(mult){
+    this._tone(660 + mult * 60, 990 + mult * 90, 0.10, 'square', 0.14);
+    this._burst(0.09, 2000, 700, 'highpass', 0.10);
+  },
+  hurt(){ this._tone(220, 55, 0.28, 'sawtooth', 0.22); this._burst(0.2, 400, 90, 'lowpass', 0.25); },
+  dash(){ this._burst(0.16, 500, 1800, 'bandpass', 0.10); },
+  waveClear(){ [523, 659, 784, 1047].forEach((f, i) => this._tone(f, f, 0.16, 'triangle', 0.16, i * 0.09)); },
+  gameOver(){ [392, 330, 262, 196].forEach((f, i) => this._tone(f, f * 0.94, 0.24, 'triangle', 0.18, i * 0.16)); },
+};
+
+// ============================== game state ==============================
+const RADIUS = { 2: 30, 1: 21, 0: 14 };       // big, medium, small
+const MAX_SLIMES = 44;
+let state = 'title'; // title | play | over
+const G = {
+  score: 0, hearts: 3, wave: 0, popped: 0,
+  combo: 0, bestCombo: 0, lastPopT: -9, time: 0,
+  toSpawn: 0, spawnT: 0, betweenT: 0,
+};
+const player = {
+  x: 0, y: 0, r: 16, face: Math.PI / 2, speed: 238,
+  swingT: 0, swingCD: 0, swingHitDone: true,
+  dashT: 0, dashCD: 0, dashDX: 0, dashDY: 0,
+  invulnT: 0, kx: 0, ky: 0,
+};
+let slimes = [];
+let parts = [];
+let texts = [];
+let splats = [];
+
+// static clearing dressing (regenerated on resize)
+let decor = [];
+function genDecor(){
+  decor = [];
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  for (let i = 0; i < 26; i++) decor.push({ x: rnd(10, W - 10), y: rnd(10, H - 10), r: rnd(3, 9), k: Math.random() });
+}
+genDecor();
+
+const scoreEl = document.getElementById('hudScore');
+const waveEl = document.getElementById('hudWave');
+const heartEl = document.getElementById('hudHeartIcons');
+const toastEl = document.getElementById('toast');
+const bannerEl = document.getElementById('waveBanner');
+let toastT = 0, bannerT = 0;
+function toast(msg, color){
+  toastEl.textContent = msg; toastEl.style.color = color || '#fff';
+  toastEl.style.opacity = 1; toastT = 1.1;
+}
+function banner(msg){
+  bannerEl.textContent = msg; bannerEl.style.opacity = 1; bannerT = 1.8;
+}
+function syncHUD(){
+  scoreEl.textContent = G.score;
+  waveEl.textContent = Math.max(G.wave, 1);
+  heartEl.textContent = '❤️'.repeat(Math.max(G.hearts, 0)) + '🖤'.repeat(Math.max(3 - G.hearts, 0));
+}
+
+function resetGame(){
+  G.score = 0; G.hearts = 3; G.wave = 0; G.popped = 0;
+  G.combo = 0; G.bestCombo = 0; G.lastPopT = -9; G.time = 0;
+  slimes = []; parts = []; texts = []; splats = [];
+  player.x = W / 2; player.y = H / 2;
+  player.invulnT = 0; player.swingT = 0; player.swingCD = 0; player.dashT = 0; player.dashCD = 0;
+  nextWave();
+  syncHUD();
+}
+function nextWave(){
+  G.wave++;
+  G.toSpawn = 3 + G.wave;               // big slimes this wave
+  G.spawnT = 0.4;
+  banner(G.wave === 1 ? 'WAVE 1' : 'WAVE ' + G.wave + '!');
+  if (G.wave === 3) setTimeout(() => toast('⚠️ SPIKY SLIMES!', '#ffb3b3'), 900);
+  if (G.wave === 5) setTimeout(() => toast('✨ A GOLD SLIME?!', '#ffe98a'), 900);
+  syncHUD();
+}
+function spawnSlime(size, x, y, kind){
+  // kind: 'norm' | 'spiky' | 'gold'
+  const side = Math.floor(Math.random() * 4);
+  if (x === undefined){
+    if (side === 0) { x = -40; y = Math.random() * H; }
+    else if (side === 1) { x = W + 40; y = Math.random() * H; }
+    else if (side === 2) { x = Math.random() * W; y = -40; }
+    else { x = Math.random() * W; y = H + 40; }
+  }
+  slimes.push({
+    x, y, size, kind: kind || 'norm',
+    r: RADIUS[size],
+    hopT: Math.random() * 0.4, hopDur: 0.36, restT: 0.2 + Math.random() * 0.4,
+    vx: 0, vy: 0, z: 0, squash: 0, wob: Math.random() * Math.PI * 2,
+    speedMul: (kind === 'gold' ? 1.45 : 1) * (0.92 + Math.random() * 0.16),
+  });
+}
+function rollKind(){
+  let kind = 'norm';
+  if (G.wave >= 3 && Math.random() < 0.30) kind = 'spiky';
+  if (G.wave >= 5 && Math.random() < 0.09) kind = 'gold';
+  return kind;
+}
+
+function spawnParticles(x, y, n, color, spread){
+  for (let i = 0; i < n; i++){
+    const a = Math.random() * Math.PI * 2, sp = 40 + Math.random() * (spread || 130);
+    parts.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 30, life: 0.45 + Math.random() * 0.3, t: 0, r: 2 + Math.random() * 4, color });
+  }
+  if (parts.length > 260) parts.splice(0, parts.length - 260);
+}
+function floatText(x, y, msg, color, size){
+  texts.push({ x, y, msg, color: color || '#fff', size: size || 17, t: 0, life: 0.85 });
+}
+
+function comboMult(){
+  const c = G.combo;
+  return c >= 20 ? 5 : c >= 12 ? 4 : c >= 7 ? 3 : c >= 3 ? 2 : 1;
+}
+const SLIME_COLORS = {
+  norm: ['#69d84f', '#4cb83a', '#2f8f27'],
+  spiky: ['#b45fd8', '#9b3fc4', '#712a94'],
+  gold: ['#ffd94d', '#f5b921', '#c78f0a'],
+};
+function hitSlime(s){
+  const idx = slimes.indexOf(s);
+  if (idx < 0) return;
+  slimes.splice(idx, 1);
+  const col = SLIME_COLORS[s.kind][s.size === 2 ? 0 : s.size === 1 ? 1 : 2];
+  spawnParticles(s.x, s.y - 6, s.size === 0 ? 14 : 10, col, 150);
+  splats.push({ x: s.x, y: s.y + s.r * 0.55, r: s.r * (0.7 + Math.random() * 0.4), color: col, t: 0, life: 2.6 });
+  if (splats.length > 40) splats.shift();
+  if (s.size === 0){
+    // POP!
+    if (G.time - G.lastPopT <= 2) G.combo++; else G.combo = 1;
+    G.lastPopT = G.time;
+    G.bestCombo = Math.max(G.bestCombo, G.combo);
+    const mult = comboMult();
+    const pts = (s.kind === 'gold' ? 500 : 50) * mult;
+    G.score += pts; G.popped++;
+    AU.pop(mult);
+    floatText(s.x, s.y - 18, '+' + pts + (mult > 1 ? ' ×' + mult : ''), s.kind === 'gold' ? '#ffe98a' : '#d8ffd0', mult > 1 ? 20 : 16);
+    if (G.combo === 7) toast('COMBO ×3! 🔥', '#ffe98a');
+    if (G.combo === 12) toast('COMBO ×4! 🔥🔥', '#ffd94d');
+    if (G.combo === 20) toast('COMBO ×5! SLIME STORM! 🌪️', '#ffd94d');
+  } else {
+    // SPLIT into two of the next size down
+    AU.boing(s.size);
+    const n = Math.min(2, Math.max(1, MAX_SLIMES - slimes.length));
+    for (let i = 0; i < n; i++){
+      const a = Math.random() * Math.PI * 2;
+      spawnSlime(s.size - 1, s.x + Math.cos(a) * 8, s.y + Math.sin(a) * 8, s.kind);
+      const child = slimes[slimes.length - 1];
+      child.hopT = 0.05; child.restT = 0.05; // start airborne: burst-hop away from the split
+      child.vx = Math.cos(a) * 190; child.vy = Math.sin(a) * 190;
+      child.z = 2;
+    }
+    floatText(s.x, s.y - s.r - 8, 'SPLIT!', '#fff', 14);
+  }
+  syncHUD();
+}
+
+function hurtPlayer(fromX, fromY){
+  if (player.invulnT > 0 || state !== 'play') return;
+  G.hearts--;
+  AU.hurt();
+  const dx = player.x - fromX, dy = player.y - fromY;
+  const d = Math.hypot(dx, dy) || 1;
+  player.kx = (dx / d) * 330; player.ky = (dy / d) * 330;
+  player.invulnT = 1.3;
+  spawnParticles(player.x, player.y - 10, 12, '#ff6b6b', 140);
+  toast('OUCH! 💔', '#ffb3b3');
+  syncHUD();
+  if (G.hearts <= 0) gameOver();
+}
+function gameOver(){
+  state = 'over';
+  AU.gameOver();
+  const wavesCleared = G.wave - (slimes.length || G.toSpawn ? 1 : 0);
+  const sc = G.score;
+  const grade = sc >= 12000 ? 'S' : sc >= 8000 ? 'A' : sc >= 4500 ? 'B' : sc >= 2000 ? 'C' : 'D';
+  document.getElementById('endGrade').textContent = grade;
+  document.getElementById('endStats').innerHTML =
+    'Score: <b>' + sc + '</b><br>' +
+    'Slimes popped: <b>' + G.popped + '</b> 💥<br>' +
+    'Best combo: <b>' + G.bestCombo + '</b> 🔥<br>' +
+    'Waves cleared: <b>' + Math.max(wavesCleared, 0) + '</b> 🌊';
+  document.getElementById('endScreen').classList.remove('hidden');
+}
+
+// ============================== update ==============================
+function update(dt){
+  if (toastT > 0){ toastT -= dt; if (toastT <= 0) toastEl.style.opacity = 0; }
+  if (bannerT > 0){ bannerT -= dt; if (bannerT <= 0) bannerEl.style.opacity = 0; }
+  for (const p of parts){ p.t += dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 260 * dt; }
+  parts = parts.filter(p => p.t < p.life);
+  for (const t of texts){ t.t += dt; t.y -= 34 * dt; }
+  texts = texts.filter(t => t.t < t.life);
+  for (const s of splats) s.t += dt;
+  splats = splats.filter(s => s.t < s.life);
+  if (state !== 'play') return;
+
+  G.time += dt;
+  const ti = tc.getInput();
+  let sx = ti.x, sy = ti.y;
+  if (keys.ArrowLeft || keys.KeyA) sx -= 1;
+  if (keys.ArrowRight || keys.KeyD) sx += 1;
+  if (keys.ArrowUp || keys.KeyW) sy -= 1;
+  if (keys.ArrowDown || keys.KeyS) sy += 1;
+  sx = Math.max(-1, Math.min(1, sx)); sy = Math.max(-1, Math.min(1, sy));
+  const swingPressed = ti.aPressed || keyEdge.KeyJ || keyEdge.KeyZ || keyEdge.Space;
+  const dashPressed = ti.bPressed || keyEdge.KeyK || keyEdge.KeyX;
+  for (const k in keyEdge) keyEdge[k] = false;
+
+  // ---- player movement ----
+  const mag = Math.hypot(sx, sy);
+  if (mag > 0.12) player.face = Math.atan2(sy, sx);
+  player.dashCD -= dt; player.swingCD -= dt;
+  if (dashPressed && player.dashCD <= 0){
+    player.dashT = 0.16; player.dashCD = 1.1;
+    const a = mag > 0.12 ? Math.atan2(sy, sx) : player.face;
+    player.dashDX = Math.cos(a); player.dashDY = Math.sin(a);
+    AU.dash();
+  }
+  let vx = sx * player.speed, vy = sy * player.speed;
+  if (player.dashT > 0){
+    player.dashT -= dt;
+    vx = player.dashDX * player.speed * 3.2; vy = player.dashDY * player.speed * 3.2;
+    if (Math.random() < 0.7) parts.push({ x: player.x, y: player.y + 8, vx: -player.dashDX * 30, vy: -player.dashDY * 30, life: 0.3, t: 0, r: 5, color: 'rgba(200,255,220,0.7)' });
+  }
+  player.x += (vx + player.kx) * dt; player.y += (vy + player.ky) * dt;
+  player.kx *= Math.pow(0.001, dt); player.ky *= Math.pow(0.001, dt);
+  player.x = Math.max(player.r, Math.min(W - player.r, player.x));
+  player.y = Math.max(player.r + 40, Math.min(H - player.r, player.y));
+  if (player.invulnT > 0) player.invulnT -= dt;
+
+  // ---- swing ----
+  if (swingPressed && player.swingCD <= 0){
+    player.swingT = 0.22; player.swingCD = 0.34; player.swingHitDone = false;
+    AU.whiff();
+  }
+  if (player.swingT > 0){
+    player.swingT -= dt;
+    if (!player.swingHitDone && player.swingT < 0.15){
+      player.swingHitDone = true;
+      const reach = 72;
+      const cx = player.x + Math.cos(player.face) * 34, cy = player.y + Math.sin(player.face) * 34;
+      const hits = slimes.filter(s => {
+        const d = Math.hypot(s.x - cx, s.y - cy);
+        return d < reach * 0.62 + s.r && s.z < 26;
+      });
+      if (hits.length) AU.thunk();
+      for (const s of hits.slice()) hitSlime(s);
+    }
+  }
+
+  // ---- spawning ----
+  if (G.toSpawn > 0){
+    G.spawnT -= dt;
+    if (G.spawnT <= 0 && slimes.length < 14){
+      spawnSlime(2, undefined, undefined, rollKind());
+      G.toSpawn--; G.spawnT = 1.05;
+    }
+  }
+
+  // ---- slimes ----
+  const waveSpeed = 1 + (G.wave - 1) * 0.07;
+  for (const s of slimes){
+    s.wob += dt * 6;
+    if (s.hopT < s.restT){
+      // resting: squash, then launch
+      s.hopT += dt;
+      s.squash = Math.min(1, s.squash + dt * 7);
+      s.z = 0;
+      if (s.hopT >= s.restT){
+        const dx = player.x - s.x, dy = player.y - s.y;
+        const d = Math.hypot(dx, dy) || 1;
+        const jitter = (Math.random() - 0.5) * 0.7;
+        const ca = Math.cos(jitter), sa = Math.sin(jitter);
+        const hopLen = (95 + Math.random() * 40) * waveSpeed * s.speedMul;
+        const ux = dx / d, uy = dy / d;
+        s.vx = (ux * ca - uy * sa) * hopLen / s.hopDur;
+        s.vy = (ux * sa + uy * ca) * hopLen / s.hopDur;
+        s.squash = -0.6;
+      }
+    } else {
+      // airborne hop
+      s.hopT += dt;
+      const ht = (s.hopT - s.restT) / s.hopDur;
+      if (ht >= 1){
+        s.hopT = 0; s.restT = Math.max(0.16, (0.42 + Math.random() * 0.35) / waveSpeed);
+        s.z = 0; s.vx = 0; s.vy = 0; s.squash = 1;
+      } else {
+        s.x += s.vx * dt; s.y += s.vy * dt;
+        s.z = Math.sin(ht * Math.PI) * (16 + s.size * 5);
+        s.squash *= Math.pow(0.002, dt);
+      }
+    }
+    // gentle separation
+    for (const o of slimes){
+      if (o === s) continue;
+      const dx = s.x - o.x, dy = s.y - o.y;
+      const d = Math.hypot(dx, dy), min = (s.r + o.r) * 0.82;
+      if (d > 0.01 && d < min){ s.x += (dx / d) * (min - d) * 0.28; s.y += (dy / d) * (min - d) * 0.28; }
+    }
+    s.x = Math.max(-50, Math.min(W + 50, s.x));
+    s.y = Math.max(-50, Math.min(H + 50, s.y));
+    // contact with player
+    const pd = Math.hypot(s.x - player.x, s.y - player.y);
+    if (pd < s.r * 0.8 + player.r && s.z < 14){
+      hurtPlayer(s.x, s.y);
+      // the slime bounces off too
+      const dx = s.x - player.x, dy = s.y - player.y, d = Math.hypot(dx, dy) || 1;
+      s.x += (dx / d) * 26; s.y += (dy / d) * 26;
+    }
+  }
+
+  // ---- wave clear ----
+  if (G.toSpawn === 0 && slimes.length === 0 && state === 'play'){
+    G.betweenT += dt;
+    if (G.betweenT > 1.4){
+      G.betweenT = 0;
+      G.score += 100 * G.wave;
+      AU.waveClear();
+      toast('WAVE CLEAR! +' + 100 * G.wave + ' 🎉', '#d8ffd0');
+      nextWave();
+    }
+  } else G.betweenT = 0;
+
+  // debug snapshot for QA harness
+  window.__SS = {
+    state, score: G.score, hearts: G.hearts, wave: G.wave, popped: G.popped,
+    combo: G.combo, bestCombo: G.bestCombo,
+    player: { x: Math.round(player.x), y: Math.round(player.y), face: player.face },
+    slimes: slimes.map(s => ({ x: Math.round(s.x), y: Math.round(s.y), size: s.size, kind: s.kind })),
+  };
+}
+
+// ============================== draw ==============================
+function drawSlime(s){
+  const cols = SLIME_COLORS[s.kind];
+  const col = s.size === 2 ? cols[0] : s.size === 1 ? cols[1] : cols[2];
+  const sq = 1 - s.squash * 0.22;
+  const rx = s.r * (2 - sq) * 0.98, ry = s.r * sq;
+  const yBase = s.y + s.r * 0.7;
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.28)';
+  ctx.beginPath(); ctx.ellipse(s.x, yBase, s.r * 0.9, s.r * 0.3, 0, 0, Math.PI * 2); ctx.fill();
+  const cy = s.y - s.z;
+  // spiky spikes behind body
+  if (s.kind === 'spiky'){
+    ctx.fillStyle = cols[2];
+    const n = 9;
+    for (let i = 0; i < n; i++){
+      const a = (i / n) * Math.PI * 2 + s.wob * 0.15;
+      const x1 = s.x + Math.cos(a) * rx * 0.82, y1 = cy + Math.sin(a) * ry * 0.82;
+      const x2 = s.x + Math.cos(a + 0.22) * rx * 0.82, y2 = cy + Math.sin(a + 0.22) * ry * 0.82;
+      const xt = s.x + Math.cos(a + 0.11) * rx * 1.3, yt = cy + Math.sin(a + 0.11) * ry * 1.3;
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(xt, yt); ctx.lineTo(x2, y2); ctx.fill();
+    }
+  }
+  // body
+  const grad = ctx.createRadialGradient(s.x - rx * 0.3, cy - ry * 0.45, s.r * 0.2, s.x, cy, s.r * 1.25);
+  grad.addColorStop(0, '#ffffff');
+  grad.addColorStop(0.25, col);
+  grad.addColorStop(1, cols[2]);
+  ctx.fillStyle = grad;
+  ctx.beginPath(); ctx.ellipse(s.x, cy, rx, ry, 0, 0, Math.PI * 2); ctx.fill();
+  // glossy highlight
+  ctx.fillStyle = 'rgba(255,255,255,0.5)';
+  ctx.beginPath(); ctx.ellipse(s.x - rx * 0.34, cy - ry * 0.42, rx * 0.22, ry * 0.13, -0.5, 0, Math.PI * 2); ctx.fill();
+  // gold sparkle
+  if (s.kind === 'gold'){
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.5 + 0.5 * Math.sin(s.wob * 2)) + ')';
+    ctx.font = 'bold ' + Math.round(s.r * 0.7) + 'px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('✦', s.x + rx * 0.45, cy - ry * 0.5);
+  }
+  // eyes look at the player
+  const ea = Math.atan2(player.y - s.y, player.x - s.x);
+  const ex = Math.cos(ea) * s.r * 0.14, ey = Math.sin(ea) * s.r * 0.1;
+  const eyeR = Math.max(2.4, s.r * 0.13), eyeDX = s.r * 0.36, eyeY = cy - ry * 0.12;
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(s.x - eyeDX + ex * 0.4, eyeY + ey * 0.4, eyeR * 1.5, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(s.x + eyeDX + ex * 0.4, eyeY + ey * 0.4, eyeR * 1.5, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#17301c';
+  ctx.beginPath(); ctx.arc(s.x - eyeDX + ex, eyeY + ey, eyeR, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.arc(s.x + eyeDX + ex, eyeY + ey, eyeR, 0, Math.PI * 2); ctx.fill();
+  // mouth
+  ctx.strokeStyle = 'rgba(20,40,20,0.55)'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.arc(s.x, cy + ry * 0.28, s.r * 0.22, 0.15 * Math.PI, 0.85 * Math.PI); ctx.stroke();
+}
+function drawPlayer(){
+  const p = player;
+  const blink = p.invulnT > 0 && Math.floor(p.invulnT * 14) % 2 === 0;
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  // shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  ctx.beginPath(); ctx.ellipse(0, 14, 17, 6, 0, 0, Math.PI * 2); ctx.fill();
+  if (!blink){
+    // robe
+    ctx.fillStyle = '#5b3fae';
+    ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(15, 15); ctx.lineTo(-15, 15); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#6f52c9';
+    ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(8, 15); ctx.lineTo(-8, 15); ctx.closePath(); ctx.fill();
+    // belt
+    ctx.fillStyle = '#ffd94d'; ctx.fillRect(-9, 6, 18, 3.4);
+    // head
+    ctx.fillStyle = '#ffd9b3';
+    ctx.beginPath(); ctx.arc(0, -13, 8.5, 0, Math.PI * 2); ctx.fill();
+    // beard
+    ctx.fillStyle = '#e8e8f2';
+    ctx.beginPath(); ctx.arc(0, -8.5, 5.5, 0, Math.PI); ctx.fill();
+    // hat (points toward facing slightly)
+    ctx.fillStyle = '#4a2f96';
+    ctx.beginPath(); ctx.moveTo(-11, -17); ctx.lineTo(11, -17); ctx.lineTo(2, -36); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#ffd94d';
+    ctx.beginPath(); ctx.ellipse(0, -17, 13, 3.4, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.font = '8px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('✦', -3, -24);
+  }
+  ctx.restore();
+  // mallet (drawn in world space, swings around facing)
+  const swingProg = player.swingT > 0 ? 1 - player.swingT / 0.22 : 0;
+  const windup = -1.9, strike = 0.9;
+  let ang;
+  if (player.swingT > 0){
+    const t = swingProg;
+    ang = player.face + (t < 0.35 ? windup + (0 - windup) * (t / 0.35) * 0.3 : windup * 0.7 + (strike - windup * 0.7) * Math.pow((t - 0.35) / 0.65, 0.6));
+  } else ang = player.face + 0.85; // resting carry
+  const hx = p.x + Math.cos(ang) * 26, hy = p.y + Math.sin(ang) * 26;
+  ctx.strokeStyle = '#8a5a2b'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(p.x + Math.cos(ang) * 8, p.y + Math.sin(ang) * 8); ctx.lineTo(hx, hy); ctx.stroke();
+  ctx.save();
+  ctx.translate(hx, hy); ctx.rotate(ang + Math.PI / 2);
+  ctx.fillStyle = '#b07a3f';
+  ctx.fillRect(-11, -8, 22, 16);
+  ctx.fillStyle = '#8a5a2b';
+  ctx.fillRect(-11, -8, 5, 16); ctx.fillRect(6, -8, 5, 16);
+  ctx.restore();
+  // swing arc swoosh
+  if (player.swingT > 0 && swingProg > 0.3){
+    ctx.strokeStyle = 'rgba(255,255,255,' + (0.35 * (1 - swingProg)) + ')';
+    ctx.lineWidth = 9;
+    ctx.beginPath(); ctx.arc(p.x, p.y, 40, player.face - 1.1, player.face + 0.7); ctx.stroke();
+  }
+  // dash cooldown pip
+  if (player.dashCD > 0){
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.beginPath(); ctx.arc(p.x, p.y + 24, 4, 0, Math.PI * 2); ctx.fill();
+  }
+}
+function draw(){
+  // clearing background
+  const bg = ctx.createRadialGradient(W / 2, H * 0.42, 60, W / 2, H / 2, Math.max(W, H) * 0.75);
+  bg.addColorStop(0, '#2c5c40');
+  bg.addColorStop(0.6, '#1d4430');
+  bg.addColorStop(1, '#0f2a1c');
+  ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+  // ground texture: stones & grass
+  for (const d of decor){
+    if (d.k < 0.5){
+      ctx.fillStyle = 'rgba(255,255,255,0.05)';
+      ctx.beginPath(); ctx.ellipse(d.x, d.y, d.r, d.r * 0.6, 0, 0, Math.PI * 2); ctx.fill();
+    } else {
+      ctx.strokeStyle = 'rgba(140,255,170,0.13)'; ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(d.x, d.y); ctx.lineTo(d.x - 2, d.y - d.r);
+      ctx.moveTo(d.x + 3, d.y); ctx.lineTo(d.x + 4, d.y - d.r * 0.8);
+      ctx.stroke();
+    }
+  }
+  // goo splats
+  for (const s of splats){
+    ctx.globalAlpha = Math.max(0, 0.4 * (1 - s.t / s.life));
+    ctx.fillStyle = s.color;
+    ctx.beginPath(); ctx.ellipse(s.x, s.y, s.r, s.r * 0.42, 0, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  // entities sorted by y
+  const ents = slimes.map(s => ({ y: s.y, s })).sort((a, b) => a.y - b.y);
+  let playerDrawn = false;
+  for (const e of ents){
+    if (!playerDrawn && player.y < e.y){ drawPlayer(); playerDrawn = true; }
+    drawSlime(e.s);
+  }
+  if (!playerDrawn) drawPlayer();
+  // particles
+  for (const p of parts){
+    ctx.globalAlpha = Math.max(0, 1 - p.t / p.life);
+    ctx.fillStyle = p.color;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  // floating texts
+  ctx.textAlign = 'center';
+  for (const t of texts){
+    ctx.globalAlpha = Math.max(0, 1 - t.t / t.life);
+    ctx.font = '900 ' + t.size + 'px ui-rounded,"Trebuchet MS",sans-serif';
+    ctx.fillStyle = t.color;
+    ctx.strokeStyle = 'rgba(5,25,12,0.7)'; ctx.lineWidth = 3;
+    ctx.strokeText(t.msg, t.x, t.y); ctx.fillText(t.msg, t.x, t.y);
+  }
+  ctx.globalAlpha = 1;
+  // vignette
+  const vg = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.42, W / 2, H / 2, Math.max(W, H) * 0.72);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,0.34)');
+  ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+}
+
+// ============================== loop ==============================
+let lastT = performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  let dt = Math.min((now - lastT) / 1000, 0.033);
+  lastT = now;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  update(dt);
+  draw();
+}
+requestAnimationFrame(frame);
+
+document.getElementById('startBtn').addEventListener('click', () => {
+  AU.init();
+  document.getElementById('titleScreen').classList.add('hidden');
+  state = 'play';
+  resetGame();
+});
+document.getElementById('retryBtn').addEventListener('click', () => {
+  AU.init();
+  document.getElementById('endScreen').classList.add('hidden');
+  state = 'play';
+  resetGame();
+});
+addEventListener('pointerdown', () => AU.init(), { once: true });
+addEventListener('resize', () => { genDecor(); });
+window.__SS = { state: 'title', score: 0, hearts: 3, wave: 0, popped: 0, slimes: [], player: { x: 0, y: 0 } };
+</script>
+</body>
+</html>
