@@ -3509,6 +3509,7 @@ let dashUntil = 0;     // direction keys locked while a dash reads them
 let strongDir = null;  // dominant direction of the current strong push
 let strongAt = 0;
 let lastRelease = null;
+let pushDashed = false; // this push already dashed via the double-tap branch
 
 function dominantDir(x, y) {
   if (Math.abs(x) >= Math.abs(y)) return { x: Math.sign(x), y: 0 };
@@ -3530,6 +3531,7 @@ function fireChord() {
   if (!chordLatch) { tapKey('KeyL'); chordLatch = true; }
   pendingA = 0;
   bConsumed = true;
+  bPressAt = 0; // chord eats any pending B press: no cross on release
   if (guardHeld) { setKey('Space', false); guardHeld = false; }
 }
 
@@ -3547,12 +3549,15 @@ function pollTouch() {
           strongDir.x === lastRelease.x && strongDir.y === lastRelease.y) {
         fireDash(strongDir);
         lastRelease = null;
+        pushDashed = true; // this push's release must not dash a second time
       }
     }
   } else if (strongDir && mag < 0.25) {
-    if (now - strongAt < 280) { fireDash(strongDir); lastRelease = null; }
+    if (pushDashed) { /* dash already fired on the push: exactly one per flick */ }
+    else if (now - strongAt < 280) { fireDash(strongDir); lastRelease = null; }
     else lastRelease = { x: strongDir.x, y: strongDir.y, t: now };
     strongDir = null;
+    pushDashed = false;
   }
 
   // 2.5D movement: stick position holds the arrow keys down.
@@ -3570,16 +3575,22 @@ function pollTouch() {
   }
   if (pendingA && now - pendingA >= 55) { tapKey('KeyJ'); pendingA = 0; }
 
-  // B: tap = cross/hook; keep holding and guard comes up instead.
+  // B: tap = cross/hook; hold = guard. The cross is deferred until release:
+  // firing KeyK on press (the old code) meant every intended guard ALSO threw
+  // a cross first. Now a press that reaches the guard threshold is guard-only;
+  // a press released before it fires exactly one cross on release.
   if (ti.bPressed) {
     if (ti.a || pendingA) fireChord();
-    else { tapKey('KeyK'); bPressAt = now; bConsumed = false; }
+    else if (!ti.b) { tapKey('KeyK'); } // press+release inside one poll gap
+    else { bPressAt = now; bConsumed = false; }
   }
   if (bPressAt && !bConsumed && ti.b && !guardHeld && now - bPressAt >= 130) {
     setKey('Space', true);
     guardHeld = true;
+    bConsumed = true; // guard ate this press: no cross when it is released
   }
   if (!ti.b) {
+    if (bPressAt && !bConsumed) tapKey('KeyK'); // quick tap: fire the cross now
     if (guardHeld) { setKey('Space', false); guardHeld = false; }
     bPressAt = 0;
     bConsumed = false;
