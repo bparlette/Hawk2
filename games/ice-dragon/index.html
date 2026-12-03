@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Ice Dragon</title>
+<style>
+  *{box-sizing:border-box;touch-action:none!important;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#0d2f4a;font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;-webkit-user-select:none;user-select:none}
+  #game{position:fixed;inset:0;width:100%;height:100%;display:block;background:#0d2f4a}
+  .hud{position:fixed;z-index:1200;pointer-events:none;color:#fff;text-shadow:0 2px 0 rgba(10,40,66,.55),0 0 10px rgba(10,40,66,.35)}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+  .chip{background:rgba(16,58,92,.62);border:2px solid rgba(255,255,255,.42);border-radius:15px;padding:6px 11px;font-weight:900;font-size:18px;line-height:1;backdrop-filter:blur(2px);white-space:nowrap}
+  .chip small{display:block;font-size:10px;letter-spacing:1.25px;margin-bottom:4px;opacity:.88}
+  #hearts{color:#8fdcff;letter-spacing:2px}
+  #breathWrap{left:50%;transform:translateX(-50%);bottom:calc(18px + env(safe-area-inset-bottom));width:min(46vw,210px);text-align:center}
+  #breathLabel{font-size:12px;font-weight:900;letter-spacing:1.6px;margin-bottom:5px}
+  #breathOuter{height:15px;border:2px solid rgba(255,255,255,.55);border-radius:99px;background:rgba(14,44,70,.55);overflow:hidden}
+  #breathBar{height:100%;width:100%;border-radius:99px;background:linear-gradient(90deg,#bdf3ff,#5ec8f2,#2b7fd4);transition:width .05s linear}
+  #hint{left:50%;transform:translateX(-50%);top:calc(64px + env(safe-area-inset-top));width:94vw;text-align:center;font-size:14px;font-weight:850;opacity:0;transition:opacity .4s}
+  #banner{top:24%;left:50%;transform:translate(-50%,-50%);font-size:clamp(28px,9vw,52px);font-weight:1000;letter-spacing:.5px;text-align:center;opacity:0;white-space:nowrap}
+  .panel{position:fixed;inset:0;z-index:1300;display:flex;align-items:center;justify-content:center;padding:22px;background:rgba(8,34,56,.34);color:#fff;text-align:center}
+  .card{width:min(92vw,430px);background:rgba(13,52,84,.9);border:3px solid rgba(255,255,255,.55);border-radius:28px;padding:26px 22px;box-shadow:0 18px 50px rgba(0,0,0,.35);backdrop-filter:blur(3px)}
+  h1{margin:0 0 8px;font-size:clamp(38px,11vw,62px);line-height:.95;letter-spacing:-1px;text-shadow:0 4px 0 rgba(0,0,0,.22)}
+  h2{margin:0 0 10px;font-size:clamp(32px,9vw,48px)}
+  p{font-size:17px;line-height:1.35;font-weight:750;margin:8px 0}
+  .bigbtn{pointer-events:auto;margin-top:16px;border:3px solid #c9f4ff;border-radius:999px;background:linear-gradient(#54c8f5,#1d6fd1);color:#fff;font:inherit;font-size:21px;font-weight:1000;letter-spacing:.4px;padding:13px 26px;box-shadow:0 6px 0 #0d4476,0 10px 22px rgba(0,0,0,.3);cursor:pointer}
+  .bigbtn:active{transform:translateY(4px);box-shadow:0 2px 0 #0d4476}
+  #endPanel{display:none}
+  .stats{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:16px 0 4px;text-align:left}
+  .stat{background:rgba(255,255,255,.13);border-radius:14px;padding:9px 11px;font-weight:850}
+  .stat b{display:block;font-size:22px;margin-top:2px}
+  #grade{font-size:54px;font-weight:1000;color:#aee9ff;line-height:1;text-shadow:0 3px 0 rgba(0,0,0,.25)}
+  .tiny{font-size:13px;opacity:.9}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<div class="hud" id="hudTop">
+  <div class="chip"><small>SCORE</small><span id="score">0</span></div>
+  <div class="chip"><small>CASTLE</small><span id="hearts">♥♥♥</span></div>
+  <div class="chip"><small>WAVE</small><span id="wave">1</span></div>
+</div>
+<div class="hud" id="hint">❄ TRICK: a golem standing in WATER freezes INSTANTLY! ❄</div>
+<div class="hud" id="breathWrap"><div id="breathLabel">BREATH</div><div id="breathOuter"><div id="breathBar"></div></div></div>
+<div class="hud" id="banner"></div>
+
+<section class="panel" id="startPanel">
+  <div class="card">
+    <h1>ICE<br>DRAGON</h1>
+    <p>Lava golems are crossing the frozen lake to melt your ice castle.</p>
+    <p>Hold <b>A</b> to breathe frost. Freeze them solid!<br>Spray the melted trails to refreeze the lake.</p>
+    <p>❄ A golem standing in water freezes <b>INSTANTLY</b>. ❄</p>
+    <p class="tiny">Pad glides · A ice breath · B wing dash</p>
+    <button class="bigbtn" id="startBtn">START</button>
+  </div>
+</section>
+
+<section class="panel" id="endPanel">
+  <div class="card">
+    <h2>CASTLE MELTED</h2>
+    <div id="grade">D</div>
+    <div class="stats">
+      <div class="stat">Score<b id="finalScore">0</b></div>
+      <div class="stat">Waves survived<b id="finalWave">1</b></div>
+      <div class="stat">Golems frozen<b id="finalFrozen">0</b></div>
+      <div class="stat">Castle hearts left<b id="finalHearts">0</b></div>
+    </div>
+    <button class="bigbtn" id="againBtn">PLAY AGAIN</button>
+  </div>
+</section>
+
+<script type="module">
+import { TouchController, isTouchDevice } from './gptouch.js';
+
+// Hard no-zoom / gesture guard, including on the actual hit elements.
+document.addEventListener('gesturestart', e => e.preventDefault(), {passive:false});
+document.addEventListener('gesturechange', e => e.preventDefault(), {passive:false});
+document.addEventListener('dblclick', e => e.preventDefault(), {passive:false});
+document.addEventListener('touchmove', e => { if(e.cancelable) e.preventDefault(); }, {passive:false});
+document.addEventListener('wheel', e => { if(e.ctrlKey) e.preventDefault(); }, {passive:false});
+
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+let VW=0, VH=0, DPR=1, WORLD_W=100, WORLD_H=178, SCALE=1, OX=0, OY=0;
+
+const clamp=(v,a,b)=>v<a?a:(v>b?b:v);
+const lerp=(a,b,t)=>a+(b-a)*t;
+const rand=(a,b)=>a+Math.random()*(b-a);
+const hyp=Math.hypot;
+const angDiff=(a,b)=>{let d=a-b;while(d>Math.PI)d-=Math.PI*2;while(d<-Math.PI)d+=Math.PI*2;return d;};
+
+function resize(){
+  VW=innerWidth; VH=innerHeight; DPR=Math.min(3, devicePixelRatio||1);
+  cv.width=Math.round(VW*DPR); cv.height=Math.round(VH*DPR);
+  WORLD_W=100; WORLD_H=clamp(100*VH/Math.max(1,VW),132,196);
+  SCALE=Math.min(VW/WORLD_W,VH/WORLD_H); OX=(VW-WORLD_W*SCALE)/2; OY=(VH-WORLD_H*SCALE)/2;
+  buildGrid();
+}
+addEventListener('resize', resize);
+
+// ---------- audio (all in-file WebAudio) ----------
+let AC=null, master=null, windGain=null, sizzleGain=null;
+function initAudio(){
+  if(AC) { if(AC.state==='suspended')AC.resume(); return; }
+  try{
+    AC=new (window.AudioContext||window.webkitAudioContext)();
+    master=AC.createGain(); master.gain.value=.9; master.connect(AC.destination);
+    const noiseBuf=AC.createBuffer(1,AC.sampleRate*2,AC.sampleRate);
+    const d=noiseBuf.getChannelData(0); for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+    const mkLoop=(type,freq,q)=>{
+      const src=AC.createBufferSource(); src.buffer=noiseBuf; src.loop=true;
+      const f=AC.createBiquadFilter(); f.type=type; f.frequency.value=freq; f.Q.value=q;
+      const g=AC.createGain(); g.gain.value=0;
+      src.connect(f); f.connect(g); g.connect(master); src.start();
+      return g;
+    };
+    windGain=mkLoop('bandpass',700,.6);       // frost wind
+    sizzleGain=mkLoop('highpass',3400,.7);    // frost on lava
+    AC._noiseBuf=noiseBuf;
+  }catch(e){ AC=null; }
+}
+function tone(freq,dur,type,vol,slide=0,delay=0){
+  if(!AC)return; const t=AC.currentTime+delay;
+  const o=AC.createOscillator(), g=AC.createGain();
+  o.type=type; o.frequency.setValueAtTime(freq,t);
+  if(slide)o.frequency.exponentialRampToValueAtTime(Math.max(30,freq+slide),t+dur);
+  g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t+dur+.02);
+}
+function noiseBurst(dur,vol,freq,type='lowpass',delay=0,slideTo=0){
+  if(!AC)return; const t=AC.currentTime+delay;
+  const src=AC.createBufferSource(); src.buffer=AC._noiseBuf; src.loop=true;
+  const f=AC.createBiquadFilter(); f.type=type; f.frequency.setValueAtTime(freq,t);
+  if(slideTo)f.frequency.exponentialRampToValueAtTime(Math.max(40,slideTo),t+dur);
+  const g=AC.createGain(); g.gain.setValueAtTime(vol,t); g.gain.exponentialRampToValueAtTime(.0001,t+dur);
+  src.connect(f); f.connect(g); g.connect(master); src.start(t); src.stop(t+dur+.02);
+}
+const SFX={
+  crackle(){ for(let i=0;i<5;i++){ noiseBurst(.05,.16,rand(2400,4200),'highpass',i*.045); tone(rand(1500,2600),.07,'sine',.05,-500,i*.045);} },
+  frozen(){ tone(1318,.22,'sine',.12,-160); tone(1760,.3,'sine',.1,-220,.06); tone(2637,.34,'sine',.07,-300,.12); noiseBurst(.25,.1,3600,'highpass'); },
+  splash(){ noiseBurst(.4,.22,900,'lowpass',0,220); tone(300,.32,'sine',.1,-190); },
+  alarm(){ tone(392,.16,'square',.14); tone(311,.22,'square',.14,0,.17); noiseBurst(.3,.14,1200,'bandpass'); },
+  sting(){ tone(523,.14,'triangle',.14); tone(659,.14,'triangle',.14,0,.11); tone(784,.24,'triangle',.15,0,.22); },
+  thud(){ tone(120,.2,'sine',.2,-50); noiseBurst(.16,.16,420,'lowpass'); },
+  dash(){ noiseBurst(.18,.12,1400,'bandpass',0,300); }
+};
+function setWind(on){ if(windGain)windGain.gain.setTargetAtTime(on?.13:0,AC.currentTime,.06); }
+function setSizzle(v){ if(sizzleGain)sizzleGain.gain.setTargetAtTime(clamp(v,0,.16),AC.currentTime,.05); }
+
+// ---------- ice grid ----------
+const TILE=5, COLS=20;
+const LAKE_TOP=9;
+let ROWS=30, grid=[];   // grid[i] = melt 0 (solid ice) .. 1 (open water); shade/crack per tile
+let tileShade=[], tileCrack=[];
+function lakeBottom(){ return WORLD_H-11; }
+function buildGrid(){
+  ROWS=Math.max(10,Math.floor((lakeBottom()-LAKE_TOP)/TILE));
+  const keep=grid;
+  grid=new Array(COLS*ROWS).fill(0); tileShade=new Array(COLS*ROWS); tileCrack=new Array(COLS*ROWS);
+  let seed=4711; const sr=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
+  for(let i=0;i<COLS*ROWS;i++){ tileShade[i]=sr(); tileCrack[i]=sr()<.4; if(keep&&keep[i]!==undefined)grid[i]=keep[i]; }
+}
+function tileIndexAt(x,y){
+  const c=Math.floor(x/TILE), r=Math.floor((y-LAKE_TOP)/TILE);
+  if(c<0||c>=COLS||r<0||r>=ROWS)return -1;
+  return r*COLS+c;
+}
+function meltAt(x,y){ const i=tileIndexAt(x,y); return i<0?0:grid[i]; }
+function waterCount(){ let n=0; for(let i=0;i<grid.length;i++)if(grid[i]>=1)n++; return n; }
+
+// ---------- input ----------
+const forceTouch = new URLSearchParams(location.search).has('touch');
+const TC = new TouchController({force: forceTouch || isTouchDevice(), zIndex:1100, buttons:[
+  {id:'b', label:'DASH', size:72},
+  {id:'a', label:'❄', size:92}
+]});
+const keys={};
+let keyA=false;
+addEventListener('keydown',e=>{
+  if(['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code))e.preventDefault();
+  keys[e.code]=true;
+  if(e.code==='KeyJ'||e.code==='KeyZ')keyA=true;
+  if((e.code==='KeyK'||e.code==='KeyX')&&!e.repeat)queueDash();
+  if(e.code==='Enter'&&state.mode!=='play')startGame();
+});
+addEventListener('keyup',e=>{keys[e.code]=false;if(e.code==='KeyJ'||e.code==='KeyZ')keyA=false;});
+
+// ---------- game state ----------
+const state={
+  mode:'title', time:0, score:0, hearts:3, wave:0,
+  frozen:0, breath:1, winded:false, breathing:false,
+  shake:0, flash:0, spawnLeft:0, spawnTimer:0, between:1.4, hintT:0,
+  events:[]
+};
+const dragon={x:50,y:120,face:-Math.PI/2,wing:0,dash:0,dashCD:0,vx:0,vy:0};
+let golems=[], particles=[], pops=[];
+window.__ICE_DRAGON__={state,dragon,get golems(){return golems},meltAt,waterCount,
+  toScreen(x,y){return {x:OX+x*SCALE, y:OY+y*SCALE};},
+  get events(){return state.events;}};
+
+const GATE={x:50};
+function gateY(){ return WORLD_H-6; }
+
+function resetGame(){
+  state.mode='play'; state.time=0; state.score=0; state.hearts=3; state.wave=0;
+  state.frozen=0; state.breath=1; state.winded=false; state.breathing=false;
+  state.shake=0; state.flash=0; state.events.length=0; state.hintT=6;
+  golems=[]; particles=[]; pops=[];
+  buildGrid(); grid.fill(0);
+  dragon.x=50; dragon.y=WORLD_H-36; dragon.face=-Math.PI/2; dragon.dash=0; dragon.dashCD=0;
+  nextWave();
+  updateHUD();
+}
+function nextWave(){
+  state.wave++;
+  const w=state.wave;
+  state.spawnLeft=4+w*2;
+  state.spawnTimer=1.0;
+  state.between=0;
+  banner('WAVE '+w);
+  SFX.sting();
+  updateHUD();
+}
+function waveSpeed(){ return Math.min(9.2, 5.4 + state.wave*0.38); }
+function spawnInterval(){ return Math.max(.75, 2.3 - state.wave*0.16); }
+function brutesThisWave(){ return state.wave>=4 ? 1+Math.floor((state.wave-4)/2) : 0; }
+let brutesSpawned=0;
+
+function spawnGolem(){
+  const w=state.wave;
+  let x;
+  if(w>=4){ // split paths: alternate shore clusters
+    const side=(state.spawnLeft%2===0)?26:74;
+    x=clamp(side+rand(-9,9),10,90);
+  } else x=rand(12,88);
+  const isBrute = brutesSpawned<brutesThisWave() && state.spawnLeft<=brutesThisWave();
+  if(isBrute)brutesSpawned++;
+  const cracks=[];
+  for(let i=0;i<4;i++){ cracks.push([rand(-.6,.6),rand(-.7,.7),rand(-.5,.5),rand(-.4,.8)]); }
+  golems.push({
+    x, y:4.5, r:isBrute?6.6:4.3, brute:isBrute,
+    chill:0, state:'walk', timer:0, phase:rand(0,6.28), sway:rand(.5,1.1),
+    speed:waveSpeed()*rand(.88,1.1)*(isBrute?.8:1), cracks, steam:0
+  });
+}
+
+function queueDash(){
+  if(state.mode!=='play'||dragon.dashCD>0)return;
+  dragon.dash=.22; dragon.dashCD=.9; SFX.dash();
+}
+
+function addPop(x,y,text,color){ pops.push({x,y,text,color:color||'#dff6ff',t:0}); }
+function burst(x,y,n,opt){
+  for(let i=0;i<n;i++){
+    const a=rand(0,6.283), sp=rand(opt.sp0,opt.sp1);
+    particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp- (opt.up||0),life:rand(.3,.8),t:0,
+      size:rand(opt.s0,opt.s1),color:opt.colors[(Math.random()*opt.colors.length)|0],grav:opt.grav||0});
+  }
+}
+
+function startGame(){
+  initAudio();
+  document.getElementById('startPanel').style.display='none';
+  document.getElementById('endPanel').style.display='none';
+  brutesSpawned=0;
+  resetGame();
+}
+function gameOver(){
+  state.mode='over'; setWind(false); setSizzle(0);
+  const s=state.score;
+  const grade= s>=4500?'S': s>=3200?'A': s>=2200?'B': s>=1200?'C':'D';
+  document.getElementById('grade').textContent=grade;
+  document.getElementById('finalScore').textContent=s;
+  document.getElementById('finalWave').textContent=state.wave;
+  document.getElementById('finalFrozen').textContent=state.frozen;
+  document.getElementById('finalHearts').textContent=Math.max(0,state.hearts);
+  document.getElementById('endPanel').style.display='flex';
+}
+document.getElementById('startBtn').addEventListener('click',startGame);
+document.getElementById('againBtn').addEventListener('click',()=>{brutesSpawned=0;startGame();});
+
+let bannerT=0;
+function banner(txt){
+  const b=document.getElementById('banner'); b.textContent=txt; b.style.opacity=1; bannerT=1.6;
+}
+function updateHUD(){
+  document.getElementById('score').textContent=state.score;
+  document.getElementById('wave').textContent=Math.max(1,state.wave);
+  document.getElementById('hearts').textContent='♥'.repeat(Math.max(0,state.hearts))+'♡'.repeat(Math.max(0,3-state.hearts));
+}
+
+// ---------- update ----------
+function update(dt){
+  state.time+=dt;
+  const ti=TC.getInput();
+  let mx=ti.x,my=ti.y;
+  if(keys.ArrowLeft||keys.KeyA)mx-=1; if(keys.ArrowRight||keys.KeyD)mx+=1;
+  if(keys.ArrowUp||keys.KeyW)my-=1; if(keys.ArrowDown||keys.KeyS)my+=1;
+  const mag=hyp(mx,my); if(mag>1){mx/=mag;my/=mag;}
+  if(ti.bPressed)queueDash();
+  if(bannerT>0){ bannerT-=dt; if(bannerT<=0)document.getElementById('banner').style.opacity=0; }
+  if(state.hintT>0){ state.hintT-=dt; document.getElementById('hint').style.opacity=state.hintT>0?1:0; }
+  if(state.shake>0)state.shake=Math.max(0,state.shake-dt*2.4);
+  if(state.flash>0)state.flash=Math.max(0,state.flash-dt*1.8);
+
+  if(state.mode!=='play'){ updateFx(dt); return; }
+
+  // dragon movement
+  if(mag>.12)dragon.face=Math.atan2(my,mx);
+  if(dragon.dash>0)dragon.dash-=dt;
+  if(dragon.dashCD>0)dragon.dashCD-=dt;
+  const spd=26*(dragon.dash>0?2.1:1);
+  dragon.x=clamp(dragon.x+mx*spd*dt,4,96);
+  dragon.y=clamp(dragon.y+my*spd*dt,4,WORLD_H-4);
+  dragon.wing+=dt*(mag>.12?20:9);
+
+  // breath
+  const wantBreath=(!!ti.a||keyA);
+  if(state.winded&&state.breath>=.35)state.winded=false;
+  state.breathing=wantBreath&&!state.winded&&state.breath>0;
+  if(state.breathing){
+    state.breath=Math.max(0,state.breath-.45*dt);
+    if(state.breath<=0)state.winded=true;
+    applyBreath(dt);
+  } else {
+    state.breath=Math.min(1,state.breath+.55*dt);
+  }
+  setWind(state.breathing);
+  document.getElementById('breathBar').style.width=(state.breath*100).toFixed(1)+'%';
+  document.getElementById('breathLabel').textContent=state.winded?'WINDED…':'BREATH';
+  document.getElementById('breathBar').style.background=state.winded
+    ?'linear-gradient(90deg,#ffb3a7,#f2765e,#d13a2b)'
+    :'linear-gradient(90deg,#bdf3ff,#5ec8f2,#2b7fd4)';
+
+  // spawning
+  if(state.spawnLeft>0){
+    state.spawnTimer-=dt;
+    if(state.spawnTimer<=0){ spawnGolem(); state.spawnLeft--; state.spawnTimer=spawnInterval(); }
+  } else if(golems.length===0){
+    state.between+=dt;
+    if(state.between>2.2){ brutesSpawned=0; nextWave(); }
+  }
+
+  updateGolems(dt);
+  updateFx(dt);
+}
+
+const BREATH_RANGE=27, BREATH_HALF=.46;
+function breathOrigin(){ return {x:dragon.x+Math.cos(dragon.face)*3.2, y:dragon.y+Math.sin(dragon.face)*3.2}; }
+function inCone(x,y,pad){
+  const o=breathOrigin();
+  const dx=x-o.x, dy=y-o.y, d=hyp(dx,dy);
+  if(d>BREATH_RANGE+(pad||0))return false;
+  return Math.abs(angDiff(Math.atan2(dy,dx),dragon.face)) < BREATH_HALF + Math.atan2(pad||0,Math.max(4,d));
+}
+function applyBreath(dt){
+  const o=breathOrigin();
+  // frost particles streaming out
+  for(let i=0;i<3;i++){
+    const a=dragon.face+rand(-BREATH_HALF,BREATH_HALF)*.8, sp=rand(26,44);
+    particles.push({x:o.x,y:o.y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp,life:rand(.3,.55),t:0,
+      size:rand(.7,1.7),color:Math.random()<.5?'#dff6ff':'#9fdcff',grav:0});
+  }
+  // refreeze tiles in cone
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const i=r*COLS+c; if(grid[i]<=0)continue;
+    const cx=c*TILE+TILE/2, cy=LAKE_TOP+r*TILE+TILE/2;
+    if(inCone(cx,cy,2.5)){
+      const was=grid[i];
+      grid[i]=Math.max(0,grid[i]-1.5*dt);
+      if(was>=1&&grid[i]<1)state.events.push({type:'refreeze',x:cx,y:cy});
+    }
+  }
+  // chill golems in cone (in updateGolems via flag)
+  for(const g of golems){
+    if(g.state!=='walk')continue;
+    g.inBreath=inCone(g.x,g.y,g.r);
+  }
+}
+
+function updateGolems(dt){
+  let sizzle=0;
+  for(let gi=golems.length-1;gi>=0;gi--){
+    const g=golems[gi];
+    if(g.state==='statue'){
+      g.timer-=dt;
+      if(Math.random()<.3)particles.push({x:g.x+rand(-g.r,g.r),y:g.y+rand(-g.r,g.r),vx:rand(-2,2),vy:rand(-4,-1),life:.5,t:0,size:rand(.5,1.1),color:'#eafcff',grav:0});
+      if(g.timer<=0){ g.state='sink'; g.timer=.7; SFX.splash(); burst(g.x,g.y,16,{sp0:3,sp1:11,s0:.7,s1:1.8,colors:['#bfeaff','#7fcdf5','#eafcff'],up:4}); }
+      continue;
+    }
+    if(g.state==='sink'){
+      g.timer-=dt;
+      if(g.timer<=0)golems.splice(gi,1);
+      continue;
+    }
+    // walking
+    const inWater=meltAt(g.x,g.y)>=1;
+    if(g.inBreath){
+      const freezeTime=g.brute?3.2:0.95;
+      g.chill=Math.min(1,g.chill+dt/(inWater?freezeTime*.25:freezeTime));
+      sizzle=Math.max(sizzle,.12);
+      g.steam-=dt;
+      if(g.steam<=0){ g.steam=.07; particles.push({x:g.x+rand(-g.r,g.r)*.7,y:g.y-g.r*.4,vx:rand(-1.5,1.5),vy:rand(-7,-4),life:rand(.4,.8),t:0,size:rand(.7,1.5),color:'rgba(255,255,255,.5)',grav:-2}); }
+      if(g.chill>=1){ freezeGolem(g,inWater); continue; }
+    } else {
+      g.chill=Math.max(0,g.chill-.15*dt);
+    }
+    // melt the ice under and around the golem
+    const meltTile=(x,y,amt)=>{
+      const i=tileIndexAt(x,y); if(i>=0)grid[i]=Math.min(1,grid[i]+amt);
+    };
+    meltTile(g.x,g.y,1.6*dt);
+    meltTile(g.x+g.r*.6,g.y,0.5*dt); meltTile(g.x-g.r*.6,g.y,0.5*dt);
+    meltTile(g.x,g.y+g.r*.6,0.5*dt); meltTile(g.x,g.y-g.r*.6,0.5*dt);
+    // lumber toward the castle gate, swaying
+    const sway=Math.sin(state.time*g.sway+g.phase)*4;
+    const tx=GATE.x+sway, ty=gateY();
+    const dx=tx-g.x, dy=ty-g.y, d=Math.max(1,hyp(dx,dy));
+    let sp=g.speed*(1-g.chill*.75)*(inWater?.6:1);
+    g.x+=dx/d*sp*dt; g.y+=dy/d*sp*dt;
+    // steam off open water around a hot golem
+    if(inWater&&Math.random()<.25)particles.push({x:g.x+rand(-g.r,g.r),y:g.y,vx:rand(-1,1),vy:rand(-6,-3),life:rand(.5,.9),t:0,size:rand(.8,1.7),color:'rgba(255,255,255,.45)',grav:-2});
+    // arrival at the castle
+    if(g.y>lakeBottom()+1.5){
+      golems.splice(gi,1);
+      state.hearts--; state.shake=1; state.flash=1;
+      state.events.push({type:'castleHit',hearts:state.hearts});
+      addPop(GATE.x,lakeBottom()-4,'CASTLE HIT!','#ff9d7a');
+      burst(g.x,g.y,22,{sp0:4,sp1:13,s0:.8,s1:2,colors:['#ffd23e','#ff7a1a','#fff3c4','#9fdcff'],up:5});
+      SFX.alarm(); SFX.thud();
+      updateHUD();
+      if(state.hearts<=0){ gameOver(); return; }
+      continue;
+    }
+  }
+  setSizzle(sizzle);
+  for(const g of golems)g.inBreath=false;
+}
+
+function freezeGolem(g,inWater){
+  g.state='statue'; g.timer=.85;
+  let pts=g.brute?400:100;
+  if(inWater){ pts+=50; addPop(g.x,g.y-g.r-3,'THERMAL SHOCK +50','#8ff7ff'); }
+  state.score+=pts; state.frozen++;
+  state.events.push({type:'freeze',x:g.x,y:g.y,brute:g.brute,thermal:inWater,score:state.score});
+  addPop(g.x,g.y-g.r-6,'+'+pts,'#dff6ff');
+  burst(g.x,g.y,18,{sp0:3,sp1:10,s0:.6,s1:1.6,colors:['#eafcff','#9fdcff','#ffffff']});
+  SFX.crackle(); SFX.frozen();
+  if(g.brute)state.shake=Math.max(state.shake,.6);
+  updateHUD();
+}
+
+function updateFx(dt){
+  for(let i=particles.length-1;i>=0;i--){
+    const p=particles[i]; p.t+=dt;
+    if(p.t>=p.life){ particles.splice(i,1); continue; }
+    p.vy+=(p.grav||0)*dt; p.x+=p.vx*dt; p.y+=p.vy*dt;
+  }
+  for(let i=pops.length-1;i>=0;i--){
+    const p=pops[i]; p.t+=dt; p.y-=9*dt;
+    if(p.t>1.1)pops.splice(i,1);
+  }
+}
+
+// ---------- rendering ----------
+function heatColor(chill){
+  // chill 0 = white-hot, .5 = orange, 1 = dark cold rock
+  if(chill<.5){ const t=chill*2; return [lerp(255,255,t)|0, lerp(243,122,t)|0, lerp(196,26,t)|0]; }
+  const t=(chill-.5)*2; return [lerp(255,58,t)|0, lerp(122,63,t)|0, lerp(26,74,t)|0];
+}
+function render(){
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  const bgGrad=ctx.createLinearGradient(0,0,0,VH);
+  bgGrad.addColorStop(0,'#123f63'); bgGrad.addColorStop(1,'#0a2c47');
+  ctx.fillStyle=bgGrad; ctx.fillRect(0,0,VW,VH);
+  ctx.save();
+  let sx=0, sy=0;
+  if(state.shake>0){ sx=rand(-1,1)*state.shake*1.4; sy=rand(-1,1)*state.shake*1.4; }
+  ctx.translate(OX+sx*SCALE*.3, OY+sy*SCALE*.3);
+  ctx.scale(SCALE,SCALE);
+  drawShores();
+  drawTiles();
+  drawCastle();
+  for(const g of golems)drawGolem(g);
+  drawDragon();
+  drawParticles();
+  drawPops();
+  ctx.restore();
+  if(state.flash>0){ ctx.fillStyle=`rgba(255,120,60,${(state.flash*.35).toFixed(3)})`; ctx.fillRect(0,0,VW,VH); }
+}
+function drawShores(){
+  ctx.fillStyle='#5b6d7d'; ctx.fillRect(-6,-6,112,LAKE_TOP+6);
+  ctx.fillStyle='#8296a6';
+  for(let i=0;i<9;i++){ const x=i*13-4; ctx.beginPath(); ctx.moveTo(x,LAKE_TOP+1); ctx.lineTo(x+6,1); ctx.lineTo(x+12,LAKE_TOP+1); ctx.closePath(); ctx.fill(); }
+  ctx.fillStyle='#e8f4fa'; ctx.fillRect(-6,-6,112,3.4);
+  ctx.fillStyle='#54707f'; ctx.fillRect(-6,lakeBottom()+5,112,WORLD_H-lakeBottom());
+  ctx.fillStyle='#dfeef7'; ctx.fillRect(-6,lakeBottom()+5,112,2.2);
+}
+function drawTiles(){
+  const t=state.time;
+  for(let r=0;r<ROWS;r++)for(let c=0;c<COLS;c++){
+    const i=r*COLS+c, m=grid[i];
+    const x=c*TILE, y=LAKE_TOP+r*TILE, sh=tileShade[i];
+    if(m>=1){
+      const wob=Math.sin(t*1.7+i*1.3)*.04;
+      ctx.fillStyle=`rgb(${(26+wob*60)|0},${(92+wob*40)|0},${(138+wob*30)|0})`;
+      ctx.fillRect(x,y,TILE+.3,TILE+.3);
+      ctx.fillStyle='rgba(255,255,255,.10)';
+      ctx.fillRect(x+.6,y+1+((i*7)%3),TILE-2.4,.55);
+    } else if(m>0){
+      const R=lerp(178,26,m)|0, G=lerp(224,92,m)|0, B=lerp(243,138,m)|0;
+      ctx.fillStyle=`rgb(${R},${G},${B})`;
+      ctx.fillRect(x,y,TILE+.3,TILE+.3);
+      ctx.fillStyle='rgba(255,255,255,.35)';
+      ctx.fillRect(x+.8,y+.8,TILE-1.6,.5);
+    } else {
+      const v=(sh*14)|0;
+      ctx.fillStyle=`rgb(${178+v},${224+v},${243})`;
+      ctx.fillRect(x,y,TILE+.3,TILE+.3);
+      if(tileCrack[i]){
+        ctx.strokeStyle='rgba(255,255,255,.5)'; ctx.lineWidth=.28;
+        ctx.beginPath();
+        ctx.moveTo(x+1+sh*2,y+1.2); ctx.lineTo(x+2.6,y+2.6); ctx.lineTo(x+2.1,y+4.1);
+        ctx.stroke();
+      }
+    }
+  }
+}
+function drawCastle(){
+  const baseY=WORLD_H, topY=WORLD_H-13.5, x0=26, x1=74;
+  const dmg=(3-state.hearts)/3;
+  const sag=dmg*2.2;
+  ctx.fillStyle='#bfe9fa';
+  ctx.fillRect(x0,topY+3+sag*.4,x1-x0,baseY-(topY+3));
+  ctx.fillStyle='#a5dcf5';
+  ctx.fillRect(x0,topY+3+sag*.4,x1-x0,2.2);
+  for(const tx of [x0+1.5,x1-9.5]){
+    ctx.fillStyle='#cdeffb';
+    ctx.fillRect(tx,topY+sag,8,baseY-topY);
+    ctx.fillStyle='#7cc7ee';
+    ctx.beginPath(); ctx.moveTo(tx-1,topY+sag); ctx.lineTo(tx+4,topY-3.6+sag); ctx.lineTo(tx+9,topY+sag); ctx.closePath(); ctx.fill();
+  }
+  ctx.fillStyle='#dff6ff';
+  for(let x=x0+11;x<x1-12;x+=5.4)ctx.fillRect(x,topY+1.1+sag*.4,3,2.4);
+  ctx.fillStyle='#2b6ea8';
+  ctx.beginPath(); ctx.moveTo(45,baseY); ctx.lineTo(45,baseY-6.4); ctx.arc(50,baseY-6.4,5,Math.PI,0); ctx.lineTo(55,baseY); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#ffe9a8'; ctx.fillRect(48.9,baseY-5.4,2.2,3.4);
+  ctx.fillStyle='#ffedb5';
+  ctx.fillRect(33,topY+6.4,2.4,3.2); ctx.fillRect(64.6,topY+6.4,2.4,3.2); ctx.fillRect(48.8,topY+5.6,2.4,3);
+  if(dmg>0){
+    ctx.strokeStyle='rgba(70,120,160,.75)'; ctx.lineWidth=.5;
+    ctx.beginPath(); ctx.moveTo(38,topY+4); ctx.lineTo(40,topY+8); ctx.lineTo(39,topY+11); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(62,topY+5); ctx.lineTo(60.5,topY+9.5); ctx.stroke();
+    ctx.fillStyle='rgba(70,150,205,.55)';
+    ctx.fillRect(30,baseY-1.6,7,1.6); ctx.fillRect(63,baseY-1.6,8,1.6);
+  }
+  if(dmg>=.99){ ctx.fillStyle='rgba(43,110,168,.5)'; ctx.fillRect(x0,baseY-3,x1-x0,3); }
+}
+function drawGolem(g){
+  const sinkP=g.state==='sink'? (0.7-g.timer)/0.7 : 0;
+  const sinkOff=sinkP*g.r*1.6;
+  const alpha=g.state==='sink'? 1-sinkP : 1;
+  ctx.save();
+  ctx.globalAlpha=alpha;
+  ctx.translate(g.x,g.y+sinkOff);
+  if(meltAt(g.x,g.y)>=1&&g.state==='walk'){
+    ctx.strokeStyle='rgba(220,245,255,.5)'; ctx.lineWidth=.5;
+    ctx.beginPath(); ctx.ellipse(0,g.r*.55,g.r*1.25,g.r*.5,0,0,6.283); ctx.stroke();
+  }
+  ctx.fillStyle='rgba(10,40,66,.25)';
+  ctx.beginPath(); ctx.ellipse(0,g.r*.8,g.r*1.05,g.r*.4,0,0,6.283); ctx.fill();
+  const statue=g.state!=='walk';
+  let body, glow;
+  if(statue){ body='#a9dcf7'; glow='#8fd0f5'; }
+  else { const hc=heatColor(g.chill); body=`rgb(${hc[0]*.55|0},${hc[1]*.48|0},${hc[2]*.45|0})`; glow=`rgb(${hc[0]},${hc[1]},${hc[2]})`; }
+  const bob=g.state==='walk'?Math.sin(state.time*5+g.phase)*g.r*.06:0;
+  ctx.translate(0,bob);
+  ctx.fillStyle=body;
+  ctx.beginPath(); ctx.arc(-g.r*1.02,g.r*.18,g.r*.42,0,6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(g.r*1.02,g.r*.18,g.r*.42,0,6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(0,0,g.r,0,6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(-g.r*.55,-g.r*.55,g.r*.5,0,6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(g.r*.55,-g.r*.55,g.r*.5,0,6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(0,-g.r*.78,g.r*.52,0,6.283); ctx.fill();
+  if(statue){ // crisp frozen silhouette against the pale ice
+    ctx.strokeStyle='#4a7ca8'; ctx.lineWidth=.45;
+    ctx.beginPath(); ctx.arc(0,0,g.r,0,6.283); ctx.stroke();
+    ctx.beginPath(); ctx.arc(0,-g.r*.78,g.r*.52,0,6.283); ctx.stroke();
+    ctx.beginPath(); ctx.arc(-g.r*1.02,g.r*.18,g.r*.42,0,6.283); ctx.stroke();
+    ctx.beginPath(); ctx.arc(g.r*1.02,g.r*.18,g.r*.42,0,6.283); ctx.stroke();
+  }
+  // molten core: glows white-hot/orange, dies as the golem cools
+  if(!statue){
+    ctx.save();
+    ctx.globalAlpha=alpha*(1-g.chill*.6);
+    ctx.fillStyle=glow;
+    ctx.beginPath(); ctx.arc(0,-g.r*.08,g.r*.58,0,6.283); ctx.fill();
+    ctx.restore();
+  }
+  ctx.strokeStyle=glow; ctx.lineWidth=g.brute?.55:.42; ctx.globalAlpha=alpha*(statue?.8:1);
+  for(const cr of g.cracks){
+    ctx.beginPath();
+    ctx.moveTo(cr[0]*g.r,cr[1]*g.r);
+    ctx.lineTo((cr[0]+cr[2])*.7*g.r,(cr[1]+cr[3])*.7*g.r);
+    ctx.lineTo(cr[2]*g.r,cr[3]*g.r);
+    ctx.stroke();
+  }
+  ctx.globalAlpha=alpha;
+  ctx.fillStyle=statue?'#5e93b8':'#fff3c4';
+  ctx.beginPath(); ctx.arc(-g.r*.2,-g.r*.82,g.r*.09,0,6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(g.r*.2,-g.r*.82,g.r*.09,0,6.283); ctx.fill();
+  if(!statue&&g.chill>.05){
+    ctx.fillStyle=`rgba(220,246,255,${(g.chill*.5).toFixed(2)})`;
+    ctx.beginPath(); ctx.arc(0,-g.r*.3,g.r*(0.4+g.chill*.55),0,6.283); ctx.fill();
+  }
+  if(statue){
+    ctx.fillStyle='rgba(255,255,255,.9)';
+    ctx.font=`900 ${g.brute?3.4:2.6}px ui-rounded,system-ui`;
+    ctx.textAlign='center';
+    ctx.fillText('✦',-g.r*.5,-g.r*1.1); ctx.fillText('✦',g.r*.55,-g.r*.9);
+  }
+  ctx.restore();
+}
+function drawDragon(){
+  ctx.save();
+  ctx.translate(dragon.x,dragon.y);
+  if(state.breathing){
+    const o={x:Math.cos(dragon.face)*3.2,y:Math.sin(dragon.face)*3.2};
+    const grad=ctx.createRadialGradient(o.x,o.y,2,o.x,o.y,BREATH_RANGE);
+    grad.addColorStop(0,'rgba(220,248,255,.5)'); grad.addColorStop(1,'rgba(140,210,255,0)');
+    ctx.fillStyle=grad;
+    ctx.beginPath(); ctx.moveTo(o.x,o.y);
+    ctx.arc(o.x,o.y,BREATH_RANGE,dragon.face-BREATH_HALF,dragon.face+BREATH_HALF);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.rotate(dragon.face+Math.PI/2);
+  const flap=Math.sin(dragon.wing)*2.4;
+  ctx.fillStyle='rgba(10,40,66,.22)';
+  ctx.beginPath(); ctx.ellipse(0,2.6,4.6,1.7,0,0,6.283); ctx.fill();
+  ctx.fillStyle='#5db9ec';
+  for(const s of [-1,1]){
+    ctx.save(); ctx.scale(s,1); ctx.rotate(-flap*.06);
+    ctx.beginPath(); ctx.moveTo(1.2,-1); ctx.quadraticCurveTo(6.5,-4.5-flap*.5,8.6,-.5); ctx.quadraticCurveTo(5.5,.4,4.6,2.4); ctx.quadraticCurveTo(2.6,1,1.2,1.6); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle='#3a9bdc';
+  ctx.beginPath(); ctx.moveTo(-1.4,3.4); ctx.lineTo(0,7.6); ctx.lineTo(1.4,3.4); ctx.closePath(); ctx.fill();
+  ctx.fillStyle='#9fdcff';
+  ctx.beginPath(); ctx.moveTo(-1.8,6.4); ctx.lineTo(0,9); ctx.lineTo(1.8,6.4); ctx.closePath(); ctx.fill();
+  const bodyGrad=ctx.createLinearGradient(0,-4.6,0,4.4);
+  bodyGrad.addColorStop(0,'#8fd8ff'); bodyGrad.addColorStop(1,'#3f9ede');
+  ctx.fillStyle=bodyGrad;
+  ctx.beginPath(); ctx.ellipse(0,0,2.7,4.4,0,0,6.283); ctx.fill();
+  ctx.fillStyle='#e6f8ff';
+  ctx.beginPath(); ctx.ellipse(0,.7,1.5,3,0,0,6.283); ctx.fill();
+  ctx.fillStyle='#8fd8ff';
+  ctx.beginPath(); ctx.arc(0,-4.6,2.15,0,6.283); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(0,-6,1.35,1.15,0,0,6.283); ctx.fill();
+  ctx.fillStyle='#eafcff';
+  for(const s of [-1,1]){
+    ctx.beginPath(); ctx.moveTo(s*1.5,-6); ctx.lineTo(s*2.7,-8.2); ctx.lineTo(s*.7,-6.9); ctx.closePath(); ctx.fill();
+    ctx.fillStyle='#5db9ec';
+    ctx.beginPath(); ctx.moveTo(s*2,-4.6); ctx.lineTo(s*3.6,-5.4); ctx.lineTo(s*2.1,-3.4); ctx.closePath(); ctx.fill();
+    ctx.fillStyle='#eafcff';
+  }
+  ctx.fillStyle='#0d2f4a';
+  ctx.beginPath(); ctx.arc(-.85,-5.1,.34,0,6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(.85,-5.1,.34,0,6.283); ctx.fill();
+  if(state.breathing){ ctx.fillStyle='rgba(255,255,255,.8)'; ctx.beginPath(); ctx.arc(0,-7.2,.6,0,6.283); ctx.fill(); }
+  ctx.restore();
+}
+function drawParticles(){
+  for(const p of particles){
+    ctx.globalAlpha=1-p.t/p.life;
+    ctx.fillStyle=p.color;
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,6.283); ctx.fill();
+  }
+  ctx.globalAlpha=1;
+}
+function drawPops(){
+  ctx.textAlign='center';
+  for(const p of pops){
+    ctx.globalAlpha=1-p.t/1.1;
+    ctx.font='900 3.6px ui-rounded,system-ui';
+    ctx.fillStyle=p.color;
+    ctx.strokeStyle='rgba(10,40,66,.6)'; ctx.lineWidth=.8;
+    ctx.strokeText(p.text,p.x,p.y); ctx.fillText(p.text,p.x,p.y);
+  }
+  ctx.globalAlpha=1;
+}
+
+// ---------- main loop ----------
+resize();
+let lastT=performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  let dt=(now-lastT)/1000; lastT=now;
+  dt=Math.min(dt,.05);
+  update(dt);
+  render();
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
