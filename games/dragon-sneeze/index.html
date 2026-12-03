@@ -197,7 +197,7 @@ function freshDragonAnim(face){
     bank:0,bobPhase:0,bobAmp:.05,tail1:0,tail2:0,squash:0,recoil:0,prevCharge:0,
     horn:0,hornV:0,wasAir:false,dustT:0,smokeT:0};
 }
-const dragon={x:36,y:88,face:0,speed:0,hop:0,hopV:0,invuln:0,wing:0,anim:freshDragonAnim(0)};
+const dragon={x:36,y:88,vx:0,vy:0,face:0,speed:0,hop:0,hopV:0,invuln:0,wing:0,anim:freshDragonAnim(0)};
 let knights=[], sheep=[], particles=[], pops=[], flames=[];
 window.__DRAGON_SNEEZE__={state,dragon,get knights(){return knights},get sheep(){return sheep}};
 
@@ -205,7 +205,7 @@ function resetGame(){
   state.mode='play'; state.time=0; state.score=0; state.hearts=3; state.wave=0;
   state.roasted=0; state.sheepHarmed=0; state.charge=0; state.charging=false; state.chargeLock=false;
   state.cooldown=0; state.shake=0; state.flash=0; state.between=.7; state.lastSneeze=null; state.events.length=0;
-  dragon.x=WORLD_W*.36; dragon.y=WORLD_H*.52; dragon.face=0; dragon.hop=0; dragon.hopV=0; dragon.invuln=0; dragon.anim=freshDragonAnim(0);
+  dragon.x=WORLD_W*.36; dragon.y=WORLD_H*.52; dragon.vx=0; dragon.vy=0; dragon.face=0; dragon.hop=0; dragon.hopV=0; dragon.invuln=0; dragon.anim=freshDragonAnim(0);
   knights=[]; particles=[]; pops=[]; flames=[];
   sheep=[]; for(let i=0;i<4;i++)spawnSheep(true);
   document.getElementById('startPanel').style.display='none';
@@ -339,15 +339,40 @@ function update(dt){
     updateFx(dt); return;
   }
 
-  if(mag>.12){dragon.face=Math.atan2(my,mx);}
+  // ---- steering, gentled (round 3): Cherie found the old controls too
+  // twitchy — face snapped instantly to the stick angle and velocity was
+  // applied raw. Now: a real deadzone (gptouch already zeroes the first
+  // 18% of throw and rescales; the small guard here kills residual jitter),
+  // an input curve (small deflections = fine aim), a turn rate capped and
+  // scaled by deflection (the capped step can never overshoot the target
+  // heading), and velocity that eases in and glides out. Top speed, hop
+  // and sneeze timing are unchanged. ----
+  const DZ=.05;
+  let tMag=0, tvx=0, tvy=0;
+  if(mag>DZ){
+    const cm=(Math.min(mag,1)-DZ)/(1-DZ);            // 0..1 of travel past the guard
+    tMag=Math.pow(cm,1.25);                          // input curve: soft near center
+    const target=Math.atan2(my,mx);
+    const maxTurn=5.2*tMag;                          // rad/s at this deflection
+    const dA=angDiff(target,dragon.face);
+    dragon.face+=clamp(dA,-maxTurn*dt,maxTurn*dt);
+    tvx=Math.cos(target)*tMag*23; tvy=Math.sin(target)*tMag*23;
+  }
   const hopBoost=dragon.hop>0?1.12:1;
-  dragon.x=clamp(dragon.x+mx*23*hopBoost*dt,5,WORLD_W-5);
-  dragon.y=clamp(dragon.y+my*23*hopBoost*dt,7,WORLD_H-7);
-  dragon.wing+=dt*(mag>.12?18:8);
+  tvx*=hopBoost; tvy*=hopBoost;
+  const accel=tMag>0?85:60;                          // ease in fast, glide out gently
+  let dvx=tvx-dragon.vx, dvy=tvy-dragon.vy;
+  const dl=hyp(dvx,dvy), maxD=accel*dt;
+  if(dl>maxD){dvx*=maxD/dl;dvy*=maxD/dl;}
+  dragon.vx+=dvx; dragon.vy+=dvy;
+  dragon.x=clamp(dragon.x+dragon.vx*dt,5,WORLD_W-5);
+  dragon.y=clamp(dragon.y+dragon.vy*dt,7,WORLD_H-7);
+  const moving=hyp(dragon.vx,dragon.vy)>3;
+  dragon.wing+=dt*(moving?18:8);
   if(dragon.hop>0)dragon.hop-=dt;
   if(dragon.invuln>0)dragon.invuln-=dt;
   if(state.cooldown>0)state.cooldown-=dt;
-  updateDragonAnim(dt,mag>.12);
+  updateDragonAnim(dt,moving);
 
   const aHeld=!!ti.a||keyA;
   if(!aHeld)state.chargeLock=false;
@@ -458,18 +483,24 @@ function updateDragonAnim(dt,moving){
   A.recoil=Math.max(0,A.recoil-dt*5);
   // horn / ear spring — secondary bounce that settles on its own
   A.hornV+=(-A.horn*110-A.hornV*11)*dt; A.horn+=A.hornV*dt;
-  // little dust puffs kicked up at his feet while running
+  // little dust puffs kicked up at the rear feet while running (the feet
+  // sit at local (-2.8, ±3.5) on the top-down dragon — rotate into world)
   if(moving&&!air){
     A.dustT-=dt;
     if(A.dustT<=0){A.dustT=.085;
-      particles.push({x:dragon.x-Math.cos(face)*3+rand(-1,1),y:dragon.y+3.8,vx:-Math.cos(face)*3+rand(-1.5,1.5),vy:rand(-2.5,-.5),life:rand(.3,.5),max:.5,color:['#d8e6a0','#b9d97e','#efe6bb'][(Math.random()*3)|0],r:rand(.5,1.1),grav:-3});}
+      A.dustSide=-(A.dustSide||1);
+      const lx=-2.8, ly=A.dustSide*3.5, cf=Math.cos(face), sf=Math.sin(face);
+      particles.push({x:dragon.x+cf*lx-sf*ly,y:dragon.y+sf*lx+cf*ly,vx:-cf*3+rand(-1.5,1.5),vy:-sf*3+rand(-1.5,1.5),life:rand(.3,.5),max:.5,color:['#d8e6a0','#b9d97e','#efe6bb'][(Math.random()*3)|0],r:rand(.5,1.1),grav:-3});}
   }
-  // charge smoke curling out of the nostrils — anticipation you can see
+  // charge smoke curling out of BOTH nostrils — anticipation you can see
   if(state.charging&&state.charge>.35){
     A.smokeT-=dt;
     if(A.smokeT<=0){A.smokeT=.07;
       const lift=(dragon.hop>0?Math.sin((.46-dragon.hop)/.46*Math.PI)*4.2:0)+A.bobAmp*Math.abs(Math.sin(A.bobPhase));
-      particles.push({x:dragon.x+Math.cos(face)*8.4-Math.sin(face)*-.5,y:dragon.y-lift+Math.sin(face)*8.4+Math.cos(face)*-.5,vx:Math.cos(face)*4+rand(-1,1),vy:rand(-4,-2),life:rand(.35,.55),max:.55,color:'rgba(215,225,215,.75)',r:rand(.6,1.3),grav:-7});}
+      const cf=Math.cos(face), sf=Math.sin(face);
+      for(const nly of[-.65,.65]){
+        particles.push({x:dragon.x+cf*7.7-sf*nly,y:dragon.y-lift+sf*7.7+cf*nly,vx:cf*4+rand(-1,1),vy:sf*4+rand(-2.5,-.5),life:rand(.35,.55),max:.55,color:'rgba(215,225,215,.75)',r:rand(.6,1.3),grav:-7});}
+    }
   }
 }
 
@@ -543,31 +574,47 @@ function drawKnight(k){
   ctx.beginPath();ctx.moveTo(nx-nr,ny);ctx.lineTo(nx+nr,ny);ctx.moveTo(nx,ny-nr*.72);ctx.lineTo(nx,ny+nr*.72);ctx.stroke();
   if(k.stunned>0){ctx.font=`900 ${4.5*SCALE}px sans-serif`;ctx.textAlign='center';const [sx,sy]=W2S(k.x,y-9);ctx.fillStyle='#fff176';ctx.fillText('✦ ✦',sx,sy);}
 }
-function drawWing(shx,shy,rot,far,flex,s){
-  // one wing: arm bone to the tip, scalloped membrane behind it.
-  // `flex` bends the tip with a phase lag so the membrane trails the beat.
-  ctx.save();ctx.translate(shx*s,shy*s);ctx.rotate(rot);
-  const sc=far?.86:1; ctx.scale(sc,sc);
-  const ex=-2.3*s,ey=-3.2*s,tx=-6.1*s,ty=(-4.4+flex)*s;
-  const g=ctx.createLinearGradient(0,0,tx,ty);
-  if(far){g.addColorStop(0,'#e8933f');g.addColorStop(1,'#c4681f');}
+function rotP(px,py,a){const c=Math.cos(a),sn=Math.sin(a);return [px*c-py*sn,px*sn+py*c];}
+function drawWingTD(side,sweep,flex,fold,spread,s){
+  // TOP-DOWN wing, drawn in its own frame: +x = back along the body,
+  // +y = out to this side. The flap is an IN-PLANE sweep about the shoulder
+  // (spread open <-> swept back); `flex` bends the tip with the phase lag
+  // from round 2 so the membrane trails the beat. Folded = rotated back
+  // along the body and narrowed. The caller mirrors via side.
+  ctx.save();
+  ctx.translate(-0.7*s,side*2.45*s);
+  ctx.scale(s,s*side);
+  ctx.scale(1,spread);
+  ctx.rotate(lerp(sweep,.5,fold));           // +.5 rad tucks the tip back along the body
+  const E=[-1.9,2.9];
+  const fl=flex*.4;
+  let T=rotP(-6.6-E[0],4.4-E[1],fl); T=[T[0]+E[0],T[1]+E[1]];
+  let S1=rotP(-4.9-E[0],2.3-E[1],fl*.6); S1=[S1[0]+E[0],S1[1]+E[1]];
+  const g=ctx.createLinearGradient(0,0,T[0],T[1]);
+  if(side<0){g.addColorStop(0,'#f7a94b');g.addColorStop(1,'#e07f2e');}
   else{g.addColorStop(0,'#ffc966');g.addColorStop(1,'#ff8f3f');}
   ctx.fillStyle=g;
   ctx.beginPath();
-  ctx.moveTo(0,0);
-  ctx.quadraticCurveTo(ex-.4*s,ey-.7*s,tx,ty);                 // leading edge out to the tip
-  ctx.quadraticCurveTo(tx+1.6*s,ty+2.1*s,-3.9*s,.1*s);         // first scallop
-  ctx.quadraticCurveTo(-2.7*s,1.0*s,-1.5*s,.7*s);              // second scallop
-  ctx.quadraticCurveTo(-.5*s,.35*s,0,0);
-  ctx.fill();
+  ctx.moveTo(.9,.2);
+  ctx.quadraticCurveTo(E[0],E[1],T[0],T[1]);            // leading edge out to the tip
+  ctx.quadraticCurveTo(T[0]+1.2,T[1]-1.5,S1[0],S1[1]);  // tip scallop
+  ctx.quadraticCurveTo(-3.5,1.9,-3.0,1.7);              // scallops back to the body
+  ctx.quadraticCurveTo(-1.9,1.2,-1.2,1.0);
+  ctx.quadraticCurveTo(-.6,.4,-.5,.1);
+  ctx.closePath();ctx.fill();
   // wing bones over the membrane
-  ctx.strokeStyle=far?'rgba(146,74,20,.6)':'rgba(176,94,26,.55)';ctx.lineWidth=.5*s;ctx.lineCap='round';
-  ctx.beginPath();ctx.moveTo(0,0);ctx.quadraticCurveTo(ex-.4*s,ey-.7*s,tx,ty);ctx.stroke();
-  ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-3.9*s,.1*s);ctx.stroke();
-  ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-1.5*s,.7*s);ctx.stroke();
+  ctx.strokeStyle='rgba(176,94,26,.55)';ctx.lineWidth=.45;ctx.lineCap='round';
+  ctx.beginPath();ctx.moveTo(0,0);ctx.quadraticCurveTo(E[0],E[1],T[0],T[1]);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-3.0,1.7);ctx.stroke();
+  ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-1.2,1.0);ctx.stroke();
   ctx.restore();
 }
 function drawDragon(){
+  // ---- ROUND 3: a TRUE TOP-DOWN dragon. Bilaterally symmetric about the
+  // heading axis, so rotation reads naturally at any heading: spine and
+  // spikes down the CENTER line, a wing on EACH side flapping in-plane,
+  // FOUR feet (two per side) trotting in a diagonal gait. No belly, no
+  // feet-along-one-side — that was the round-2 side-view sticker. ----
   const A=dragon.anim;
   const hopLift=dragon.hop>0?Math.sin((.46-dragon.hop)/.46*Math.PI)*4.2:0;
   const bob=A.bobAmp*Math.abs(Math.sin(A.bobPhase));
@@ -576,17 +623,18 @@ function drawDragon(){
   const shS=1-hopLift*.05-bob*.05;
   ellipse(dragon.x,dragon.y+4,5.4*shS,1.55*shS,0,`rgba(50,90,40,${clamp(.30-hopLift*.026,.13,.30)})`);
   const [sx,sy]=W2S(x,y),s=SCALE;
-  // squash & stretch: landing squash and the charge crouch flatten him,
-  // the sneeze recoil and the hop's height stretch him back out
+  // squash & stretch, top-down style: landing squash / charge crouch SPLAT
+  // him (shorter front-to-back, wider side-to-side); the sneeze recoil and
+  // the hop's height stretch him out along his heading instead.
   const crouch=state.charging?state.charge:0;
   let flat=A.squash*.9+crouch*.55-A.recoil*.5-(hopLift/4.2)*.3;
   flat=clamp(flat,-.55,1);
-  ctx.save();ctx.translate(sx,sy);ctx.rotate(A.bodyAng+A.bank*.35);
-  ctx.scale(1+.20*flat,1-.26*flat);
+  ctx.save();ctx.translate(sx,sy);ctx.rotate(A.bodyAng);
+  ctx.scale(1-.16*flat,1+.22*flat);
   if(dragon.invuln>0&&((state.time*14)|0)%2===0)ctx.globalAlpha=.45;
-  // ---- tail: two lagged segments; the spade tip arrives last ----
+  // ---- tail: two lagged segments off the REAR CENTER; tip arrives last ----
   const th1=Math.PI-A.tail1, th2=Math.PI-A.tail2;
-  const t0x=-4.2*s,t0y=1.0*s;
+  const t0x=-4.2*s,t0y=0;
   const t1x=t0x+Math.cos(th1)*3.0*s, t1y=t0y+Math.sin(th1)*3.0*s;
   const t2x=t1x+Math.cos(th2)*2.6*s, t2y=t1y+Math.sin(th2)*2.6*s;
   ctx.strokeStyle='#2f9e63';ctx.lineCap='round';
@@ -596,68 +644,90 @@ function drawDragon(){
   ctx.save();ctx.translate(t2x,t2y);ctx.rotate(th2);
   ctx.fillStyle='#ffd23f';ctx.beginPath();ctx.moveTo(.5*s,0);ctx.lineTo(-1.9*s,-1.3*s);ctx.lineTo(-1.9*s,1.3*s);ctx.closePath();ctx.fill();
   ctx.restore();
-  // ---- wings: far one darker and higher, both behind the body ----
+  // ---- wings: one on EACH side, sweeping in the ground plane. The wing
+  // on the inside of a turn tucks a little; the outside one spreads. ----
+  const sweep=A.flapAng*.55-.07;
   const flex=Math.sin(A.flapPhase-.7)*.9*A.flapAmp*(1-A.fold);
-  const wingRot=lerp(A.flapAng,-1.02,A.fold);
-  drawWing(-.3,-2.5,wingRot+A.bank*.5*(1-A.fold),true,flex*.8,s);
-  drawWing(-1.0,-1.9,wingRot-A.bank*.35*(1-A.fold),false,flex,s);
-  // ---- little feet, trotting in step with the bob ----
-  const trot=A.bobPhase, tAmp=A.moveBlend, tuck=dragon.hop>0?.8:0;
-  ctx.fillStyle='#27a05a';
-  ctx.beginPath();ctx.ellipse((-2.4+Math.sin(trot)*1.05*tAmp)*s,(4.1-Math.max(0,Math.sin(trot))*.5*tAmp-tuck)*s,1.55*s,.8*s,0,0,Math.PI*2);ctx.fill();
-  ctx.beginPath();ctx.ellipse((2.8+Math.sin(trot+Math.PI)*1.05*tAmp)*s,(4.1-Math.max(0,Math.sin(trot+Math.PI))*.5*tAmp-tuck)*s,1.55*s,.8*s,0,0,Math.PI*2);ctx.fill();
-  // ---- body: radial light from the back, dark dorsal, lit belly ----
-  const bg2=ctx.createRadialGradient(-1.4*s,-2.0*s,1.2*s,0,0,5.8*s);
-  bg2.addColorStop(0,'#6ad98f');bg2.addColorStop(.45,'#3cb96e');bg2.addColorStop(1,'#22824c');
+  for(const side of[-1,1]){
+    const spread=(1-.38*A.fold)*(1+A.bank*.30*side);
+    drawWingTD(side,sweep,flex,A.fold,spread,s);
+  }
+  // ---- FOUR feet, two per side at the body's corners, sticking out
+  // sideways. Diagonal gait: front-left + rear-right step together. ----
+  const trot=A.bobPhase, mv=A.moveBlend, airTuck=dragon.hop>0?.45:0;
+  for(const [fx,fy,pair] of [[2.5,4.0,0],[-2.7,4.0,1],[2.5,-4.0,1],[-2.7,-4.0,0]]){
+    const ph=trot+pair*Math.PI;
+    const step=Math.sin(ph)*1.0*mv;                    // slide along the body axis
+    const lift=Math.max(0,Math.sin(ph))*mv;            // 0 = planted, 1 = mid-step
+    const out=(Math.abs(fy)-airTuck*1.3)*(1-.10*lift);
+    ctx.fillStyle=lift>.5?'#27a05a':'#1e7d46';
+    ctx.beginPath();
+    ctx.ellipse((fx+step)*s,Math.sign(fy)*out*s,(1.6-.25*lift)*s,(1.15-.2*lift)*s,Math.sign(fy)*.35,0,Math.PI*2);
+    ctx.fill();
+  }
+  // ---- body: an oval back seen from above — bright spine ridge in the
+  // middle, darker toward the edges, soft shading down both flanks ----
+  const bg2=ctx.createRadialGradient(1.0*s,0,1.0*s,0,0,5.9*s);
+  bg2.addColorStop(0,'#6ad98f');bg2.addColorStop(.5,'#3cb96e');bg2.addColorStop(1,'#22824c');
   ctx.fillStyle=bg2;ctx.beginPath();ctx.ellipse(0,0,5.1*s,4.05*s,0,0,Math.PI*2);ctx.fill();
   ctx.save();
   ctx.beginPath();ctx.ellipse(0,0,5.1*s,4.05*s,0,0,Math.PI*2);ctx.clip();
-  ctx.fillStyle='rgba(18,96,50,.35)';ctx.beginPath();ctx.ellipse(-.4*s,-3.6*s,5.2*s,2.6*s,0,0,Math.PI*2);ctx.fill(); // darker back
-  const bellyG=ctx.createRadialGradient(1.2*s,1.2*s,.5*s,1.2*s,1.6*s,3.7*s);
-  bellyG.addColorStop(0,'#dcf8cb');bellyG.addColorStop(1,'rgba(185,241,198,0)');
-  ctx.fillStyle=bellyG;ctx.beginPath();ctx.ellipse(1.15*s,1.0*s,3.3*s,2.6*s,0,0,Math.PI*2);ctx.fill();
-  ctx.strokeStyle='rgba(105,175,115,.5)';ctx.lineWidth=.4*s; // belly plate arcs
-  for(const fr of [.45,.68,.9]){ctx.beginPath();ctx.ellipse(1.15*s,1.0*s,3.3*fr*s,2.6*fr*s,0,Math.PI*.18,Math.PI*.82);ctx.stroke();}
+  ctx.fillStyle='rgba(18,96,50,.20)';
+  ctx.beginPath();ctx.ellipse(-.4*s,3.4*s,5.0*s,2.2*s,0,0,Math.PI*2);ctx.fill();
+  ctx.beginPath();ctx.ellipse(-.4*s,-3.4*s,5.0*s,2.2*s,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='rgba(220,255,225,.16)';
+  ctx.beginPath();ctx.ellipse(.3*s,0,3.6*s,1.5*s,0,0,Math.PI*2);ctx.fill();
   ctx.restore();
-  // highlight ridge along the spine + cream back spikes + rim light
+  // spine ridge highlight down the CENTER line
   ctx.strokeStyle='rgba(205,255,215,.5)';ctx.lineWidth=.7*s;ctx.lineCap='round';
-  ctx.beginPath();ctx.moveTo(-4.4*s,-2.2*s);ctx.quadraticCurveTo(-.5*s,-4.35*s,3.4*s,-3.1*s);ctx.stroke();
-  ctx.fillStyle='#ffe89a';
-  for(const [px,py,pa,sz] of [[-3.4,-3.1,-.5,1.5],[-1.2,-3.75,-.15,1.85],[1.1,-3.7,.15,1.6],[3.2,-3.15,.5,1.3]]){
-    ctx.save();ctx.translate(px*s,py*s);ctx.rotate(pa);
-    ctx.beginPath();ctx.moveTo(-sz*.55*s,0);ctx.lineTo(0,-sz*s);ctx.lineTo(sz*.55*s,0);ctx.closePath();ctx.fill();ctx.restore();
+  ctx.beginPath();ctx.moveTo(3.4*s,0);ctx.quadraticCurveTo(0,-.3*s,-4.2*s,0);ctx.stroke();
+  // cream back spikes: diamonds straddling the spine, shrinking to the tail
+  for(const [px,sz] of [[2.6,1.35],[.9,1.65],[-.9,1.55],[-2.5,1.25],[-3.9,.9]]){
+    ctx.fillStyle='rgba(120,90,20,.18)';
+    ctx.beginPath();ctx.moveTo((px+sz*.95)*s,.18*s);ctx.lineTo(px*s,(sz*.55+.18)*s);ctx.lineTo((px-sz*.95)*s,.18*s);ctx.lineTo(px*s,(-sz*.55+.18)*s);ctx.closePath();ctx.fill();
+    ctx.fillStyle='#ffe89a';
+    ctx.beginPath();ctx.moveTo((px+sz*.95)*s,0);ctx.lineTo(px*s,sz*.55*s);ctx.lineTo((px-sz*.95)*s,0);ctx.lineTo(px*s,-sz*.55*s);ctx.closePath();ctx.fill();
   }
-  ctx.strokeStyle='rgba(230,255,235,.45)';ctx.lineWidth=.55*s;
-  ctx.beginPath();ctx.ellipse(0,0,5.05*s,4.0*s,0,Math.PI*1.02,Math.PI*1.5);ctx.stroke();
-  // ---- head group: leads the turn, pulls back to charge, lunges on fire ----
-  const headLead=angDiff(dragon.face,A.bodyAng);
-  ctx.save();ctx.translate(3.0*s,-.5*s);ctx.rotate(headLead);
-  ctx.translate((-crouch*1.0+A.recoil*.9)*s, crouch*.35*s);
-  const hg=ctx.createRadialGradient(.9*s,-1.4*s,.8*s,1.65*s,-.05*s,3.5*s);
+  // ---- head group at the FRONT end: leads the turn, pulls back to
+  // charge, lunges on fire. Snout, paired nostrils, eyes on TOP of the
+  // head, horns and ear fins sweeping back on BOTH sides. ----
+  const headLead=clamp(angDiff(dragon.face,A.bodyAng),-.6,.6);
+  ctx.save();ctx.translate(3.1*s,0);ctx.rotate(headLead);
+  ctx.translate((-crouch*.9+A.recoil*.8)*s,0);
+  // ear fins — flop a beat behind the horns, one per side
+  for(const side of[-1,1]){
+    ctx.save();ctx.translate(-.4*s,side*2.0*s);ctx.rotate(A.horn*.5*side);
+    ctx.fillStyle='#ffb84d';
+    ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-2.6*s,side*1.2*s);ctx.lineTo(-.9*s,side*1.5*s);ctx.closePath();ctx.fill();
+    ctx.strokeStyle='rgba(176,94,26,.55)';ctx.lineWidth=.4*s;
+    ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-2.6*s,side*1.2*s);ctx.stroke();
+    ctx.restore();
+  }
+  // horns, bouncing on their spring, sweeping back on both sides
+  for(const side of[-1,1]){
+    ctx.save();ctx.translate(.6*s,side*2.2*s);ctx.rotate(A.horn*.45*side);ctx.translate(-.6*s,-side*2.2*s);
+    ctx.fillStyle='#fff0a6';
+    ctx.beginPath();ctx.moveTo(1.5*s,side*1.9*s);ctx.lineTo(-1.3*s,side*3.6*s);ctx.lineTo(2.4*s,side*2.9*s);ctx.closePath();ctx.fill();
+    ctx.restore();
+  }
+  const hg=ctx.createRadialGradient(2.4*s,-.8*s,.8*s,1.5*s,0,3.6*s);
   hg.addColorStop(0,'#6fd992');hg.addColorStop(.55,'#43c878');hg.addColorStop(1,'#2b8f56');
-  ctx.fillStyle=hg;ctx.beginPath();ctx.arc(1.65*s,-.05*s,3.05*s,0,Math.PI*2);ctx.fill();
-  // ear fin — flops a beat behind the horns
-  ctx.save();ctx.translate(-.5*s,-2.1*s);ctx.rotate(A.horn*.6);
-  ctx.fillStyle='#ffb84d';ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-2.0*s,-1.4*s);ctx.lineTo(1.0*s,-1.1*s);ctx.closePath();ctx.fill();
-  ctx.strokeStyle='rgba(176,94,26,.55)';ctx.lineWidth=.4*s;ctx.beginPath();ctx.moveTo(0,0);ctx.lineTo(-2.0*s,-1.4*s);ctx.stroke();
-  ctx.restore();
-  // horns, bouncing on their spring
-  ctx.save();ctx.translate(1.2*s,-2.6*s);ctx.rotate(A.horn*.45);ctx.translate(-1.2*s,2.6*s);
-  ctx.fillStyle='#fff0a6';
-  ctx.beginPath();ctx.moveTo(.2*s,-2.65*s);ctx.lineTo(-.75*s,-4.8*s);ctx.lineTo(1.45*s,-3.55*s);ctx.closePath();ctx.fill();
-  ctx.beginPath();ctx.moveTo(2.7*s,-2.75*s);ctx.lineTo(2.65*s,-5.05*s);ctx.lineTo(4.0*s,-3.3*s);ctx.closePath();ctx.fill();
-  ctx.restore();
-  // snout, smile, nostrils (the sneeze source)
-  ctx.fillStyle='#5ed488';ctx.beginPath();ctx.ellipse(4.05*s,.25*s,2.05*s,1.55*s,0,0,Math.PI*2);ctx.fill();
-  ctx.strokeStyle='rgba(23,97,58,.55)';ctx.lineWidth=.35*s;ctx.lineCap='round';
-  ctx.beginPath();ctx.arc(3.5*s,.95*s,1.15*s,Math.PI*.15,Math.PI*.6);ctx.stroke();
-  ctx.fillStyle='#17613a';ctx.beginPath();ctx.arc(4.55*s,-.45*s,.34*s,0,Math.PI*2);ctx.arc(4.55*s,1.0*s,.34*s,0,Math.PI*2);ctx.fill();
-  // eye with a sparkle
-  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(2.05*s,-1.05*s,.92*s,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='#17351f';ctx.beginPath();ctx.arc(2.35*s,-1.05*s,.48*s,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(2.5*s,-1.22*s,.16*s,0,Math.PI*2);ctx.fill();
-  // cheek: a faint blush that puffs up hard as the achoo meter fills
-  ctx.fillStyle=`rgba(255,120,90,${.16+state.charge*.35})`;ctx.beginPath();ctx.arc(3.4*s,1.25*s,(1+state.charge*1.3)*s,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle=hg;ctx.beginPath();ctx.arc(1.5*s,0,2.95*s,0,Math.PI*2);ctx.fill();
+  // snout at the very front, with the paired nostrils the sneeze comes from
+  ctx.fillStyle='#5ed488';ctx.beginPath();ctx.ellipse(3.6*s,0,1.9*s,1.5*s,0,0,Math.PI*2);ctx.fill();
+  ctx.strokeStyle='rgba(23,97,58,.5)';ctx.lineWidth=.35*s;ctx.lineCap='round';
+  ctx.beginPath();ctx.arc(2.9*s,0,1.15*s,-.55,.55);ctx.stroke();
+  ctx.fillStyle='#17613a';
+  ctx.beginPath();ctx.arc(4.6*s,-.55*s,.34*s,0,Math.PI*2);ctx.arc(4.6*s,.55*s,.34*s,0,Math.PI*2);ctx.fill();
+  // TWO eyes on top of the head, pupils toward the front, with sparkles
+  for(const side of[-1,1]){
+    ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(1.9*s,side*1.5*s,.92*s,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#17351f';ctx.beginPath();ctx.arc(2.2*s,side*1.5*s,.48*s,0,Math.PI*2);ctx.fill();
+    ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(2.35*s,side*1.35*s,.16*s,0,Math.PI*2);ctx.fill();
+  }
+  // cheeks: a faint blush on both sides that puffs up as the achoo fills
+  ctx.fillStyle=`rgba(255,120,90,${.16+state.charge*.35})`;
+  for(const side of[-1,1]){ctx.beginPath();ctx.arc(2.9*s,side*1.6*s,(0.8+state.charge*1.0)*s,0,Math.PI*2);ctx.fill();}
   ctx.restore(); // head
   ctx.restore(); // dragon
 }
