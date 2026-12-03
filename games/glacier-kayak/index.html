@@ -301,8 +301,11 @@ function update(dt){
   G.score += player.speed * dt; // ~1 pt per metre
 
   // ---- steering ----
+  // STANDARD: input curve on the stick (gptouch already applied the 0.18
+  // deadzone) — small deflection = fine steering, full throw = full rate.
+  const sxC = Math.sign(sx) * Math.pow(Math.abs(sx), 1.5);
   const turnRate = player.brace ? 15.5 : 8.6;   // brace/lean carves hard
-  player.vx += (sx * turnRate - player.vx) * Math.min(1, dt * 7);
+  player.vx += (sxC * turnRate - player.vx) * Math.min(1, dt * 7);
   player.x += player.vx * dt * (player.brace ? 0.92 : 1);
   const hw = halfWidthAt(G.dist);
   if (Math.abs(player.x) > hw - 2.1){
@@ -584,6 +587,9 @@ function render(){
   if (player.surfing) ctx.translate(0, Math.sin(elapsed * 7) * 2.2);
   ctx.globalAlpha = blink ? 0.35 : 1;
   const kL = 2.45 * ys, kW = 0.82 * xs;
+  // water shadow under the hull (STANDARD: grounds the craft)
+  ctx.fillStyle = 'rgba(0,45,65,.20)';
+  ctx.beginPath(); ctx.ellipse(2.5, 4, kW * 1.02, kL * 0.98, 0, 0, Math.PI * 2); ctx.fill();
   // hull
   const hg = ctx.createLinearGradient(-kW, 0, kW, 0);
   hg.addColorStop(0, '#e8542f'); hg.addColorStop(0.5, '#ff7a3c'); hg.addColorStop(1, '#e8542f');
@@ -609,10 +615,18 @@ function render(){
   ctx.beginPath(); ctx.ellipse(-kW * 1.62, 0, kW * 0.34, 5, 0.5, 0, Math.PI * 2); ctx.fill();
   ctx.beginPath(); ctx.ellipse(kW * 1.62, 0, kW * 0.34, 5, -0.5, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
-  // paddler
+  // paddler — arms reach to the paddle grips (they move with the stroke)
+  ctx.strokeStyle = '#2456c8'; ctx.lineWidth = 3.6; ctx.lineCap = 'round';
+  for (const s of [-1, 1]){
+    const gx = Math.cos(pa) * s * kW * 0.95, gy = -kL * 0.05 + Math.sin(pa) * s * kW * 0.95;
+    ctx.beginPath(); ctx.moveTo(s * kW * 0.34, kL * 0.10); ctx.lineTo(gx, gy); ctx.stroke();
+    ctx.fillStyle = '#ffe1a8'; ctx.beginPath(); ctx.arc(gx, gy, 2.6, 0, Math.PI * 2); ctx.fill();
+  }
   ctx.fillStyle = '#ffe1a8'; ctx.beginPath(); ctx.arc(0, -kL * 0.02, kW * 0.34, 0, Math.PI * 2); ctx.fill(); // head
   ctx.fillStyle = '#e23b3b'; ctx.fillRect(-kW * 0.36, -kL * 0.02, kW * 0.72, 4.5);                          // cap brim
-  ctx.fillStyle = '#2456c8';
+  const tg = ctx.createLinearGradient(-kW * 0.5, 0, kW * 0.5, 0);
+  tg.addColorStop(0, '#3a6fe0'); tg.addColorStop(0.5, '#2456c8'); tg.addColorStop(1, '#173f8f');
+  ctx.fillStyle = tg;
   ctx.beginPath(); ctx.ellipse(0, kL * 0.16, kW * 0.5, kL * 0.2, 0, 0, Math.PI * 2); ctx.fill();          // torso / PFD
   ctx.restore();
 
