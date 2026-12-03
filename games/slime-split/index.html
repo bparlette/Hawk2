@@ -142,6 +142,7 @@ const G = {
 };
 const player = {
   x: 0, y: 0, r: 16, face: Math.PI / 2, speed: 238,
+  vx: 0, vy: 0, walk: 0,
   swingT: 0, swingCD: 0, swingHitDone: true,
   dashT: 0, dashCD: 0, dashDX: 0, dashDY: 0,
   invulnT: 0, kx: 0, ky: 0,
@@ -227,6 +228,7 @@ function resetGame(){
   G.combo = 0; G.bestCombo = 0; G.lastPopT = -9; G.time = 0;
   slimes = []; parts = []; texts = []; splats = []; pfxList = [];
   player.x = W / 2; player.y = H / 2;
+  player.vx = 0; player.vy = 0; player.walk = 0;
   player.invulnT = 0; player.swingT = 0; player.swingCD = 0; player.dashT = 0; player.dashCD = 0;
   nextWave();
   syncHUD();
@@ -387,7 +389,17 @@ function update(dt){
 
   // ---- player movement ----
   const mag = Math.hypot(sx, sy);
-  if (mag > 0.12) player.face = Math.atan2(sy, sx);
+  // input curve: fine control at small deflection, full speed at full throw
+  let csx = sx, csy = sy;
+  if (mag > 0.001){ const cm = Math.pow(Math.min(mag, 1), 1.6) / mag; csx = sx * cm; csy = sy * cm; }
+  // capped turn toward the stick (no snap-spin): ~490 deg/s at full throw, gentler at partial throw
+  if (mag > 0.12){
+    let d = Math.atan2(sy, sx) - player.face;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    const maxTurn = 8.5 * (0.3 + 0.7 * Math.min(mag, 1)) * dt;
+    player.face += Math.max(-maxTurn, Math.min(maxTurn, d));
+  }
   player.dashCD -= dt; player.swingCD -= dt;
   if (dashPressed && player.dashCD <= 0){
     player.dashT = 0.16; player.dashCD = 1.1;
@@ -395,13 +407,18 @@ function update(dt){
     player.dashDX = Math.cos(a); player.dashDY = Math.sin(a);
     AU.dash();
   }
-  let vx = sx * player.speed, vy = sy * player.speed;
+  let tvx = csx * player.speed, tvy = csy * player.speed;
   if (player.dashT > 0){
     player.dashT -= dt;
-    vx = player.dashDX * player.speed * 3.2; vy = player.dashDY * player.speed * 3.2;
+    tvx = player.dashDX * player.speed * 3.2; tvy = player.dashDY * player.speed * 3.2;
     if (Math.random() < 0.7) parts.push({ x: player.x, y: player.y + 8, vx: -player.dashDX * 30, vy: -player.dashDY * 30, life: 0.3, t: 0, r: 5, color: 'rgba(200,255,220,0.7)' });
   }
-  player.x += (vx + player.kx) * dt; player.y += (vy + player.ky) * dt;
+  // eased acceleration + short glide to a stop
+  const blend = 1 - Math.pow(0.0001, dt);
+  player.vx += (tvx - player.vx) * blend;
+  player.vy += (tvy - player.vy) * blend;
+  player.walk += Math.hypot(player.vx, player.vy) * dt * 0.055;
+  player.x += (player.vx + player.kx) * dt; player.y += (player.vy + player.ky) * dt;
   player.kx *= Math.pow(0.001, dt); player.ky *= Math.pow(0.001, dt);
   player.x = Math.max(player.r, Math.min(W - player.r, player.x));
   player.y = Math.max(player.r + 40, Math.min(H - player.r, player.y));
@@ -572,27 +589,48 @@ function drawPlayer(){
   ctx.fillStyle = 'rgba(0,0,0,0.3)';
   ctx.beginPath(); ctx.ellipse(0, 14, 17, 6, 0, 0, Math.PI * 2); ctx.fill();
   if (!blink){
-    // robe
-    ctx.fillStyle = '#5b3fae';
-    ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(15, 15); ctx.lineTo(-15, 15); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#6f52c9';
-    ctx.beginPath(); ctx.moveTo(0, -12); ctx.lineTo(8, 15); ctx.lineTo(-8, 15); ctx.closePath(); ctx.fill();
-    // belt
-    ctx.fillStyle = '#ffd94d'; ctx.fillRect(-9, 6, 18, 3.4);
-    // head
-    ctx.fillStyle = '#ffd9b3';
-    ctx.beginPath(); ctx.arc(0, -13, 8.5, 0, Math.PI * 2); ctx.fill();
-    // beard
+    // TRUE TOP-DOWN wizard: drawn in the facing frame (forward = +x), symmetric
+    // about the heading axis, so rotation reads naturally at any heading.
+    ctx.save();
+    ctx.rotate(p.face);
+    const sw = Math.sin(p.walk * 2) * 2.4; // stride swing
+    // robe: round body seen from above, gradient lit toward the front
+    const rg = ctx.createRadialGradient(5, 0, 2, 0, 0, 17);
+    rg.addColorStop(0, '#7d5cc9'); rg.addColorStop(0.55, '#5b3fae'); rg.addColorStop(1, '#38236e');
+    ctx.fillStyle = rg;
+    ctx.beginPath(); ctx.ellipse(0, 0, 16.5, 15, 0, 0, Math.PI * 2); ctx.fill();
+    // gold robe trim ring
+    ctx.strokeStyle = 'rgba(255,217,77,0.75)'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(0, 0, 13.6, 12.3, 0, 0, Math.PI * 2); ctx.stroke();
+    // arms: sleeves + hands at the front sides, swinging against the stride
+    for (const s of [-1, 1]){
+      const ay = s * 11.5 + (s < 0 ? sw : -sw) * 0.45;
+      ctx.fillStyle = '#4a2f96';
+      ctx.beginPath(); ctx.arc(6.5, ay, 5.2, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#ffd9b3';
+      ctx.beginPath(); ctx.arc(10.5, ay + (s < 0 ? sw * 0.25 : -sw * 0.25), 3.1, 0, Math.PI * 2); ctx.fill();
+    }
+    // beard spilling over the front rim of the brim
     ctx.fillStyle = '#e8e8f2';
-    ctx.beginPath(); ctx.arc(0, -8.5, 5.5, 0, Math.PI); ctx.fill();
-    // hat (points toward facing slightly)
-    ctx.fillStyle = '#4a2f96';
-    ctx.beginPath(); ctx.moveTo(-11, -17); ctx.lineTo(11, -17); ctx.lineTo(2, -36); ctx.closePath(); ctx.fill();
-    ctx.fillStyle = '#ffd94d';
-    ctx.beginPath(); ctx.ellipse(0, -17, 13, 3.4, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(10.8, 0, 3.4, 5.2, 0, 0, Math.PI * 2); ctx.fill();
+    // hat from above: wide brim disc with a gold rim, cone as concentric
+    // circles, tip bent toward the back
+    const hg = ctx.createRadialGradient(0, -1, 1, 1, 0, 12.5);
+    hg.addColorStop(0, '#6a4bc4'); hg.addColorStop(1, '#3d2785');
+    ctx.fillStyle = hg;
+    ctx.beginPath(); ctx.arc(1, 0, 12.5, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = '#ffd94d'; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.arc(1, 0, 12.3, 0, Math.PI * 2); ctx.stroke();
+    const cg = ctx.createRadialGradient(1.5, -1, 0.5, 0, 0, 6.8);
+    cg.addColorStop(0, '#8a6ae0'); cg.addColorStop(1, '#4a2f96');
+    ctx.fillStyle = cg;
+    ctx.beginPath(); ctx.arc(0, 0, 6.6, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#5b3fae';
+    ctx.beginPath(); ctx.arc(-4.6, 0, 2.7, 0, Math.PI * 2); ctx.fill();
     ctx.fillStyle = '#fff';
-    ctx.font = '8px sans-serif'; ctx.textAlign = 'center';
-    ctx.fillText('✦', -3, -24);
+    ctx.font = '7px sans-serif'; ctx.textAlign = 'center';
+    ctx.fillText('✦', -4.6, 2.4);
+    ctx.restore();
   }
   ctx.restore();
   // mallet (drawn in world space, swings around facing)
