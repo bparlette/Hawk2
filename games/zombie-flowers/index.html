@@ -143,7 +143,7 @@ let pumpkins = []; // {x,y,alive}
 let flowers = [];  // zombie/bloomed flowers
 let parts = [];    // particles
 let pops = [];     // floating score popups
-const P = { x: 0, y: 0, face: -Math.PI / 2, firing: false, dashT: 0, dashCD: 0, walk: 0, spraying: false };
+const P = { x: 0, y: 0, vx: 0, vy: 0, face: -Math.PI / 2, firing: false, dashT: 0, dashCD: 0, walk: 0, spraying: false };
 
 function resetGame(){
   G.score = 0; G.wave = 0; G.pumpkins = 3; G.bloomedTotal = 0; G.bestCombo = 0;
@@ -156,6 +156,7 @@ function resetGame(){
     { x: c.x + 36 * U, y: c.y + 8 * U, alive: true },
   ];
   P.x = c.x; P.y = Math.min(H - 90 * U, c.y + 120 * U); P.face = -Math.PI / 2;
+  P.vx = 0; P.vy = 0;
   P.dashT = 0; P.dashCD = 0; P.firing = false;
   nextWave();
 }
@@ -288,7 +289,7 @@ function chewPumpkin(f){
 
 // ============================== update ==============================
 const RANGE = () => 138 * U, HALF_ANGLE = 0.36;
-function nozzlePos(){ return { x: P.x + Math.cos(P.face) * 20 * U, y: P.y - 6 * U + Math.sin(P.face) * 20 * U }; }
+function nozzlePos(){ return { x: P.x + Math.cos(P.face) * 20 * U, y: P.y + Math.sin(P.face) * 20 * U }; }
 
 function update(dt){
   const inp = readInput();
@@ -303,14 +304,29 @@ function update(dt){
   if (G.combo > 0 && G.time - G.lastBloomAt > 2) G.combo = 0;
 
   // --- player movement ---
-  const moving = Math.hypot(inp.mx, inp.my) > 0.12;
-  if (moving) P.face = Math.atan2(inp.my, inp.mx);
+  const rawMag = Math.hypot(inp.mx, inp.my);
+  const moving = rawMag > 0.12;
+  // input curve: fine control at small deflection, full speed at full throw
+  let cmx = inp.mx, cmy = inp.my;
+  if (rawMag > 0.001) { const cm = Math.pow(Math.min(rawMag, 1), 1.6) / rawMag; cmx = inp.mx * cm; cmy = inp.my * cm; }
+  // capped turn toward the stick (no snap-spin): ~490 deg/s at full throw, gentler at partial throw
+  if (moving) {
+    let d = Math.atan2(inp.my, inp.mx) - P.face;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    const maxTurn = 8.5 * (0.3 + 0.7 * Math.min(rawMag, 1)) * dt;
+    P.face += Math.max(-maxTurn, Math.min(maxTurn, d));
+  }
   P.dashCD = Math.max(0, P.dashCD - dt);
   if ((inp.bPressed || keys._bEdge) && P.dashCD <= 0 && P.dashT <= 0) { P.dashT = 0.22; P.dashCD = 1.1; sfx.dash(); }
   keys._bEdge = false;
   P.dashT = Math.max(0, P.dashT - dt);
   const spd = 208 * U * (P.dashT > 0 ? 2.3 : 1);
-  P.x += inp.mx * spd * dt; P.y += inp.my * spd * dt;
+  // eased acceleration + short glide to a stop
+  const blend = 1 - Math.pow(0.0001, dt);
+  P.vx += (cmx * spd - P.vx) * blend;
+  P.vy += (cmy * spd - P.vy) * blend;
+  P.x += P.vx * dt; P.y += P.vy * dt;
   P.x = Math.max(16 * U, Math.min(W - 16 * U, P.x));
   P.y = Math.max(30 * U, Math.min(H - 16 * U, P.y));
   P.walk += dt * (moving ? 11 : 0);
@@ -597,35 +613,56 @@ function drawStream(){
 }
 function drawPlayer(){
   const s = U;
+  // ground shadow (screen space, does not rotate)
   ctx.fillStyle = 'rgba(0,0,0,0.32)';
-  ctx.beginPath(); ctx.ellipse(P.x, P.y + 12 * s, 13 * s, 4.5 * s, 0, 0, 7); ctx.fill();
-  // legs
-  ctx.strokeStyle = '#33507a'; ctx.lineWidth = 5 * s; ctx.lineCap = 'round';
-  const mv = P.walk % (Math.PI * 2);
-  const l1 = Math.sin(mv) * 5 * s, l2 = -l1;
-  ctx.beginPath(); ctx.moveTo(P.x - 4 * s, P.y + 2 * s); ctx.lineTo(P.x - 4 * s + l1, P.y + 12 * s); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(P.x + 4 * s, P.y + 2 * s); ctx.lineTo(P.x + 4 * s + l2, P.y + 12 * s); ctx.stroke();
-  // tank (behind body, opposite facing)
-  const bx = P.x - Math.cos(P.face) * 7 * s, by = P.y - 8 * s - Math.sin(P.face) * 3 * s;
-  ctx.fillStyle = '#7ec8e8';
-  ctx.beginPath(); ctx.roundRect(bx - 6 * s, by - 8 * s, 12 * s, 17 * s, 5 * s); ctx.fill();
-  ctx.fillStyle = '#4a90b8'; ctx.fillRect(bx - 6 * s, by + 2 * s, 12 * s, 3 * s);
-  // body
-  ctx.fillStyle = '#3f6fb5';
-  ctx.beginPath(); ctx.roundRect(P.x - 8 * s, P.y - 12 * s, 16 * s, 16 * s, 6 * s); ctx.fill();
-  ctx.fillStyle = '#ffd94d'; ctx.fillRect(P.x - 8 * s, P.y - 4 * s, 16 * s, 3.4 * s);
-  // head + cap
+  ctx.beginPath(); ctx.ellipse(P.x, P.y + 9 * s, 13 * s, 4.5 * s, 0, 0, 7); ctx.fill();
+  // TRUE TOP-DOWN keeper: drawn in the facing frame (forward = +x), symmetric
+  // about the heading axis, so rotation reads naturally at any heading.
+  ctx.save();
+  ctx.translate(P.x, P.y);
+  ctx.rotate(P.face);
+  const step = Math.sin(P.walk) * 4.2 * s;
+  // feet stepping along the heading axis at the back sides
+  ctx.fillStyle = '#274b73';
+  for (const sd of [-1, 1]) {
+    ctx.beginPath(); ctx.ellipse(-6 * s + (sd < 0 ? step : -step), sd * 6.5 * s, 4.6 * s, 3 * s, 0, 0, 7); ctx.fill();
+  }
+  // water tank on the back (behind the shoulders, opposite the facing)
+  const tg = ctx.createLinearGradient(-14 * s, 0, -2 * s, 0);
+  tg.addColorStop(0, '#4a90b8'); tg.addColorStop(1, '#8fd0f0');
+  ctx.fillStyle = tg;
+  ctx.beginPath(); ctx.roundRect(-13.5 * s, -6.5 * s, 10 * s, 13 * s, 4.5 * s); ctx.fill();
+  ctx.fillStyle = '#2e6b8f';
+  ctx.beginPath(); ctx.arc(-8.5 * s, 0, 2 * s, 0, 7); ctx.fill();
+  // torso: overalls seen from above, gradient lit toward the front
+  const bg2 = ctx.createRadialGradient(4 * s, 0, 2 * s, 0, 0, 12.5 * s);
+  bg2.addColorStop(0, '#5b8cc9'); bg2.addColorStop(0.6, '#3f6fb5'); bg2.addColorStop(1, '#2a4c7c');
+  ctx.fillStyle = bg2;
+  ctx.beginPath(); ctx.ellipse(0, 0, 12 * s, 11 * s, 0, 0, 7); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,217,77,0.8)'; ctx.lineWidth = 1.8 * s;
+  ctx.beginPath(); ctx.ellipse(0, 0, 9.3 * s, 8.4 * s, 0, 0, 7); ctx.stroke();
+  // arms: two-handed grip reaching to the blaster at the front
+  ctx.strokeStyle = '#3f6fb5'; ctx.lineWidth = 4.6 * s; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(6 * s, 7 * s); ctx.lineTo(12.5 * s, 2.6 * s); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(6 * s, -7 * s); ctx.lineTo(12.5 * s, -2.6 * s); ctx.stroke();
   ctx.fillStyle = '#f2c28a';
-  ctx.beginPath(); ctx.arc(P.x, P.y - 19 * s, 7.5 * s, 0, 7); ctx.fill();
-  ctx.fillStyle = '#3f9e4d';
-  ctx.beginPath(); ctx.arc(P.x, P.y - 21 * s, 7.5 * s, Math.PI, Math.PI * 2); ctx.fill();
-  ctx.fillRect(P.x + Math.cos(P.face) * 4 * s - 5 * s, P.y - 22.5 * s, 10 * s, 2.6 * s);
-  // water blaster toward facing
-  const nz = nozzlePos();
+  ctx.beginPath(); ctx.arc(13 * s, 2.4 * s, 2.6 * s, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.arc(13 * s, -2.4 * s, 2.6 * s, 0, 7); ctx.fill();
+  // head from above: skin ring at the back rim, green cap dome, brim at the front
+  ctx.fillStyle = '#f2c28a';
+  ctx.beginPath(); ctx.arc(3.5 * s, 0, 7.6 * s, 0, 7); ctx.fill();
+  const cg = ctx.createRadialGradient(5 * s, -1 * s, 1 * s, 3.5 * s, 0, 7.2 * s);
+  cg.addColorStop(0, '#57b968'); cg.addColorStop(1, '#2e7d3a');
+  ctx.fillStyle = cg;
+  ctx.beginPath(); ctx.arc(3.5 * s, 0, 7 * s, 0, 7); ctx.fill();
+  ctx.fillStyle = '#2e7d3a';
+  ctx.beginPath(); ctx.ellipse(10.4 * s, 0, 3.2 * s, 4.6 * s, 0, 0, 7); ctx.fill();
+  // water blaster at the front (tip = nozzlePos)
   ctx.strokeStyle = '#274b73'; ctx.lineWidth = 4.4 * s;
-  ctx.beginPath(); ctx.moveTo(P.x + Math.cos(P.face) * 6 * s, P.y - 6 * s); ctx.lineTo(nz.x, nz.y); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(9 * s, 0); ctx.lineTo(19 * s, 0); ctx.stroke();
   ctx.fillStyle = '#ffd94d';
-  ctx.beginPath(); ctx.arc(nz.x, nz.y, 3 * s, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.arc(20 * s, 0, 3 * s, 0, 7); ctx.fill();
+  ctx.restore();
   if (P.dashT > 0) {
     ctx.strokeStyle = 'rgba(255,255,255,0.5)'; ctx.lineWidth = 2 * s;
     for (let i = -1; i <= 1; i++) {
