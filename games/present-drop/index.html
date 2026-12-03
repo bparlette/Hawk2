@@ -404,9 +404,14 @@ function update(dt){
   if (game.dropCd > 0) game.dropCd -= dt;
   if (sleigh.burstCd > 0) sleigh.burstCd -= dt;
   // --- sleigh flight ---
-  const targetV = clamp(7 + inp.x * 4.2, 2.8, 11.5) + (sleigh.burst > 0 ? 5.5 : 0);
+  // STANDARD-PASS: game-level deadzone (0.18) + smoothstep curve per axis,
+  // and a slower exponential ease on climb/dive so the rate is capped and
+  // glides instead of snapping (was raw inp.y at ease-rate 6).
+  const curveAxis = v => { const a = Math.abs(v); if (a < 0.18) return 0; const t = (a - 0.18) / 0.82; return Math.sign(v) * t * t * (3 - 2 * t); };
+  const cxI = curveAxis(inp.x), cyI = curveAxis(inp.y);
+  const targetV = clamp(7 + cxI * 4.2, 2.8, 11.5) + (sleigh.burst > 0 ? 5.5 : 0);
   sleigh.vx = lerp(sleigh.vx, targetV, 1 - Math.exp(-2.2*dt));
-  sleigh.vy = lerp(sleigh.vy, -inp.y * 5.2, 1 - Math.exp(-6*dt));   // stick up = climb
+  sleigh.vy = lerp(sleigh.vy, -cyI * 5.2, 1 - Math.exp(-3.6*dt));   // stick up = climb
   sleigh.x += sleigh.vx * dt;
   sleigh.y = clamp(sleigh.y + sleigh.vy * dt + Math.sin(game.t*2.1)*0.12*dt, 3.1, 15.5);
   sleigh.tilt = lerp(sleigh.tilt, clamp(-sleigh.vy*0.045, -0.3, 0.3), 1 - Math.exp(-8*dt));
@@ -494,31 +499,70 @@ function drawSleigh(sx, sy, ppm){
   b.fillRect(-1.55*s, 0.52*s, 3.1*s, 0.13*s);                                   // runner bar
   b.beginPath(); b.moveTo(1.35*s, 0.52*s); b.quadraticCurveTo(1.85*s, 0.5*s, 1.8*s, 0.08*s); b.lineTo(1.62*s, 0.08*s); b.quadraticCurveTo(1.66*s, 0.34*s, 1.3*s, 0.36*s); b.closePath(); b.fill(); // curled tip
   b.fillRect(-1.2*s, 0.28*s, 0.14*s, 0.26*s); b.fillRect(0.9*s, 0.28*s, 0.14*s, 0.26*s); // struts
-  // body
-  b.fillStyle = '#a32424'; b.beginPath();
+  // body — STANDARD-PASS: vertical gradient (moonlit top → shadowed belly)
+  const bodyG = b.createLinearGradient(0, -0.38*s, 0, 0.3*s);
+  bodyG.addColorStop(0, '#c03333'); bodyG.addColorStop(0.5, '#a32424'); bodyG.addColorStop(1, '#711717');
+  b.fillStyle = bodyG; b.beginPath();
   b.moveTo(-1.5*s, 0.3*s); b.lineTo(1.45*s, 0.3*s); b.lineTo(1.2*s, -0.28*s); b.lineTo(-1.25*s, -0.28*s); b.closePath(); b.fill();
-  b.fillStyle = '#cf4040'; b.fillRect(-1.5*s, -0.38*s, 2.95*s, 0.13*s);          // rail
+  b.fillStyle = '#e05858'; b.fillRect(-1.5*s, -0.38*s, 2.95*s, 0.13*s);          // rail (lit)
   b.fillStyle = '#ffd98a'; b.fillRect(-1.5*s, -0.27*s, 2.95*s, 0.05*s);          // gold trim
   // sack of presents at the back (shrinks as the sack empties)
   const fill = game.state === 'play' ? game.presentsLeft / SACK : 1;
   drawPresent(-1.05*s, -0.62*s, 0.52*s*(0.6+0.4*fill), 0.15);
   drawPresent(-0.55*s, -0.68*s, 0.44*s*(0.6+0.4*fill), -0.2);
   // the pilot: Big Snowman's kid in the red coat + orange hat
-  b.fillStyle = PAL.charCoat; b.fillRect(-0.18*s, -0.95*s, 0.5*s, 0.55*s);       // coat
+  const coatG = b.createLinearGradient(0, -0.95*s, 0, -0.4*s);
+  coatG.addColorStop(0, '#e86060'); coatG.addColorStop(1, '#b23a3a');
+  b.fillStyle = coatG; b.fillRect(-0.18*s, -0.95*s, 0.5*s, 0.55*s);       // coat
   b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0.07*s, -1.08*s, 0.17*s, 0, 7); b.fill(); // face
+  b.fillStyle = 'rgba(160,90,60,0.35)'; b.beginPath(); b.arc(0.13*s, -1.05*s, 0.1*s, 0, 7); b.fill(); // face shade side
   b.fillStyle = PAL.charHat; b.fillRect(-0.11*s, -1.3*s, 0.36*s, 0.14*s);        // hat
   b.fillStyle = '#fff'; b.beginPath(); b.arc(0.07*s, -1.33*s, 0.06*s, 0, 7); b.fill();    // pompom
+  // scarf trailing in the wind
+  b.strokeStyle = '#2e9e57'; b.lineWidth = 0.1*s; b.lineCap = 'round';
+  b.beginPath(); b.moveTo(-0.14*s, -0.88*s);
+  b.quadraticCurveTo(-0.5*s, -0.92*s + Math.sin(game.t*7)*0.05*s, -0.78*s, -0.8*s + Math.sin(game.t*7+1)*0.07*s); b.stroke();
   b.strokeStyle = PAL.charCoat; b.lineWidth = 0.11*s;                            // arm to the reins
   b.beginPath(); b.moveTo(0.28*s, -0.8*s); b.lineTo(0.95*s, -0.55*s); b.stroke();
-  // reins forward + a hint of reindeer nose-glow ahead
+  // reins forward to the reindeer
   b.strokeStyle = 'rgba(40,30,40,0.55)'; b.lineWidth = 1;
-  b.beginPath(); b.moveTo(0.95*s, -0.55*s); b.lineTo(2.6*s, -0.42*s); b.stroke();
-  b.save(); b.globalCompositeOperation = 'lighter';
-  const tw = 0.55 + 0.45*Math.sin(game.t*5.2);
-  const gg = b.createRadialGradient(2.75*s, -0.4*s, 0.5, 2.75*s, -0.4*s, 0.55*s);
-  gg.addColorStop(0, 'rgba(255,90,70,' + (0.75*tw) + ')'); gg.addColorStop(1, 'rgba(255,90,70,0)');
-  b.fillStyle = gg; b.beginPath(); b.arc(2.75*s, -0.4*s, 0.55*s, 0, 7); b.fill();
-  b.restore();
+  b.beginPath(); b.moveTo(0.95*s, -0.55*s); b.lineTo(2.62*s, -0.5*s); b.stroke();
+  b.beginPath(); b.moveTo(0.95*s, -0.55*s); b.lineTo(2.58*s, -0.28*s); b.stroke();
+  // STANDARD-PASS: the reindeer himself (the reins used to lead to a bare
+  // glow). Gradient body, neck + head with antlers, four galloping legs
+  // cycling on the flight phase, tail up. Nose glow sits on his nose.
+  {
+    const gt = game.t * 9, dx = 3.05*s, dy = -0.32*s + Math.sin(game.t * 4.5) * 0.045*s;
+    const deerG = b.createLinearGradient(0, dy - 0.42*s, 0, dy + 0.3*s);
+    deerG.addColorStop(0, '#9a6a42'); deerG.addColorStop(0.6, '#7c5230'); deerG.addColorStop(1, '#5d3c22');
+    b.strokeStyle = '#6e4a2c'; b.lineWidth = 0.13*s; b.lineCap = 'round';
+    const legD = (hx, ph, col) => { b.strokeStyle = col; const a = Math.sin(gt + ph) * 0.55;
+      b.beginPath(); b.moveTo(dx + hx*s, dy + 0.18*s); b.lineTo(dx + hx*s + Math.sin(a)*0.34*s, dy + 0.18*s + Math.cos(a)*0.34*s); b.stroke(); };
+    legD(-0.42, 2.6, '#54381f'); legD(0.38, 0.6, '#54381f');       // far legs (darker)
+    b.fillStyle = deerG;
+    b.beginPath(); b.ellipse(dx, dy, 0.62*s, 0.3*s, 0, 0, 7); b.fill();                       // body
+    b.fillStyle = '#e8dcc8'; b.beginPath(); b.ellipse(dx - 0.18*s, dy + 0.16*s, 0.34*s, 0.13*s, 0, 0, 7); b.fill(); // pale belly
+    b.strokeStyle = '#7c5230'; b.lineWidth = 0.16*s;
+    b.beginPath(); b.moveTo(dx + 0.45*s, dy - 0.14*s); b.lineTo(dx + 0.78*s, dy - 0.44*s); b.stroke();  // neck
+    b.fillStyle = deerG; b.beginPath(); b.ellipse(dx + 0.88*s, dy - 0.5*s, 0.21*s, 0.13*s, 0.5, 0, 7); b.fill(); // head
+    b.strokeStyle = '#d9c9a8'; b.lineWidth = 0.045*s;                                            // antlers
+    b.beginPath(); b.moveTo(dx + 0.8*s, dy - 0.6*s); b.lineTo(dx + 0.72*s, dy - 0.86*s); b.lineTo(dx + 0.6*s, dy - 0.92*s); b.stroke();
+    b.beginPath(); b.moveTo(dx + 0.8*s, dy - 0.6*s); b.lineTo(dx + 0.86*s, dy - 0.84*s); b.lineTo(dx + 0.98*s, dy - 0.9*s); b.stroke();
+    b.fillStyle = '#fff'; b.beginPath(); b.ellipse(dx - 0.64*s, dy - 0.22*s, 0.09*s, 0.06*s, -0.7, 0, 7); b.fill(); // tail
+    legD(-0.42, 0, '#6e4a2c'); legD(0.38, 3.14, '#6e4a2c');        // near legs
+    b.fillStyle = '#2b1c10'; b.beginPath(); b.arc(dx + 0.86*s, dy - 0.53*s, 0.028*s, 0, 7); b.fill(); // eye
+    b.save(); b.globalCompositeOperation = 'lighter';
+    const tw = 0.55 + 0.45*Math.sin(game.t*5.2);
+    const gg = b.createRadialGradient(dx + 1.06*s, dy - 0.44*s, 0.5, dx + 1.06*s, dy - 0.44*s, 0.4*s);
+    gg.addColorStop(0, 'rgba(255,90,70,' + (0.8*tw) + ')'); gg.addColorStop(1, 'rgba(255,90,70,0)');
+    b.fillStyle = gg; b.beginPath(); b.arc(dx + 1.06*s, dy - 0.44*s, 0.4*s, 0, 7); b.fill();
+    b.restore();
+    b.fillStyle = '#ff5040'; b.beginPath(); b.arc(dx + 1.05*s, dy - 0.44*s, 0.05*s, 0, 7); b.fill(); // nose
+    // harness strap + bell
+    b.strokeStyle = '#a32424'; b.lineWidth = 0.07*s;
+    b.beginPath(); b.moveTo(dx + 0.52*s, dy - 0.34*s); b.lineTo(dx + 0.6*s, dy + 0.05*s); b.stroke();
+    b.fillStyle = '#ffd23e'; b.beginPath(); b.arc(dx + 0.6*s, dy + 0.1*s, 0.05*s, 0, 7); b.fill();
+  }
   b.restore();
 }
 function render(){
