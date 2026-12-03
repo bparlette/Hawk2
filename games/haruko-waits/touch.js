@@ -13,8 +13,11 @@ function key(code, k, down) {
   const ev = new KeyboardEvent(down ? 'keydown' : 'keyup', {
     code, key: k, bubbles: true, cancelable: true,
   });
+  // STANDARD PASS: dispatch ONCE, on window only. The upstream input class
+  // listens on window; the old window+document double dispatch bubbled the
+  // document copy up to window too, so every synthetic key fired TWICE
+  // (KeyE emitted 'interact' twice per tap).
   window.dispatchEvent(ev);
-  document.dispatchEvent(ev);
 }
 
 if (isTouchDevice()) {
@@ -33,7 +36,9 @@ if (isTouchDevice()) {
 
   (function poll() {
     const ti = tc.getInput();
-    const T = 0.35;
+    // STANDARD PASS: 0.35 -> 0.15. gptouch already applies the 0.18 deadzone
+    // + rescale, so 0.35 stacked to ~47% raw throw before WASD engaged.
+    const T = 0.15;
     set('KeyW', ti.y < -T);
     set('KeyS', ti.y > T);
     set('KeyA', ti.x < -T);
@@ -59,9 +64,15 @@ if (isTouchDevice()) {
     d.x = e.clientX; d.y = e.clientY;
     if (!dx && !dy) return;
     const ev = new MouseEvent('mousemove', { bubbles: true, cancelable: true, clientX: e.clientX, clientY: e.clientY });
-    Object.defineProperty(ev, 'movementX', { value: dx * 2.2 });
-    Object.defineProperty(ev, 'movementY', { value: dy * 2.2 });
-    document.dispatchEvent(ev);
+    // STANDARD PASS: single dispatch on window (see key() note — the old
+    // double dispatch doubled the effective look gain) and gain retuned.
+    // Upstream yaw rate is 0.0022 rad per movementX unit at sensitivity 1,
+    // so per full-width drag: BEFORE (2 dispatches x 2.2 gain) = ~468 deg at
+    // 844px landscape width (~710 deg at 1280px); AFTER (1 x 3.0) = ~319 deg
+    // at 844px, ~147 deg at 390px portrait — inside the ~270-360 deg target
+    // band for the landscape play orientation.
+    Object.defineProperty(ev, 'movementX', { value: dx * 3.0 });
+    Object.defineProperty(ev, 'movementY', { value: dy * 3.0 });
     window.dispatchEvent(ev);
   }, { passive: true });
   const endDrag = (e) => drags.delete(e.pointerId);
