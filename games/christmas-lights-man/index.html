@@ -297,7 +297,7 @@ function hideOv(){ for (const o of ['titleOv','scoreOv']) $(o).classList.add('hi
 
 const G = { phase:'title', time:0, runTime:0, score:0, stumbles:0, camX:0, camY:-9, camS:28, finT:0, waveT:0, plugDone:false, warnedGap:-1, halfway:false };
 const P = { x:2, y:0, vx:3.6, vy:0, house:HOUSES[0], grounded:true, duck:false, slide:false,
-  stumbleT:0, bankT:0, climbT:0, runPh:0, hasJumped:false, leapReady:false, tickAcc:0, prevS:0, face:1 };
+  stumbleT:0, bankT:0, climbT:0, runPh:0, hasJumped:false, leapReady:false, tickAcc:0, prevS:0, face:1, landT:0 };
 P.y = surfY(P.house, P.x);
 
 const cam = { x:0, yTop:-16, s:28 };
@@ -362,6 +362,7 @@ function leaveRoof(){
 function land(h){
   const newHouse = h !== P.lastHouse && h !== P.house;
   P.y = surfY(h, P.x); P.vy = 0; P.grounded = true; P.house = h;
+  P.landT = 0.16;   // STANDARD-PASS: landing squash timer
   P.prevS = P.x - h.x0;
   P.vx *= 0.94;
   poof(P.x, P.y, 3);
@@ -390,15 +391,20 @@ function runUpdate(dt, inp){
   }
 
   if (P.stumbleT > 0) P.stumbleT -= dt;
+  if (P.landT > 0) P.landT -= dt;
   P.duck = inp.bHeld && P.grounded;
 
   // --- horizontal speed: stick sets pace; ice steals control ---
+  // STANDARD-PASS: game-level deadzone (0.18) + power curve on the stick, and
+  // an exponential ease toward the pace target (accel + glide, no lurch).
+  const ax = Math.abs(inp.x);
+  const cx = ax < 0.18 ? 0 : Math.sign(inp.x) * Math.pow((ax - 0.18) / 0.82, 1.5);
   const hNow = P.grounded ? P.house : houseAt(P.x);
   P.slide = !!(P.grounded && P.house.ice && (P.x - P.house.x0) >= P.house.ice.s0 && (P.x - P.house.x0) <= P.house.ice.s1);
   if (P.stumbleT > 0) P.vx = lerp(P.vx, 0.5, dt*8);
   else if (P.slide){ P.vx = lerp(P.vx, 5.7, dt*0.9); if (!P.iceToast){ P.iceToast = true; toast('ICE!', 'no grip — ride it out!', 1100); } }
-  else if (P.grounded) P.vx = lerp(P.vx, 3.6 + inp.x*1.9, dt*6);
-  else P.vx = clamp(P.vx + inp.x*3.4*dt, 1.4, 8.8);
+  else if (P.grounded) P.vx = lerp(P.vx, 3.6 + cx*1.9, 1 - Math.exp(-dt*4.5));
+  else P.vx = clamp(P.vx + cx*3.4*dt, 1.4, 8.8);
 
   // --- A button: hop / leap ---
   if (inp.aPressed){
@@ -850,24 +856,47 @@ function drawPlayer(t){
     ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(P.x, -0.58, 0.055, 0, TAU); ctx.fill();
     return;
   }
+  // STANDARD-PASS: ground shadow on the roof surface below him (stays on the
+  // roof while airborne, shrinking/fading with height)
+  {
+    const sh = houseAt(P.x);
+    if (sh){
+      const sy = surfY(sh, P.x), hgt = Math.max(0, sy - P.y);
+      ctx.fillStyle = `rgba(8,10,26,${0.34 - Math.min(0.2, hgt * 0.03)})`;
+      ctx.beginPath(); ctx.ellipse(P.x, sy + 0.06, 0.34 * (1 - Math.min(0.3, hgt * 0.04)), 0.09, 0, 0, TAU); ctx.fill();
+    }
+  }
   ctx.save();
   ctx.translate(P.x, P.y);
   const duckK = P.duck ? 0.66 : 1;
-  ctx.scale(1, duckK);
+  // STANDARD-PASS squash & stretch: squash on landing, stretch while rising
+  let sqY = duckK, sqX = 1;
+  if (P.landT > 0){ const k = Math.sin((P.landT / 0.16) * Math.PI); sqY *= 1 - 0.17 * k; sqX = 1 + 0.13 * k; }
+  else if (!P.grounded && P.vy < -3){ sqY *= 1.07; sqX = 0.95; }
+  const bob = P.grounded && P.stumbleT <= 0 ? -Math.abs(Math.sin(P.runPh * 2)) * 0.035 : 0;
+  ctx.translate(0, bob);
+  ctx.scale(sqX, sqY);
   if (P.stumbleT > 0) ctx.rotate(-0.35 + Math.sin(t*30)*0.06);
   const air = !P.grounded && P.bankT <= 0 && P.climbT <= 0;
   const ph = P.runPh;
   ctx.lineCap = 'round';
-  // legs
+  // STANDARD-PASS legs: two segments with a real knee bend (were single lines)
   ctx.strokeStyle = '#26304d'; ctx.lineWidth = 0.11;
-  let l1x, l1y, l2x, l2y;
-  if (air){ l1x = -0.13; l1y = -0.1; l2x = 0.2; l2y = -0.16; }
-  else { const s1 = Math.sin(ph*2), s2 = Math.sin(ph*2 + Math.PI); l1x = s1*0.17; l1y = -Math.abs(Math.cos(ph*2))*0.07; l2x = s2*0.17; l2y = -Math.abs(Math.cos(ph*2+Math.PI))*0.07; }
-  ctx.beginPath(); ctx.moveTo(0, -0.46); ctx.lineTo(l1x, l1y); ctx.moveTo(0, -0.46); ctx.lineTo(l2x, l2y); ctx.stroke();
-  ctx.fillStyle = '#5a4632';
-  ctx.fillRect(l1x-0.07, l1y-0.03, 0.15, 0.06); ctx.fillRect(l2x-0.07, l2y-0.03, 0.15, 0.06);
-  // coat
-  ctx.fillStyle = '#c93333';
+  const drawLeg = (fx, fy, bend) => {
+    const kx = fx * 0.45 + bend, ky = -0.24 + (fy + 0.46) * 0.4;
+    ctx.beginPath(); ctx.moveTo(0, -0.46); ctx.lineTo(kx, ky); ctx.lineTo(fx, fy); ctx.stroke();
+    ctx.fillStyle = '#5a4632'; ctx.fillRect(fx-0.07, fy-0.03, 0.15, 0.06);
+  };
+  if (air){ drawLeg(-0.13, -0.1, -0.05); drawLeg(0.2, -0.16, 0.09); }
+  else {
+    const s1 = Math.sin(ph*2), s2 = Math.sin(ph*2 + Math.PI);
+    drawLeg(s1*0.19, -Math.abs(Math.cos(ph*2))*0.08, Math.max(0, -s1)*0.07);
+    drawLeg(s2*0.19, -Math.abs(Math.cos(ph*2+Math.PI))*0.08, Math.max(0, -s2)*0.07);
+  }
+  // coat — STANDARD-PASS: vertical gradient (lit top, shadowed hem) not flat fill
+  const coatG = ctx.createLinearGradient(0, -0.95, 0, -0.42);
+  coatG.addColorStop(0, '#e04848'); coatG.addColorStop(0.55, '#c93333'); coatG.addColorStop(1, '#9c2424');
+  ctx.fillStyle = coatG;
   ctx.beginPath();
   ctx.moveTo(-0.17, -0.44); ctx.lineTo(-0.14, -0.86); ctx.quadraticCurveTo(0, -0.95, 0.15, -0.86); ctx.lineTo(0.19, -0.44); ctx.closePath(); ctx.fill();
   ctx.fillStyle = '#f2f7ff'; ctx.fillRect(-0.17, -0.5, 0.36, 0.07);
