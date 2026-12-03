@@ -714,20 +714,26 @@ function updateRun(dt, inp){
   G.timeLeft -= dt;
   if (G.timeLeft <= 0){ G.timeLeft = 0; endRun(false); return; }
   const r = runner;
-  // steering
+  // steering — STANDARD-PASS: turn rate scales with (curved) stick magnitude,
+  // so a small nudge curves gently instead of snapping to the new heading;
+  // full stick keeps the original agility. Speed uses the same curve.
+  const magC = inp.mag * inp.mag * (3 - 2 * inp.mag);   // smoothstep input curve
   if (inp.mag > 0.18){
     const want = Math.atan2(inp.y, inp.x);
-    const turnRate = (r.dashT > 0 ? 8.6 : 5.8) * dt;
+    const turnRate = (1.2 + 4.6 * magC) * (r.dashT > 0 ? 1.4 : 1) * dt;
     r.ang = angTurn(r.ang, want, turnRate);
   }
   // dash / jump
   if (inp.aPressed && r.dashCD <= 0 && r.stumbleT <= 0){ r.dashT = 0.45; r.dashCD = 1.25; AU.whoosh(); }
   if (inp.bPressed && r.jumpT <= 0 && r.stumbleT <= 0){ r.jumpT = 0.55; AU.chirp(); }
   r.dashT = Math.max(0, r.dashT - dt); r.dashCD = Math.max(0, r.dashCD - dt);
+  const prevJumpT = r.jumpT;
   r.jumpT = Math.max(0, r.jumpT - dt);
+  if (prevJumpT > 0 && r.jumpT <= 0) r.squashT = 0.18;   // landing squash
+  r.squashT = Math.max(0, (r.squashT || 0) - dt);
   r.stumbleT = Math.max(0, r.stumbleT - dt); r.invulnT = Math.max(0, r.invulnT - dt);
   // speed
-  let target = inp.mag > 0.18 ? lerp(4.6, 10.6, inp.mag) : 8.4;
+  let target = inp.mag > 0.18 ? lerp(4.6, 10.6, magC) : 8.4;
   if (r.dashT > 0) target *= 1.5;
   if (r.stumbleT > 0) target *= 0.28;
   r.speed = lerp(r.speed, target, 1 - Math.exp(-dt * 3.6));
@@ -958,17 +964,33 @@ function drawRunner(){
   ctx.save();
   ctx.translate(r.x, r.y - jh - Math.abs(Math.sin(r.runPhase)) * 0.05);
   ctx.rotate(r.ang);
-  ctx.scale(RS, RS);
+  // STANDARD-PASS squash & stretch: crouch in the first 15% of the jump
+  // (anticipation), stretch mid-air, squash on landing (squashT).
+  let sqX = 1, sqY = 1;
+  if (r.squashT > 0){ const k = Math.sin((r.squashT / 0.18) * Math.PI); sqX = 1 + 0.16 * k; sqY = 1 - 0.16 * k; }
+  else if (r.jumpT > 0.47){ sqX = 1.12; sqY = 0.88; }
+  else if (r.jumpT > 0){ sqX = 0.94; sqY = 1.06; }
+  ctx.scale(RS * sqX, RS * sqY);
   if (r.stumbleT > 0) ctx.rotate(Math.sin(G.time * 26) * 0.16);
   const fx1 = Math.sin(r.runPhase) * 0.3, fx2 = -fx1;
-  // feet
-  ctx.fillStyle = '#2c2c44';
-  ctx.beginPath(); ctx.arc(fx1, -0.24, 0.14, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.arc(fx2, 0.24, 0.14, 0, TAU); ctx.fill();
-  // arms
-  ctx.fillStyle = '#f2b98a';
-  ctx.beginPath(); ctx.arc(-fx1 * 0.7, -0.5, 0.13, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.arc(-fx2 * 0.7, 0.5, 0.13, 0, TAU); ctx.fill();
+  // STANDARD-PASS: real limb segments (were bare dots) — legs cycle fore/aft
+  // with a knee bend on the lifting leg, arms swing opposite, all rounded.
+  ctx.lineCap = 'round';
+  const leg = (fx, side) => {
+    const lift = Math.max(0, Math.sin(r.runPhase + (side < 0 ? 0 : Math.PI))) * 0.1;
+    const hx = 0.03, hy = side * 0.17, kx = hx + fx * 0.45, ky = hy + side * 0.05, ex = fx, ey = side * (0.27 + lift * 0.4);
+    ctx.strokeStyle = '#2c2c44'; ctx.lineWidth = 0.13;
+    ctx.beginPath(); ctx.moveTo(hx, hy); ctx.lineTo(kx, ky); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.fillStyle = '#45456e'; ctx.beginPath(); ctx.arc(ex + 0.03, ey, 0.1, 0, TAU); ctx.fill();   // shoe
+  };
+  leg(fx1, -1); leg(fx2, 1);
+  const arm = (fx, side) => {
+    const sx = -0.06, sy = side * 0.34, ex = -fx * 0.75, ey = side * 0.52;
+    ctx.strokeStyle = '#b23227'; ctx.lineWidth = 0.12;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo((sx + ex) / 2, (sy + ey) / 2 + side * 0.05); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.fillStyle = '#f2b98a'; ctx.beginPath(); ctx.arc(ex, ey, 0.09, 0, TAU); ctx.fill();   // hand
+  };
+  arm(fx1, -1); arm(fx2, 1);
   // body — red jacket
   const bg = ctx.createLinearGradient(0, -0.4, 0, 0.4);
   bg.addColorStop(0, '#e2574c'); bg.addColorStop(1, '#b23227');
