@@ -360,6 +360,9 @@
     g.fillStyle = '#101420'; g.fillRect(-7, -6, 14, 10);
     g.fillStyle = profile.coat; g.fillRect(-6, -5, 12, 8);
     g.fillStyle = profile.trim; g.fillRect(-6, -5, 12, 2); g.fillRect(-2, -3, 4, 6);
+    // STANDARD PASS: dimensional shading (lower + side shade over the flat fill)
+    g.fillStyle = 'rgba(0,0,0,0.20)'; g.fillRect(-6, 1, 12, 2);
+    g.fillStyle = 'rgba(0,0,0,0.14)'; g.fillRect(3, -3, 3, 6);
     // Face
     const im = FACES[profile.id];
     if (im && im.complete && im.naturalWidth > 0) g.drawImage(im, -9, -22, 18, 20);
@@ -882,14 +885,29 @@
         if (app.keys.KeyD || app.keys.ArrowRight) mx += 1;
         if (app.keys.KeyW || app.keys.ArrowUp) my -= 1;
         if (app.keys.KeyS || app.keys.ArrowDown) my += 1;
-        if (mx || my) {
-          const l = Math.hypot(mx, my); mx /= l; my /= l;
-          st.ang = Math.atan2(my, mx);
-          const nx = Math.max(16, Math.min(V_W - 16, st.x + mx * 88 * dt));
-          const ny = Math.max(36, Math.min(V_H - 16, st.y + my * 88 * dt));
+        // STANDARD PASS: analog touch vector (curved) wins on touch; keys are
+        // the digital fallback. Heading turns at a CAPPED 3.4 rad/s toward the
+        // input direction (was: instant atan2 snap) and speed eases toward
+        // 88 * input magnitude (was: constant 88 the frame input appeared).
+        let mag = 0, want = st.ang;
+        const tv = app.touchVec;
+        if (tv && Math.hypot(tv.x, tv.y) > 0.01) { mag = Math.min(1, Math.hypot(tv.x, tv.y)); want = Math.atan2(tv.y, tv.x); }
+        else if (mx || my) { const l = Math.hypot(mx, my); mag = 1; want = Math.atan2(my / l, mx / l); }
+        if (mag > 0) {
+          let da = want - st.ang;
+          while (da > Math.PI) da -= Math.PI * 2;
+          while (da < -Math.PI) da += Math.PI * 2;
+          const maxTurn = 3.4 * dt;
+          st.ang += Math.max(-maxTurn, Math.min(maxTurn, da));
+        }
+        const target = mag * 88;
+        st.spd += Math.max(-300 * dt, Math.min(300 * dt, target - st.spd));
+        if (st.spd > 1) {
+          const nx = Math.max(16, Math.min(V_W - 16, st.x + Math.cos(st.ang) * st.spd * dt));
+          const ny = Math.max(36, Math.min(V_H - 16, st.y + Math.sin(st.ang) * st.spd * dt));
           const blocked = st.obstacles.some(o => Math.hypot(nx - o.x, ny - o.y) < 16);
           if (!blocked) { st.x = nx; st.y = ny; }
-          else { app.shake = 3; sfx.splat(); }
+          else { app.shake = 3; sfx.splat(); st.spd *= 0.4; }
 
           // Front plow blade clears a wide crisp path of snow!
           const bx = st.x + Math.cos(st.ang) * 11, by = st.y + Math.sin(st.ang) * 11;
@@ -1389,7 +1407,7 @@
     }
     function clearAll() {
       DIRS.forEach(([k1, k2]) => { setKey(k1, false); setKey(k2, false); });
-      app.keys.Space = false; app.actionHeld = false;
+      app.keys.Space = false; app.actionHeld = false; app.touchVec = { x: 0, y: 0 };
     }
     function poll() {
       requestAnimationFrame(poll);
@@ -1398,8 +1416,14 @@
       if (ov) ov.style.display = playing ? 'block' : 'none';
       if (!playing) { clearAll(); return; }
       // Stick -> WASD/arrows, 2-poll peak latch so quick flicks are not dropped.
-      if (ti.x < -0.35) latch.l = 2; if (ti.x > 0.35) latch.r = 2;
-      if (ti.y < -0.35) latch.u = 2; if (ti.y > 0.35) latch.d = 2;
+      // STANDARD PASS: latch threshold 0.35 -> 0.15 (gptouch already applies the
+      // 0.18 deadzone + rescale; the old stacked threshold meant ~47% raw throw
+      // before any key fired). Analog vector (input curve |v|^1.5) is exposed
+      // for analog movers (plow / kart) as app.touchVec.
+      if (ti.x < -0.15) latch.l = 2; if (ti.x > 0.15) latch.r = 2;
+      if (ti.y < -0.15) latch.u = 2; if (ti.y > 0.15) latch.d = 2;
+      const cv = v => Math.sign(v) * Math.pow(Math.abs(v), 1.5);
+      app.touchVec = { x: cv(ti.x), y: cv(ti.y) };
       DIRS.forEach(([k1, k2, s]) => { const on = latch[s] > 0; setKey(k1, on); setKey(k2, on); if (latch[s] > 0) latch[s]--; });
       // A = ACTION edge (same call the Space/click path makes) + hold state
       // (Xmas Lights laying reads keys.Space / actionHeld; charge holds too).
