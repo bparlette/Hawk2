@@ -103,7 +103,7 @@ const G = {
   capped: 0, bopped: 0, shake: 0, holeT: 0,
 };
 const crystal = { x: 0, y: 0, r: 30 };
-const player = { x: 0, y: 0, r: 16, face: 1, carrying: false, swingT: 0, walk: 0 };
+const player = { x: 0, y: 0, r: 16, face: 1, carrying: false, swingT: 0, walk: 0, vx: 0, vy: 0 };
 let holes = [], lids = [], monsters = [], parts = [];
 const MAXLIDS = 3, MAXHOLES = 7;
 
@@ -130,7 +130,7 @@ function addHole(first){
 function reset(){
   G.score = 0; G.hp = 3; G.time = 0; G.wave = 1; G.waveT = 0; G.capped = 0; G.bopped = 0; G.shake = 0; G.holeT = 26;
   holes = []; lids = []; monsters = []; parts = [];
-  player.carrying = false; player.x = W / 2; player.y = H * 0.68;
+  player.carrying = false; player.x = W / 2; player.y = H * 0.68; player.vx = 0; player.vy = 0;
   addHole(true); addHole(true);
   // 3 loose lids scattered near the crystal
   const spots = [[0.30, 0.60], [0.70, 0.60], [0.50, 0.24]];
@@ -254,10 +254,17 @@ function frame(now){
     if (keys['ArrowUp'] || keys['w']) my -= 1;
     if (keys['ArrowDown'] || keys['s']) my += 1;
     const ml = Math.hypot(mx, my); if (ml > 1) { mx /= ml; my /= ml; }
+    // STANDARD: input curve (small deflection = fine aim, full = full speed;
+    // gptouch already applied the 0.18 deadzone) + eased velocity with glide.
+    const cm = Math.hypot(mx, my);
+    if (cm > 0) { const k = Math.pow(cm, 1.6) / cm; mx *= k; my *= k; }
     const spd = (player.carrying ? 205 : 245) * (0.6 + U * 0.55);
-    player.x += mx * spd * dt; player.y += my * spd * dt;
-    if (Math.abs(mx) > 0.1) player.face = mx > 0 ? 1 : -1;
-    if (ml > 0.1) player.walk += dt * 11; else player.walk = 0;
+    const ease = Math.min(1, dt * 11);
+    player.vx += (mx * spd - player.vx) * ease;
+    player.vy += (my * spd - player.vy) * ease;
+    player.x += player.vx * dt; player.y += player.vy * dt;
+    if (Math.abs(player.vx) > 24) player.face = player.vx > 0 ? 1 : -1;
+    if (Math.hypot(player.vx, player.vy) > 26) player.walk += dt * 11; else player.walk = 0;
     player.x = Math.max(20, Math.min(W - 20, player.x));
     player.y = Math.max(70, Math.min(H - 16, player.y));
     if (player.swingT > 0) player.swingT -= dt;
@@ -385,8 +392,19 @@ function drawMonster(m){
   const climbK = m.state === 'climb' ? m.t / 0.5 : 1;
   const r = m.r * (0.5 + 0.5 * climbK);
   const y = m.y + (1 - climbK) * 10 + Math.sin(m.wob) * 1.6;
+  // ground shadow + waddling feet (STANDARD: movers sit on the floor, not float)
+  ctx.save(); ctx.translate(m.x, m.y);
+  ctx.fillStyle = 'rgba(10,4,20,.30)';
+  ctx.beginPath(); ctx.ellipse(0, r * 0.92, r * 0.95, r * 0.30, 0, 0, 6.29); ctx.fill();
+  ctx.fillStyle = m.hue > 0.5 ? '#4da332' : '#8459d6';
+  const wst = Math.sin(m.wob) * r * 0.30;
+  ctx.beginPath(); ctx.ellipse(-r * 0.45 + wst, r * 0.88, r * 0.26, r * 0.15, 0, 0, 6.29); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(r * 0.45 - wst, r * 0.88, r * 0.26, r * 0.15, 0, 0, 6.29); ctx.fill();
+  ctx.restore();
   ctx.save(); ctx.translate(m.x, y);
-  ctx.fillStyle = m.hue > 0.5 ? '#7ed957' : '#b388ff';
+  const mg = ctx.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.2, 0, 0, r * 1.15);
+  mg.addColorStop(0, m.hue > 0.5 ? '#a5ec85' : '#cdb2ff'); mg.addColorStop(1, m.hue > 0.5 ? '#5cb83d' : '#9668e8');
+  ctx.fillStyle = mg;
   ctx.beginPath(); ctx.arc(0, 0, r, 0, 6.29); ctx.fill();
   ctx.fillStyle = m.hue > 0.5 ? '#5cb83d' : '#9668e8';
   ctx.beginPath(); ctx.arc(-r * 0.55, -r * 0.75, r * 0.3, 0, 6.29); ctx.arc(r * 0.55, -r * 0.75, r * 0.3, 0, 6.29); ctx.fill();
@@ -402,10 +420,27 @@ function drawMonster(m){
 }
 function drawPlayer(){
   const bob = player.walk ? Math.abs(Math.sin(player.walk)) * 2.4 : 0;
+  // ground shadow (STANDARD)
+  ctx.save(); ctx.translate(player.x, player.y);
+  ctx.fillStyle = 'rgba(10,4,20,.30)';
+  ctx.beginPath(); ctx.ellipse(0, 15, 14, 5, 0, 0, 6.29); ctx.fill();
+  ctx.restore();
   ctx.save(); ctx.translate(player.x, player.y - bob);
-  // body
-  ctx.fillStyle = '#2f6fd0'; ctx.beginPath(); ctx.ellipse(0, 6, 13, 15, 0, 0, 6.29); ctx.fill();
-  ctx.fillStyle = '#f2c288'; ctx.beginPath(); ctx.arc(0, -8, 10.5, 0, 6.29); ctx.fill();
+  // stepping boots + swinging arms (walk cycle; were absent — he slid)
+  const stp = player.walk ? Math.sin(player.walk) * 5 : 0;
+  ctx.fillStyle = '#26303a';
+  ctx.beginPath(); ctx.ellipse(player.face * stp, 19, 5, 3.2, 0, 0, 6.29); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(-player.face * stp, 19, 5, 3.2, 0, 0, 6.29); ctx.fill();
+  ctx.fillStyle = '#255cb0';
+  ctx.beginPath(); ctx.ellipse(-13, 6 - stp * 0.5, 4.4, 6.5, 0.3, 0, 6.29); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(13, 6 + stp * 0.5, 4.4, 6.5, -0.3, 0, 6.29); ctx.fill();
+  // body — gradient overalls (lit top -> shadowed hem) instead of a flat fill
+  const bg2 = ctx.createLinearGradient(0, -8, 0, 21);
+  bg2.addColorStop(0, '#4f8fe8'); bg2.addColorStop(1, '#1f4f96');
+  ctx.fillStyle = bg2; ctx.beginPath(); ctx.ellipse(0, 6, 13, 15, 0, 0, 6.29); ctx.fill();
+  const sg2 = ctx.createRadialGradient(-3, -12, 2, 0, -8, 12);
+  sg2.addColorStop(0, '#ffd9ab'); sg2.addColorStop(1, '#e8a869');
+  ctx.fillStyle = sg2; ctx.beginPath(); ctx.arc(0, -8, 10.5, 0, 6.29); ctx.fill();
   // cap
   ctx.fillStyle = '#e33f3f'; ctx.beginPath(); ctx.arc(0, -12, 10.5, 3.14, 0); ctx.fill();
   ctx.fillRect(player.face > 0 ? 2 : -16, -13, 14, 4);
