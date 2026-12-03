@@ -208,6 +208,32 @@
     .touch-hint { display: block; }
     body { padding-bottom: 148px; }
   }
+  /* Portrait fill mode (set by the sizing script when the viewport is
+     taller than wide): the shell becomes the whole screen and the stage
+     flexes to fill it edge-to-edge — no backdrop, no letterbox frame. The
+     sizing script measures this box and hands the game a matching tall
+     buffer, and the gptouch cluster floats over the ring apron/floor. */
+  body.fill-mode { padding: 0; }
+  body.fill-mode .arcade-shell {
+    max-width: none;
+    width: 100%;
+    height: 100dvh;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    padding: 8px 0 6px;
+    gap: 6px;
+  }
+  body.fill-mode .top-bar { padding: 0 10px; }
+  body.fill-mode .screen-wrap {
+    flex: 1 1 auto;
+    min-height: 0;
+    aspect-ratio: auto;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  body.fill-mode canvas#game { position: absolute; inset: 0; }
 </style>
 </head>
 <body>
@@ -249,6 +275,30 @@
 </div>
 
 <script>
+// IRON RING '94 — portrait fill sizing. On a portrait viewport the stage
+// takes the whole screen: switch the shell to fill-mode, measure the real
+// stage box, and hand the game a taller buffer (same 384 width; height
+// follows the stage aspect) so the game can stretch its arena vertically
+// and zoom its fight camera. Landscape/desktop keep the classic 384x224.
+(function () {
+  window.__IR_VIEW = { fill: false, h: 224 };
+  try {
+    if (window.innerHeight > window.innerWidth) {
+      document.body.classList.add('fill-mode');
+      var wrap = document.getElementById('screenWrap');
+      var cv = document.getElementById('game');
+      var w = wrap.clientWidth, h = wrap.clientHeight;
+      if (w > 0 && h > 0) {
+        var H = Math.max(224, Math.min(920, Math.round(384 * h / w)));
+        cv.height = H;
+        window.__IR_VIEW = { fill: true, h: H };
+      }
+    }
+  } catch (e) { /* any failure falls back to the classic stage */ }
+})();
+</script>
+
+<script>
 (() => {
 'use strict';
 
@@ -256,15 +306,20 @@
 // 1. CONSTANTS & 2.5D WORLD GEOMETRY
 // ============================================================
 const W = 384;
-const H = 224;
+const H = (window.__IR_VIEW && window.__IR_VIEW.h) || 224;
+const FILL_VIEW = !!(window.__IR_VIEW && window.__IR_VIEW.fill);
 const WORLD_W = 680;
 const RING_LEFT = 76;
 const RING_RIGHT = 604;
 const RING_CENTER = (RING_LEFT + RING_RIGHT) / 2;
 const Z_MIN = 0;
 const Z_MAX = 100;
-const MAT_Y_BACK = 136;
-const MAT_Y_FRONT = 210;
+// Portrait fill mode stretches the arena vertically: the mat (and with it
+// the whole projected scene) sits lower, the crowd bowl grows above it and
+// the apron/floor extends below. World and physics coordinates untouched.
+const VIEW_OFF = Math.round((H - 224) * 0.55);
+const MAT_Y_BACK = 136 + VIEW_OFF;
+const MAT_Y_FRONT = 210 + VIEW_OFF;
 const ROUND_TIME = 90;
 const MAX_ROUNDS = 3;
 
@@ -1587,7 +1642,7 @@ function update(dt) {
   if (Math.random() < (0.04 + crowdExcitement * 0.25)) {
     crowdFlashes.push({
       x: Math.random() * WORLD_W,
-      y: 26 + Math.random() * 88,
+      y: 26 + Math.random() * (MAT_Y_BACK - 48),
       life: 0.14
     });
   }
@@ -1837,7 +1892,7 @@ function drawArenaBackground(camX) {
   const bands = 6;
   for (let i = 0; i < bands; i++) {
     ctx.fillStyle = i < 3 ? a.skyTop : a.skyBot;
-    ctx.fillRect(0, Math.floor((i * 96) / bands), W, Math.ceil(96 / bands));
+    ctx.fillRect(-100, Math.floor((i * 96) / bands), W + 200, Math.ceil(96 / bands));
   }
 
   // Ceiling steel trusses (parallax 0.22)
@@ -1855,8 +1910,8 @@ function drawArenaBackground(camX) {
     ctx.beginPath();
     ctx.moveTo(x + 30, 31);
     ctx.lineTo(x + 34, 31);
-    ctx.lineTo(x + 68 + Math.sin(t + x) * 6, 155);
-    ctx.lineTo(x - 4 + Math.sin(t + x) * 6, 155);
+    ctx.lineTo(x + 68 + Math.sin(t + x) * 6, MAT_Y_BACK + 19);
+    ctx.lineTo(x - 4 + Math.sin(t + x) * 6, MAT_Y_BACK + 19);
     ctx.closePath();
     ctx.fill();
   }
@@ -1879,9 +1934,11 @@ function drawArenaBackground(camX) {
   ctx.fillText(a.bannerText, jbX + 110, 47);
 
   // Upper Bleacher Tier + Cheering 16-bit Crowd (parallax 0.45)
-  pxRect(0, 60, W, 62, a.wall);
+  // In portrait fill mode the bowl keeps growing rows down to the ringside
+  // barrier, however tall the stage is.
+  pxRect(-100, 60, W + 200, MAT_Y_BACK - 74, a.wall);
   const crowdCols = ['#d94a64','#3d8be0','#e8b848','#5bc774','#b866e8','#e87b48','#cfd4e6'];
-  for (let row = 0; row < 4; row++) {
+  for (let row = 0; 66 + row * 12 + 12 <= MAT_Y_BACK - 20; row++) {
     const ry = 66 + row * 12;
     pxRect(0, ry + 7, W, 5, row % 2 === 0 ? '#161229' : '#1d1736');
     const par = 0.42 + row * 0.08;
@@ -1904,18 +1961,20 @@ function drawArenaBackground(camX) {
     }
   }
 
-  // Ringside Barrier & Commentators (parallax 0.78)
-  pxRect(0, 114, W, 16, '#141024');
-  pxRect(0, 114, W, 2, a.accent2);
+  // Ringside Barrier & Commentators (parallax 0.78) — rides just above the
+  // back of the mat, wherever the taller stage puts it.
+  const barY = MAT_Y_BACK - 22;
+  pxRect(-100, barY, W + 200, 16, '#141024');
+  pxRect(-100, barY, W + 200, 2, a.accent2);
   const deskOff = -(camX * 0.78) % 120;
   for (let x = deskOff - 120; x < W + 120; x += 120) {
-    pxRect(x + 18, 118, 42, 10, '#2a2247');
-    pxRect(x + 20, 119, 38, 2, a.accent1);
+    pxRect(x + 18, barY + 4, 42, 10, '#2a2247');
+    pxRect(x + 20, barY + 5, 38, 2, a.accent1);
     // Announcer silhouettes
-    pxRect(x + 28, 111, 5, 5, '#e0ac88');
-    pxRect(x + 27, 116, 7, 4, '#343b5c');
-    pxRect(x + 44, 112, 5, 5, '#a86b4a');
-    pxRect(x + 43, 117, 7, 4, '#472a45');
+    pxRect(x + 28, barY - 3, 5, 5, '#e0ac88');
+    pxRect(x + 27, barY + 2, 7, 4, '#343b5c');
+    pxRect(x + 44, barY - 2, 5, 5, '#a86b4a');
+    pxRect(x + 43, barY + 3, 7, 4, '#472a45');
   }
 
   // Camera flashes in crowd
@@ -1939,13 +1998,23 @@ function drawRingBackAndMat(camX) {
   const fr = project(RING_RIGHT + 14, 100, 0, camX);
 
   // Outer floor around apron
-  pxRect(0, MAT_Y_BACK - 4, W, H - (MAT_Y_BACK - 4), '#0c0a16');
+  pxRect(-100, MAT_Y_BACK - 4, W + 200, H - (MAT_Y_BACK - 4), '#0c0a16');
 
   // Ring apron front skirt (below foreground edge)
   ctx.fillStyle = a.apron;
   ctx.fillRect(Math.round(fl.sx), Math.round(fl.groundY), Math.round(fr.sx - fl.sx), H - fl.groundY);
   ctx.fillStyle = a.apronTrim;
   ctx.fillRect(Math.round(fl.sx), Math.round(fl.groundY), Math.round(fr.sx - fl.sx), 3);
+  // Venue banner painted on the tall apron skirt (portrait fill mode)
+  if (H > 224 && a.bannerText) {
+    ctx.save();
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = a.accent2;
+    ctx.font = 'bold 25px monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(a.bannerText, Math.round((fl.sx + fr.sx) / 2), Math.round(fl.groundY) + 62);
+    ctx.restore();
+  }
 
   // 2.5D Trapezoid Canvas Mat
   ctx.fillStyle = a.matBorder;
@@ -2655,23 +2724,25 @@ function drawHUD() {
   pxRect(p1Rx, radY + 1, 3, 3, '#42e368');
   pxRect(p2Rx, radY + 1, 3, 3, '#ff4757');
 
-  // Center Dramatic Banner (ROUND 1, FIGHT!, DOWN!, 1..10, KO!)
+  // Center Dramatic Banner (ROUND 1, FIGHT!, DOWN!, 1..10, KO!) — anchored
+  // just above the back of the mat, wherever the tall stage puts it.
   if (game.bannerTimer > 0 && game.bannerText) {
+    const BY = MAT_Y_BACK - 54;
     ctx.save();
     ctx.fillStyle = 'rgba(10, 7, 20, 0.72)';
-    ctx.fillRect(0, 82, W, game.bannerSub ? 44 : 30);
-    pxRect(0, 82, W, 2, '#ffd54a');
-    pxRect(0, game.bannerSub ? 126 : 112, W, 2, '#ffd54a');
+    ctx.fillRect(-100, BY, W + 200, game.bannerSub ? 44 : 30);
+    pxRect(-100, BY, W + 200, 2, '#ffd54a');
+    pxRect(-100, BY + (game.bannerSub ? 44 : 30), W + 200, 2, '#ffd54a');
     ctx.textAlign = 'center';
     ctx.font = 'bold 20px monospace';
     ctx.fillStyle = '#120a18';
-    ctx.fillText(game.bannerText, W / 2 + 2, 105);
+    ctx.fillText(game.bannerText, W / 2 + 2, BY + 23);
     ctx.fillStyle = '#ffe252';
-    ctx.fillText(game.bannerText, W / 2, 103);
+    ctx.fillText(game.bannerText, W / 2, BY + 21);
     if (game.bannerSub) {
       ctx.font = 'bold 9px monospace';
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(game.bannerSub, W / 2, 120);
+      ctx.fillText(game.bannerSub, W / 2, BY + 38);
     }
     ctx.restore();
   }
@@ -3011,13 +3082,27 @@ function render() {
   ctx.save();
   ctx.translate(sx, sy);
 
+  // Portrait fill mode: a fight camera that zooms toward the boxers so
+  // they fill the tall stage. The zoom eases out as the fighters separate,
+  // so both always stay in frame; the HUD is drawn unscaled afterwards.
+  if (FILL_VIEW) {
+    const pa = project(game.p1.x, game.p1.z, 0, game.camX);
+    const pb = project(game.p2.x, game.p2.z, 0, game.camX);
+    const sep = Math.abs(pa.sx - pb.sx);
+    const tz = Math.max(1, Math.min(1.75, W / (sep + 150)));
+    game._viewZoom = game._viewZoom ? game._viewZoom + (tz - game._viewZoom) * 0.1 : tz;
+    ctx.translate(W / 2, Math.round(H * 0.46));
+    ctx.scale(game._viewZoom, game._viewZoom);
+    ctx.translate(-((pa.sx + pb.sx) / 2), -((pa.groundY + pb.groundY) / 2));
+  }
+
   drawArenaBackground(game.camX);
   drawRingBackAndMat(game.camX);
 
   // Super flash dramatic backdrop darken
   if (game.superFlash > 0) {
     ctx.fillStyle = 'rgba(14, 6, 36, 0.55)';
-    ctx.fillRect(0, 0, W, H);
+    ctx.fillRect(-100, -100, W + 200, H + 200);
   }
 
   // Depth-sort 2.5D actors (Ref, Player, Opponent) by Z coordinate!
