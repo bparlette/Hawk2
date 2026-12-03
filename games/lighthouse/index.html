@@ -303,14 +303,17 @@ function update(dt){
   // --- beam aim: stick direction, else arrow keys ---
   let aimed = false;
   const tmag = ti ? Math.hypot(ti.x, ti.y) : 0;
-  if (ti && tmag > 0.35) { G.beamTarget = Math.atan2(ti.y, ti.x); aimed = true; }
+  if (ti && tmag > 0.15) { G.beamTarget = Math.atan2(ti.y, ti.x); aimed = true; }   // standard pass: was 0.35 on top of gptouch 0.18 (stacked deadzone)
   let kx = 0, ky = 0;
   if (keys.ArrowLeft) kx -= 1; if (keys.ArrowRight) kx += 1;
   if (keys.ArrowUp) ky -= 1; if (keys.ArrowDown) ky += 1;
   if (kx || ky) { G.beamTarget = Math.atan2(ky, kx); aimed = true; }
   if (keys.KeyQ) { G.beamTarget -= 1.9 * dt; aimed = true; }
   if (keys.KeyE) { G.beamTarget += 1.9 * dt; aimed = true; }
-  G.beam = turnToward(G.beam, G.beamTarget, 3.7 * dt);
+  // standard pass: capped rate far from target, eased settle as the beam closes in (no snap stop)
+  { const bd = Math.abs(angDiff(G.beamTarget, G.beam));
+    const bRate = 3.7 * Math.min(1, Math.max(0.22, bd / 0.55));
+    G.beam = turnToward(G.beam, G.beamTarget, bRate * dt); }
 
   // --- flash + light out ---
   G.flashCd -= dt; G.strobeT -= dt;
@@ -498,6 +501,10 @@ function drawShipShape(s, pirate){
   ctx.quadraticCurveTo(B * 0.3, L * 0.52, 0, L * 0.52);
   ctx.quadraticCurveTo(-B * 0.3, L * 0.52, -B * 0.5, L * 0.32);
   ctx.quadraticCurveTo(-B * 0.62, -L * 0.1, 0, -L * 0.55); ctx.fill();
+  // standard pass: dimensional shading — lit bow fading to a shadowed stern over the same hull path
+  { const hg = ctx.createLinearGradient(0, -L * 0.55, 0, L * 0.52);
+    hg.addColorStop(0, 'rgba(255,255,255,0.26)'); hg.addColorStop(0.5, 'rgba(255,255,255,0)');
+    hg.addColorStop(1, 'rgba(0,0,10,0.30)'); ctx.fillStyle = hg; ctx.fill(); }
   ctx.strokeStyle = 'rgba(0,0,0,0.35)'; ctx.lineWidth = 1; ctx.stroke();
   // sail(s)
   ctx.fillStyle = pirate ? '#23232e' : '#f2e7c9';
