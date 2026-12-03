@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Rodeo Clown — draw the charge, save the rider</title>
+<style>
+  *{touch-action:none;}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#241a33;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100vw;height:100vh;display:block;image-rendering:pixelated;image-rendering:crisp-edges;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;text-shadow:0 2px 0 rgba(40,16,60,.6),0 0 12px rgba(90,40,120,.55);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;display:flex;justify-content:space-between;align-items:flex-start;gap:6px;}
+  .chip{background:rgba(46,24,66,.58);border:2px solid rgba(255,255,255,.35);border-radius:14px;padding:5px 11px;font-weight:800;font-size:16px;letter-spacing:.3px;backdrop-filter:blur(2px);white-space:nowrap;}
+  .chip small{display:block;font-size:9px;font-weight:700;opacity:.85;letter-spacing:1.4px;}
+  #toast{top:20%;left:50%;transform:translateX(-50%);font-size:32px;font-weight:900;text-align:center;opacity:0;white-space:nowrap;transition:opacity .18s;}
+  #subtoast{top:calc(20% + 44px);left:50%;transform:translateX(-50%);font-size:16px;font-weight:800;text-align:center;opacity:0;white-space:nowrap;transition:opacity .18s;color:#ffd98a;}
+  #hint{bottom:calc(10px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);font-size:12.5px;font-weight:700;opacity:.85;text-align:center;width:94vw;}
+  #popLayer{position:fixed;inset:0;z-index:1250;pointer-events:none;overflow:hidden;}
+  .pop{position:absolute;transform:translate(-50%,-50%);font-weight:900;color:#fff;pointer-events:none;
+    text-shadow:0 2px 0 rgba(40,16,60,.65),0 0 10px rgba(255,160,60,.6);animation:popfloat 1.15s ease-out forwards;white-space:nowrap;}
+  @keyframes popfloat{0%{opacity:0;margin-top:6px;}12%{opacity:1;}100%{opacity:0;margin-top:-46px;}}
+  .card{position:fixed;inset:0;z-index:1400;display:flex;align-items:center;justify-content:center;background:rgba(24,10,36,.45);}
+  .panel{background:linear-gradient(180deg,#3d2154,#2a173d);border:3px solid #ffb35c;border-radius:22px;padding:22px 24px;max-width:min(88vw,420px);text-align:center;color:#fff;box-shadow:0 12px 40px rgba(0,0,0,.5);}
+  .panel h1{margin:0 0 4px;font-size:34px;letter-spacing:1px;color:#ffd98a;text-shadow:0 3px 0 rgba(120,40,0,.55);}
+  .panel h2{margin:0 0 8px;font-size:24px;color:#ffd98a;}
+  .panel p{margin:6px 0;font-size:14.5px;line-height:1.45;font-weight:600;}
+  .panel .stats{display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;margin:12px 0;text-align:left;font-size:15px;font-weight:800;}
+  .panel .stats span{text-align:right;color:#ffd98a;}
+  .bigbtn{margin-top:12px;padding:13px 30px;border-radius:999px;background:linear-gradient(180deg,#ff9a3c,#e05e1f);border:2px solid #ffd98a;font-size:18px;font-weight:900;letter-spacing:.5px;color:#fff;cursor:pointer;box-shadow:0 4px 16px rgba(90,30,0,.5);text-shadow:0 1px 2px rgba(0,0,0,.4);}
+  .grade{font-size:52px;font-weight:900;color:#ffd98a;line-height:1;text-shadow:0 4px 0 rgba(120,40,0,.55);}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="hudTop">
+  <div class="chip"><small>SCORE</small><span id="hudScore">0</span></div>
+  <div class="chip" style="text-align:center"><small id="hudRoundLbl">ROUND 1</small><span id="hudRider">RIDER ❤❤</span></div>
+  <div class="chip" style="text-align:right"><small>CLOWN LIVES</small><span id="hudLives">🤡🤡🤡</span></div>
+</div>
+<div class="hud" id="toast"></div>
+<div class="hud" id="subtoast"></div>
+<div class="hud" id="hint">stick: run &nbsp;·&nbsp; 📣 A: taunt — draw the bull &nbsp;·&nbsp; 🤸 B: dive</div>
+<div id="popLayer"></div>
+
+<div class="card" id="startCard">
+  <div class="panel">
+    <h1>🤠 RODEO CLOWN</h1>
+    <p>You're not the rider. You're the one in the baggy pants.</p>
+    <p>When the bull throws its rider, it charges the man on the ground.
+    <b>Taunt</b> (📣 A) to draw the charge onto <b>you</b> — then <b>dive</b> (🤸 B) at the last instant.
+    The closer the horns, the bigger the style points.</p>
+    <p>Keep each rider alive until he climbs the fence. You've got 3 lives. He has 2 hits.</p>
+    <button class="bigbtn" id="startBtn">▶ &nbsp;START THE SHOW</button>
+  </div>
+</div>
+
+<div class="card" id="endCard" style="display:none">
+  <div class="panel">
+    <h2 id="endTitle">SHOW OVER</h2>
+    <div class="grade" id="endGrade">B</div>
+    <div class="stats">
+      <div>Final score</div><span id="stScore">0</span>
+      <div>Riders saved</div><span id="stRescues">0</span>
+      <div>Style points</div><span id="stStyle">0</span>
+      <div>Closest call</div><span id="stClosest">—</span>
+      <div>Rounds survived</div><span id="stRounds">0</span>
+    </div>
+    <button class="bigbtn" id="againBtn">↻ &nbsp;RUN IT BACK</button>
+  </div>
+</div>
+
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ---------- guards: no double-tap zoom / gestures ----------
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive:false });
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
+
+// ---------- canvas: low internal resolution, chunky pixels ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+const buf = document.createElement('canvas');
+const b = buf.getContext('2d');
+let VW = 0, VH = 0, BW = 0, BH = 0;
+function resize(){
+  VW = innerWidth; VH = innerHeight;
+  cv.width = VW; cv.height = VH;
+  const scale = Math.max(2, Math.round(VW / 150));
+  BW = Math.ceil(VW / scale); BH = Math.ceil(VH / scale);
+  buf.width = BW; buf.height = BH;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- utils ----------
+const clamp = (v,a,c) => v<a?a:(v>c?c:v);
+const lerp = (a,c,t) => a+(c-a)*t;
+const rnd = (a=1,c) => c===undefined ? Math.random()*a : a+Math.random()*(c-a);
+function mulberry32(seed){ let t = seed>>>0; return function(){ t+=0x6D2B79F5; let r=Math.imul(t^t>>>15,1|t); r^=r+Math.imul(r^r>>>7,61|r); return ((r^r>>>14)>>>0)/4294967296; }; }
+const srng = mulberry32(20261202);
+
+// ---------- world geometry ----------
+// x: 0..100 across the arena, z: 0..65 depth (0 = back fence, 65 = front rail)
+const AW = 100, AD = 65;
+const u = () => BW / AW;                                   // buffer px per world unit (x)
+const floorTop = () => BH * 0.545;                         // buffer y of back fence line
+const floorH = () => BH * 0.315;                           // buffer px of floor depth
+const PX = (x) => x * u();
+const PY = (z) => floorTop() + (z / AD) * floorH();
+const ZW = () => (floorH() / u()) / AD;                    // x-units spanned by 1 z unit (≈1 here)
+const DISTU = (ax, az, bx, bz) => Math.hypot(ax - bx, (az - bz) * ZW());
+
+// ---------- audio: in-file WebAudio ----------
+const AU = {
+  ctx: null, noiseBuf: null,
+  init(){
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    try {
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      if (window.navigator && navigator.audioSession) { try { navigator.audioSession.type = 'playback'; } catch(e){} }
+      const len = this.ctx.sampleRate * 1.2;
+      this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const d = this.noiseBuf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    } catch(e) { this.ctx = null; }
+  },
+  noise(dur, { type='bandpass', f0=800, f1=null, q=1, gain=0.2, at=0 } = {}){
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime + at;
+    const src = this.ctx.createBufferSource(); src.buffer = this.noiseBuf; src.loop = true;
+    const flt = this.ctx.createBiquadFilter(); flt.type = type; flt.frequency.setValueAtTime(f0, t0); flt.Q.value = q;
+    if (f1 !== null) flt.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t0 + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(gain, t0 + dur * 0.25);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(flt); flt.connect(g); g.connect(this.ctx.destination);
+    src.start(t0); src.stop(t0 + dur + 0.05);
+  },
+  tone(freq, dur, { type='sine', gain=0.15, slide=null, at=0 } = {}){
+    if (!this.ctx) return;
+    const t0 = this.ctx.currentTime + at;
+    const o = this.ctx.createOscillator(); o.type = type; o.frequency.setValueAtTime(freq, t0);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(20, slide), t0 + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(gain, t0 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(this.ctx.destination);
+    o.start(t0); o.stop(t0 + dur + 0.05);
+  },
+  snort(){ this.noise(0.16, { type:'lowpass', f0:500, gain:0.30 }); this.noise(0.14, { type:'lowpass', f0:420, gain:0.26, at:0.13 }); },
+  stomp(){ this.tone(95, 0.10, { type:'sine', gain:0.20, slide:45 }); },
+  gasp(big){
+    this.noise(big ? 0.55 : 0.34, { type:'bandpass', f0: big ? 700 : 950, f1: big ? 380 : 520, q: 1.6, gain: big ? 0.30 : 0.20 });
+    if (big) this.tone(196, 0.5, { type:'triangle', gain:0.10, slide:147 });
+  },
+  roar(){
+    this.noise(0.9, { type:'bandpass', f0:600, f1:900, q:0.8, gain:0.34 });
+    this.noise(0.9, { type:'lowpass', f0:300, gain:0.20 });
+    [262, 330, 392].forEach(f => this.tone(f, 0.7, { type:'triangle', gain:0.05 }));
+  },
+  rattle(){ for (let i = 0; i < 5; i++) this.noise(0.05, { type:'highpass', f0:2200, gain:0.16, at: i * 0.055 }); },
+  thud(){ this.tone(120, 0.22, { type:'sine', gain:0.32, slide:38 }); this.noise(0.18, { type:'lowpass', f0:300, gain:0.22 }); },
+  hey(){ this.tone(659, 0.09, { type:'square', gain:0.10 }); this.tone(880, 0.13, { type:'square', gain:0.10, at:0.09 }); },
+  whistle(){ this.tone(1568, 0.16, { type:'sine', gain:0.08, slide:2093 }); },
+};
+
+// ---------- input: gptouch stick + buttons, keyboard mirror ----------
+const TC = new TouchController({ buttons: [ { id:'b', label:'🤸', size:62 }, { id:'a', label:'📣', size:88 } ], zIndex: 1100 });
+const keys = {};
+addEventListener('keydown', e => { keys[e.code] = true; if (e.key.startsWith('Arrow')) e.preventDefault(); });
+addEventListener('keyup',   e => { keys[e.code] = false; });
+let prevA = false, prevB = false;
+const dbgPress = { a: false, b: false };
+function readInput(){
+  const ti = TC.getInput();
+  let x = ti ? ti.x : 0, y = ti ? ti.y : 0;
+  if (keys['KeyA'] || keys['ArrowLeft']) x -= 1;
+  if (keys['KeyD'] || keys['ArrowRight']) x += 1;
+  if (keys['KeyW'] || keys['ArrowUp']) y -= 1;
+  if (keys['KeyS'] || keys['ArrowDown']) y += 1;
+  const m = Math.hypot(x, y);
+  if (m > 1) { x /= m; y /= m; }
+  const aHeld = (ti && ti.a) || keys['KeyJ'] || keys['KeyZ'] || dbgPress.a;
+  const bHeld = (ti && ti.b) || keys['Space'] || keys['KeyK'] || dbgPress.b;
+  const inp = { x, y, mag: Math.min(1, m),
+    aHeld, bHeld,
+    aPressed: (aHeld && !prevA) || (ti && ti.aPressed) || false,
+    bPressed: (bHeld && !prevB) || (ti && ti.bPressed) || false };
+  prevA = aHeld; prevB = bHeld;
+  dbgPress.a = false; dbgPress.b = false;
+  return inp;
+}
+
+// ---------- HUD / popups ----------
+const hudScore = document.getElementById('hudScore');
+const hudRoundLbl = document.getElementById('hudRoundLbl');
+const hudRider = document.getElementById('hudRider');
+const hudLives = document.getElementById('hudLives');
+const toastEl = document.getElementById('toast');
+const subToastEl = document.getElementById('subtoast');
+const popLayer = document.getElementById('popLayer');
+let toastTimer = 0, subTimer = 0;
+function toast(text, ms=1500){ toastEl.textContent = text; toastEl.style.opacity = 1; clearTimeout(toastTimer); toastTimer = setTimeout(()=> toastEl.style.opacity = 0, ms); }
+function subtoast(text, ms=1800){ subToastEl.textContent = text; subToastEl.style.opacity = 1; clearTimeout(subTimer); subTimer = setTimeout(()=> subToastEl.style.opacity = 0, ms); }
+function popup(x, z, text, size=17, color='#fff'){
+  const d = document.createElement('div');
+  d.className = 'pop'; d.textContent = text;
+  d.style.left = clamp(x, 13, 87) + '%';
+  d.style.top = (54.5 + (z / AD) * 31.5 - 6) + '%';
+  d.style.fontSize = size + 'px'; d.style.color = color;
+  popLayer.appendChild(d);
+  setTimeout(() => d.remove(), 1200);
+}
+function syncHUD(){
+  hudScore.textContent = G.score;
+  hudRoundLbl.textContent = 'ROUND ' + G.round;
+  hudRider.textContent = 'RIDER ' + '❤'.repeat(Math.max(0, rider.hp)) + '🖤'.repeat(Math.max(0, 2 - rider.hp));
+  hudLives.textContent = '🤡'.repeat(Math.max(0, G.lives)) || '—';
+}
+
+// ---------- particles ----------
+const parts = [];
+function dust(x, z, n, spread=1, col='210,170,120'){
+  for (let i = 0; i < n; i++){
+    if (parts.length > 260) break;
+    parts.push({ x: x + rnd(-1.5, 1.5) * spread, z: z + rnd(-1, 1) * spread, y: rnd(0, 2),
+      vx: rnd(-4, 4) * spread, vz: rnd(-1.5, 1.5), vy: rnd(4, 13), life: rnd(0.4, 1.0), t: 0, col, sz: rnd(1.2, 2.6) });
+  }
+}
+function stepParts(dt){
+  for (let i = parts.length - 1; i >= 0; i--){
+    const p = parts[i]; p.t += dt;
+    if (p.t >= p.life) { parts.splice(i, 1); continue; }
+    p.x += p.vx * dt; p.z += p.vz * dt; p.y += p.vy * dt; p.vy -= 16 * dt; if (p.y < 0) p.y = 0;
+  }
+}
+
+// ---------- game state ----------
+const G = {
+  state: 'title',        // title | play | over
+  round: 1, score: 0, style: 0, rescues: 0, lives: 3,
+  closest: Infinity,     // closest bull pass, cm
+  shake: 0, excite: 0, time: 0, roundT: 0, overReason: '',
+};
+const clown = { x: 50, z: 40, vx: 0, vz: 0, face: 1, run: 0, moving: false,
+  tauntT: 0, tauntCD: 0, diveT: 0, diveCD: 0, diveDx: 1, diveDz: 0,
+  downT: 0, invulnT: 0, airY: 0, airVy: 0 };
+const rider = { x: 14, z: 30, state: 'mounted', hp: 2, airY: 0, airVx: 0, airVz: 0, airVy: 0, downT: 0, run: 0, face: 1, climbT: 0 };
+function makeBull(x, z, hasRider, speedMul){
+  return { x, z, face: hasRider ? 1 : -1, state: hasRider ? 'ride' : 'wait', t: 0,
+    target: 'rider', aimX: x, aimZ: z, dx: 1, dz: 0, minDist: Infinity, gored: false,
+    chargeCD: 1.0, stalkT: 0, speedMul, hasRider, pawPh: rnd(6), snortT: 0, walk: 0 };
+}
+let bulls = [];
+function chargeSpeed(){ return Math.min(47, 33 + G.round * 1.7); }
+
+function resetRound(){
+  clown.x = 50; clown.z = 42; clown.vx = clown.vz = 0;
+  clown.tauntT = clown.tauntCD = clown.diveT = clown.diveCD = clown.downT = 0;
+  clown.invulnT = Math.max(clown.invulnT, 0.6); clown.airY = 0;
+  rider.hp = 2; rider.state = 'mounted'; rider.x = 14; rider.z = 30; rider.airY = 0; rider.downT = 0; rider.climbT = 0;
+  bulls = [ makeBull(14, 30, true, 1) ];
+  if (G.round >= 4) bulls.push(makeBull(86, 34, false, 0.93));
+  G.roundT = 0;
+  syncHUD();
+}
+function startGame(){
+  G.state = 'play'; G.round = 1; G.score = 0; G.style = 0; G.rescues = 0; G.lives = 3; G.closest = Infinity;
+  resetRound();
+  document.getElementById('startCard').style.display = 'none';
+  document.getElementById('endCard').style.display = 'none';
+  toast('ROUND 1', 1300); subtoast('the gate opens… keep the rider alive!');
+  AU.init(); AU.whistle();
+}
+function endShow(reason){
+  G.state = 'over'; G.overReason = reason;
+  document.getElementById('endTitle').textContent = reason === 'gored' ? 'THE CLOWN IS DOWN' : 'THE RIDER IS DOWN';
+  const s = G.score;
+  document.getElementById('endGrade').textContent = s >= 2800 ? 'S' : s >= 2000 ? 'A' : s >= 1300 ? 'B' : s >= 700 ? 'C' : 'D';
+  document.getElementById('stScore').textContent = s;
+  document.getElementById('stRescues').textContent = G.rescues;
+  document.getElementById('stStyle').textContent = G.style;
+  document.getElementById('stClosest').textContent = G.closest === Infinity ? '—' : G.closest + ' cm';
+  document.getElementById('stRounds').textContent = G.round;
+  document.getElementById('endCard').style.display = 'flex';
+  AU.roar();
+}
+function addScore(n, x, z, label, color){
+  G.score += n;
+  if (label) popup(x, z, label + ' +' + n, 16, color || '#ffd98a');
+  syncHUD();
+}
+
+// ---------- bull / rider events ----------
+function throwRider(bl){
+  rider.state = 'fly';
+  rider.airVx = bl.face * rnd(5, 9); rider.airVz = rnd(-4, 7);
+  rider.airVy = 140; rider.airY = 9;   // airY = height above dirt (buffer px), airVy = px/s up
+  bl.state = 'stalk'; bl.t = 0; bl.stalkT = 0; bl.chargeCD = 1.1; bl.target = 'rider';
+  for (const o of bulls) if (o.state === 'wait') { o.state = 'stalk'; o.chargeCD = 1.6; }
+  AU.thud(); dust(rider.x, rider.z, 10, 1.4);
+  subtoast('RIDER DOWN! draw the bull!', 1600);
+}
+function goreClown(bl){
+  G.lives--; syncHUD();
+  clown.downT = 1.5; clown.invulnT = 3.0;
+  clown.airVy = 165; clown.airY = 3;
+  clown.airVx = bl.dx * 13; clown.airVz = bl.dz * 13;
+  G.shake = 9; G.excite = 1;
+  AU.thud(); AU.gasp(true);
+  dust(clown.x, clown.z, 22, 1.8);
+  popup(clown.x, clown.z, 'GORED!', 20, '#ff7a6b');
+  bl.state = 'tired'; bl.t = 0; bl.dur = 1.3; bl.gored = true;
+  if (G.lives <= 0) setTimeout(() => { if (G.state === 'play') endShow('gored'); }, 900);
+}
+function hitRider(bl){
+  rider.hp--; syncHUD();
+  rider.state = 'down'; rider.downT = 1.4; rider.airY = 0;
+  G.shake = 8; G.excite = 1;
+  AU.thud(); AU.gasp(true);
+  dust(rider.x, rider.z, 20, 1.6);
+  popup(rider.x, rider.z, rider.hp > 0 ? 'RIDER HIT!' : 'RIDER DOWN!', 20, '#ff7a6b');
+  bl.state = 'tired'; bl.t = 0; bl.dur = 1.3;
+  if (rider.hp <= 0) setTimeout(() => { if (G.state === 'play') endShow('rider'); }, 900);
+}
+function resolveNearMiss(bl){
+  if (bl.target !== 'clown' || bl.gored || bl.minDist === Infinity) return;
+  const dPx = bl.minDist * u();   // bull-head to clown distance, buffer px
+  const cm = Math.max(2, Math.round((dPx - 8) * 9));
+  let pts = 0, label = '', big = false;
+  if (dPx <= 14) { pts = 300; label = 'KISSED DIRT!'; big = true; }
+  else if (dPx <= 21) { pts = 150; label = 'GRAZING!'; big = true; }
+  else if (dPx <= 29) { pts = 50; label = 'CLOSE!'; }
+  if (pts){
+    G.style += pts; G.score += pts;
+    if (cm < G.closest) G.closest = cm;
+    popup(clown.x, clown.z, label + ' +' + pts, big ? 21 : 16, big ? '#ffd98a' : '#fff');
+    if (big) { toast(label, 1100); AU.roar(); } else AU.gasp(false);
+    G.excite = 1; syncHUD();
+  }
+  bl.minDist = Infinity;
+}
+function endCharge(bl, next, dur){
+  resolveNearMiss(bl);
+  bl.state = next; bl.t = 0; bl.dur = dur; bl.gored = false;
+}
+
+// ---------- per-entity updates ----------
+function targetPos(bl){
+  if (bl.target === 'clown' || rider.state === 'gone' || rider.state === 'mounted')
+    return { x: clown.x, z: clown.z };
+  return { x: rider.x, z: rider.z };
+}
+function stepBull(bl, dt){
+  bl.t += dt; bl.walk += dt * 9;
+  if (bl.snortT > 0) bl.snortT -= dt;
+  const tp = targetPos(bl);
+  switch (bl.state){
+    case 'wait': break;
+    case 'ride': {
+      // bucking in the chute with the rider aboard
+      if (bl.t > 2.3) throwRider(bl);
+      break;
+    }
+    case 'stalk': {
+      bl.stalkT += dt; if (bl.chargeCD > 0) bl.chargeCD -= dt;
+      // if the clown is down/invulnerable, don't waste the show on him
+      if (bl.target === 'clown' && (clown.downT > 0 || clown.invulnT > 0.6) && rider.state !== 'gone' && rider.state !== 'mounted') bl.target = 'rider';
+      // proximity steal: clown crowds the bull, bull turns on him
+      if (bl.target === 'rider' && clown.downT <= 0 && DISTU(bl.x, bl.z, clown.x, clown.z) < 7) bl.target = 'clown';
+      const d = DISTU(bl.x, bl.z, tp.x, tp.z);
+      const sp = 6.2 * bl.speedMul;
+      if (d > 3){
+        const vx = (tp.x - bl.x) / (d || 1), vz = (tp.z - bl.z) / (d || 1);
+        bl.x += vx * sp * dt; bl.z += vz * sp * dt;
+        bl.face = vx >= 0 ? 1 : -1;
+        if (Math.random() < dt * 2) dust(bl.x, bl.z, 1, 0.6);
+      }
+      if (bl.stalkT > 0.75 && bl.chargeCD <= 0 && d < 42 && rider.state !== 'mounted'){
+        bl.state = 'tell'; bl.t = 0;
+        AU.snort();
+      }
+      break;
+    }
+    case 'tell': {
+      const tellDur = Math.max(0.45, 0.78 - G.round * 0.03);
+      bl.pawPh += dt * 11;
+      if (Math.sin(bl.pawPh) > 0.6 && Math.random() < 0.5) dust(bl.x + bl.face * 3, bl.z + 2, 2, 0.7);
+      const tp2 = targetPos(bl);
+      bl.aimX = tp2.x; bl.aimZ = tp2.z;   // aim tracks until launch
+      if (bl.t >= tellDur){
+        const dx = bl.aimX - bl.x, dz = (bl.aimZ - bl.z) * ZW();
+        const m = Math.hypot(dx, dz) || 1;
+        bl.dx = dx / m; bl.dz = dz / m / ZW();
+        bl.state = 'charge'; bl.t = 0; bl.minDist = Infinity; bl.gored = false;
+        AU.snort();
+      }
+      break;
+    }
+    case 'charge': {
+      const sp = chargeSpeed() * bl.speedMul;
+      // gentle homing in the first quarter-second only
+      if (bl.t < 0.25){
+        const tp3 = targetPos(bl);
+        const dx = tp3.x - bl.x, dz = (tp3.z - bl.z) * ZW();
+        const m = Math.hypot(dx, dz) || 1;
+        bl.dx = lerp(bl.dx, dx / m, 0.12); bl.dz = lerp(bl.dz, dz / m / ZW(), 0.12);
+        const mm = Math.hypot(bl.dx, bl.dz * ZW()) || 1; bl.dx /= mm; bl.dz = bl.dz * ZW() / mm / ZW();
+      }
+      bl.x += bl.dx * sp * dt; bl.z += bl.dz * sp * dt;
+      bl.face = bl.dx >= 0 ? 1 : -1;
+      if (Math.random() < dt * 14) dust(bl.x, bl.z, 1, 0.8);
+      const hx = bl.x + bl.dx * 4.2, hz = bl.z + bl.dz * 4.2;   // head position
+      // clown interaction
+      const dc = DISTU(hx, hz, clown.x, clown.z);
+      if (bl.target === 'clown' && dc < bl.minDist) bl.minDist = dc;
+      if (dc < 2.3 && clown.downT <= 0){
+        if (clown.diveT > 0) { /* rolls under the horns — minDist does the scoring */ }
+        else if (clown.invulnT <= 0) { goreClown(bl); break; }
+      }
+      // rider interaction
+      if ((rider.state === 'down' || rider.state === 'scramble') && DISTU(hx, hz, rider.x, rider.z) < 2.4){ hitRider(bl); break; }
+      // fence crash
+      if (bl.x < 3 || bl.x > 97 || bl.z < 1.5 || bl.z > 63.5){
+        bl.x = clamp(bl.x, 3, 97); bl.z = clamp(bl.z, 1.5, 63.5);
+        G.shake = 7; AU.rattle(); AU.thud(); dust(bl.x, bl.z, 16, 1.5);
+        endCharge(bl, 'stun', 0.9);
+        break;
+      }
+      if (bl.t > 1.15) endCharge(bl, 'tired', 1.25);
+      break;
+    }
+    case 'tired': {
+      if (bl.t > (bl.dur || 1.25)) { bl.state = 'stalk'; bl.t = 0; bl.stalkT = 0.3; bl.chargeCD = 0.45; }
+      break;
+    }
+    case 'stun': {
+      if (bl.t > (bl.dur || 0.9)) { bl.state = 'stalk'; bl.t = 0; bl.stalkT = 0.3; bl.chargeCD = 0.6; }
+      break;
+    }
+    case 'done': break;
+  }
+  bl.x = clamp(bl.x, 2, 98); bl.z = clamp(bl.z, 1, 64);
+}
+
+function stepRider(dt){
+  rider.run += dt * 11;
+  switch (rider.state){
+    case 'mounted': {
+      const bl = bulls[0];
+      if (bl){ rider.x = bl.x; rider.z = bl.z; rider.face = bl.face; }
+      break;
+    }
+    case 'fly': {
+      rider.x += rider.airVx * dt; rider.z += rider.airVz * dt;
+      rider.airY += rider.airVy * dt; rider.airVy -= 520 * dt;
+      if (rider.airVy < 0 && rider.airY <= 0){
+        rider.airY = 0; rider.airVy = 0; rider.state = 'down'; rider.downT = 2.0;
+        dust(rider.x, rider.z, 14, 1.3); AU.thud();
+      }
+      rider.x = clamp(rider.x, 3, 97); rider.z = clamp(rider.z, 3, 62);
+      break;
+    }
+    case 'down': {
+      rider.downT -= dt;
+      if (rider.downT <= 0) rider.state = 'scramble';
+      break;
+    }
+    case 'scramble': {
+      const endX = rider.x < 50 ? 1.2 : 98.8;
+      const sp = 8 + G.round * 0.5;
+      rider.face = endX < rider.x ? -1 : 1;
+      rider.x += rider.face * sp * dt;
+      rider.z += clamp(32 - rider.z, -1, 1) * 3.2 * dt;
+      if (Math.random() < dt * 6) dust(rider.x, rider.z, 1, 0.5);
+      if ((rider.face < 0 && rider.x <= 1.6) || (rider.face > 0 && rider.x >= 98.4)){
+        rider.state = 'escape'; rider.climbT = 0;
+        G.rescues++; addScore(200, rider.x, rider.z, 'RESCUED!', '#8affa0');
+        G.excite = 1; AU.rattle(); AU.roar();
+        for (const bl of bulls) bl.state = 'done';
+        setTimeout(() => {
+          if (G.state !== 'play') return;
+          G.round++; resetRound();
+          toast('ROUND ' + G.round, 1200);
+          subtoast(G.round === 4 ? 'TWO BULLS TONIGHT!' : (G.round >= 5 ? 'the bulls are furious now…' : 'the next rider mounts up…'), 1700);
+        }, 1500);
+      }
+      break;
+    }
+    case 'escape': rider.climbT += dt; if (rider.climbT > 0.7) rider.state = 'gone'; break;
+    case 'gone': break;
+  }
+}
+
+function stepClown(inp, dt){
+  if (clown.tauntCD > 0) clown.tauntCD -= dt;
+  if (clown.diveCD > 0) clown.diveCD -= dt;
+  if (clown.invulnT > 0) clown.invulnT -= dt;
+  if (clown.airY > 0 || clown.airVy > 0){
+    clown.x += (clown.airVx || 0) * dt; clown.z += (clown.airVz || 0) * dt;
+    clown.airY += clown.airVy * dt; clown.airVy -= 520 * dt;
+    if (clown.airVy < 0 && clown.airY <= 0){ clown.airY = 0; clown.airVy = 0; clown.airVx = clown.airVz = 0; dust(clown.x, clown.z, 12, 1.2); }
+  }
+  if (clown.downT > 0){ clown.downT -= dt; clown.moving = false; return; }
+  // taunt
+  if (inp.aPressed && clown.tauntCD <= 0 && clown.diveT <= 0){
+    clown.tauntT = 0.7; clown.tauntCD = 1.1;
+    AU.hey();
+    let drew = false;
+    for (const bl of bulls){
+      if ((bl.state === 'stalk' || bl.state === 'tell') && DISTU(bl.x, bl.z, clown.x, clown.z) < 36){
+        if (bl.target === 'rider' && rider.state !== 'mounted' && rider.state !== 'gone'){
+          bl.target = 'clown'; drew = true;
+        } else if (bl.state === 'stalk') bl.target = 'clown';
+      }
+    }
+    if (drew) addScore(25, clown.x, clown.z - 4, 'TAUNT!', '#ffd98a');
+  }
+  if (clown.tauntT > 0) clown.tauntT -= dt;
+  // dive
+  if (inp.bPressed && clown.diveCD <= 0 && clown.tauntT <= 0){
+    clown.diveT = 0.38; clown.diveCD = 0.75;
+    const m = Math.hypot(inp.x, inp.y);
+    if (m > 0.2){ clown.diveDx = inp.x / m; clown.diveDz = inp.y / m; }
+    else { clown.diveDx = clown.face; clown.diveDz = 0; }
+    AU.noise(0.15, { type:'bandpass', f0:500, f1:200, gain:0.12 });
+  }
+  if (clown.diveT > 0){
+    clown.diveT -= dt;
+    const sp = 30 * (clown.diveT / 0.38) + 6;
+    clown.x += clown.diveDx * sp * dt;
+    clown.z += clown.diveDz * sp * 0.55 * dt;
+    clown.moving = true;
+    if (Math.random() < dt * 20) dust(clown.x, clown.z, 1, 0.7);
+  } else {
+    const sp = 19;
+    clown.vx = inp.x * sp; clown.vz = inp.y * sp * 0.62;
+    clown.x += clown.vx * dt; clown.z += clown.vz * dt;
+    clown.moving = Math.hypot(inp.x, inp.y) > 0.15;
+    if (clown.moving){ clown.face = inp.x !== 0 ? Math.sign(inp.x) : clown.face; clown.run += dt * 12 * Math.max(Math.abs(inp.x), Math.abs(inp.y)); }
+  }
+  clown.x = clamp(clown.x, 2, 98); clown.z = clamp(clown.z, 2, 63);
+}
+
+function step(dt){
+  G.time += dt; G.roundT += dt;
+  if (G.shake > 0) G.shake = Math.max(0, G.shake - dt * 22);
+  if (G.excite > 0) G.excite = Math.max(0, G.excite - dt * 0.55);
+  const inp = readInput();
+  if (G.state === 'play'){
+    stepClown(inp, dt);
+    stepRider(dt);
+    for (const bl of bulls) stepBull(bl, dt);
+  }
+  stepParts(dt);
+}
+
+// ---------- rendering ----------
+function R(x, y, w, h, c){ b.fillStyle = c; b.fillRect(x, y, w, h); }
+function C(x, y, r, c){ b.fillStyle = c; b.beginPath(); b.arc(x, y, r, 0, 6.2832); b.fill(); }
+const crowdCols = ['#c9a0a8','#a8b8c9','#c9c0a0','#a0c9a8','#b8a0c9','#c98f7a','#9fb4a0'];
+const speckles = [];
+for (let i = 0; i < 150; i++) speckles.push({ x: srng() * AW, z: srng() * AD, s: srng() * 1.6 + 0.5, d: srng() > 0.5 });
+
+function drawScene(){
+  const ft = floorTop(), fh = floorH();
+  // dusk sky
+  const sky = b.createLinearGradient(0, 0, 0, ft);
+  sky.addColorStop(0, '#221838'); sky.addColorStop(0.45, '#4a2456');
+  sky.addColorStop(0.78, '#a03d50'); sky.addColorStop(1, '#e2703a');
+  b.fillStyle = sky; b.fillRect(0, 0, BW, ft + 1);
+  // sun + mesas
+  C(BW * 0.79, ft - BH * 0.055, BH * 0.035, '#ffb35c');
+  C(BW * 0.79, ft - BH * 0.055, BH * 0.052, 'rgba(255,160,80,0.25)');
+  R(0, ft - BH * 0.045, BW * 0.30, BH * 0.045, '#3a2044');
+  R(BW * 0.86, ft - BH * 0.032, BW * 0.14, BH * 0.032, '#3a2044');
+  // stands + crowd
+  R(0, BH * 0.295, BW, ft - BH * 0.295, '#2c1a38');
+  R(0, BH * 0.295, BW, 2, '#59336b');
+  for (let row = 0; row < 6; row++){
+    const y = BH * 0.315 + row * BH * 0.037;
+    for (let i = 0; i < BW / 3; i++){
+      const seed = i * 7 + row * 131;
+      const jx = ((seed * 37) % 11) / 5 - 1;              // seeded jitter so rows read as people, not stripes
+      const jy = ((seed * 53) % 7) / 3 - 1;
+      const bounce = Math.sin(G.time * 9 + seed) * (0.3 + G.excite * 1.7);
+      C(i * 3 + 1.5 + jx, y + jy + bounce * 0.4, 0.85 + ((seed * 29) % 10) / 16, crowdCols[seed % crowdCols.length]);
+    }
+  }
+  R(0, ft - 3, BW, 3, '#1f1229');
+  // string lights (two sagging strands)
+  for (let sIdx = 0; sIdx < 2; sIdx++){
+    const topY = BH * (0.05 + sIdx * 0.075), sag = BH * (0.045 + sIdx * 0.012);
+    for (let i = 0; i <= 44; i++){
+      const t = i / 44, x = t * BW, y = topY + Math.sin(t * Math.PI) * sag;
+      if (i % 2 === 0){
+        const tw = 0.6 + 0.4 * Math.sin(G.time * 3 + i * 1.3 + sIdx * 2);
+        const cols = ['255,217,138', '255,138,122', '138,255,160', '138,200,255'];
+        b.fillStyle = `rgba(${cols[(i >> 1) % 4]},${0.30 * tw})`; b.fillRect(x - 2, y - 2, 4, 4);
+        b.fillStyle = `rgba(${cols[(i >> 1) % 4]},${tw})`; b.fillRect(x - 0.7, y - 0.7, 1.5, 1.5);
+      }
+    }
+  }
+  // dirt floor
+  const dirt = b.createLinearGradient(0, ft, 0, BH);
+  dirt.addColorStop(0, '#96683c'); dirt.addColorStop(1, '#6e4525');
+  b.fillStyle = dirt; b.fillRect(0, ft, BW, BH - ft);
+  b.fillStyle = 'rgba(196,138,84,0.5)';
+  b.beginPath(); b.ellipse(BW / 2, ft + fh * 0.52, BW * 0.44, fh * 0.46, 0, 0, 6.2832); b.fill();
+  for (const sp of speckles){
+    b.fillStyle = sp.d ? 'rgba(70,45,22,0.35)' : 'rgba(220,175,120,0.30)';
+    b.fillRect(PX(sp.x), PY(sp.z), sp.s, sp.s * 0.6);
+  }
+  // back fence + chutes
+  R(0, ft - 8 * u() / 1.3, BW, 1.4, '#c8b8a0');
+  R(0, ft - 4.5 * u() / 1.3, BW, 1.4, '#c8b8a0');
+  for (let x = 0; x < BW; x += 11) R(x, ft - 8.5 * u() / 1.3, 1.6, 10 * u() / 1.3, '#a8927099');
+  drawChute(6, ft); drawChute(AW - 6 - 12, ft);
+  // front rail (subtle, bottom edge)
+  R(0, BH - 9, BW, 1.6, 'rgba(40,24,12,0.4)');
+  R(0, BH - 4, BW, 1.6, 'rgba(40,24,12,0.4)');
+}
+function drawChute(wx, ft){
+  const x = PX(wx), w = PX(12), h = 13 * u();
+  R(x, ft - h, w, h, '#7a2e2e');
+  for (let i = 0; i < 4; i++) R(x + 2 + i * (w - 4) / 3, ft - h, 1.4, h, '#e8e0d0');
+  R(x, ft - h, w, 2, '#e8e0d0');
+}
+function shadow(x, z, r, airY){
+  const sh = clamp(1 - airY / 60, 0.35, 1);
+  b.fillStyle = `rgba(50,28,10,${0.32 * sh})`;
+  b.beginPath(); b.ellipse(PX(x), PY(z) + 1.5, r * sh, r * 0.32 * sh, 0, 0, 6.2832); b.fill();
+}
+
+function drawBull(bl){
+  const s = u() * 1.28, bx = PX(bl.x), by = PY(bl.z);
+  const charging = bl.state === 'charge', telling = bl.state === 'tell';
+  const buck = bl.state === 'ride' ? Math.abs(Math.sin(G.time * 9)) * 3.4 : 0;
+  const gallop = charging ? Math.sin(G.time * 34) * 1.6 : (bl.state === 'stalk' ? Math.sin(bl.walk * 2.2) * 0.9 : 0);
+  const bodyH = 6.4 * s, bodyL = 16.5 * s, legL = 3.6 * s;
+  const bodyY = by - legL - bodyH + (telling ? 0.6 : 0) - buck;
+  const f = bl.face;
+  shadow(bl.x, bl.z, 8.5 * s, buck * 2);
+  // legs
+  b.fillStyle = '#4a2c17';
+  const legSwing = charging || bl.state === 'stalk' ? gallop : 0;
+  for (const [lx, ph] of [[-6, 0], [-4.6, 2.4], [4.8, 3.1], [6.2, 0.8]]){
+    let ox = lx * s * f, oy = 0;
+    if (telling && lx > 4) { ox += Math.sin(bl.pawPh) * 1.8 * s * f; oy = Math.max(0, Math.sin(bl.pawPh)) * 1.2; }
+    else if (charging || bl.state === 'stalk') oy = Math.abs(Math.sin(G.time * (charging ? 34 : 10) + ph)) * -1.1;
+    R(bx + ox - 0.8, bodyY + bodyH + oy, 1.7, legL - oy, '#4a2c17');
+  }
+  // tail
+  const tw = Math.sin(G.time * 5 + bl.x) * 1.6;
+  R(bx - f * (bodyL / 2) - f * 1, bodyY + 1, f * 1.1, 5.5 * s, '#4a2c17');
+  C(bx - f * (bodyL / 2 + 1), bodyY + 5.5 * s + tw * 0.3, 1.2 * s, '#33200f');
+  // body
+  R(bx - bodyL / 2, bodyY, bodyL, bodyH, '#6b4226');
+  R(bx - bodyL / 2, bodyY + bodyH * 0.55, bodyL, bodyH * 0.45, '#5a3620');
+  C(bx + f * bodyL * 0.28, bodyY + 0.5, bodyH * 0.52, '#75502e');   // shoulder hump
+  // head (drops when telling / charging)
+  const hx = bx + f * (bodyL / 2 + 2.6 * s), hy = bodyY + (telling || charging ? 2.6 * s : 0.8 * s);
+  R(hx - 2.6 * s, hy, 5.4 * s, 4.6 * s, '#5f3a20');
+  R(hx + f * 1.2 * s - (f < 0 ? 2.2 * s : 0), hy + 2.6 * s, 2.6 * s, 2.2 * s, '#8a6a52');  // muzzle
+  C(hx + f * 2.4 * s, hy + 3.6 * s, 0.55 * s, '#d8d8d8');                                 // nose ring
+  // horns
+  b.strokeStyle = '#e8dcc0'; b.lineWidth = 1.3;
+  b.beginPath(); b.moveTo(hx - 1.8 * s, hy + 0.4); b.quadraticCurveTo(hx - 3.4 * s, hy - 1.8 * s, hx - 2.2 * s, hy - 2.6 * s); b.stroke();
+  b.beginPath(); b.moveTo(hx + 1.8 * s, hy + 0.4); b.quadraticCurveTo(hx + 3.4 * s, hy - 1.8 * s, hx + 2.2 * s, hy - 2.6 * s); b.stroke();
+  // eye (angry when telling/charging)
+  C(hx + f * 0.8 * s, hy + 1.8 * s, 0.62 * s, '#fff');
+  C(hx + f * 1.1 * s, hy + 1.8 * s, 0.34 * s, '#1a0d05');
+  if (telling || charging) R(hx - 1.6 * s, hy + 0.7 * s, 3.4 * s, 0.7, '#33200f');
+  // snort puffs while telling
+  if (telling){
+    const ph = (G.time * 2.4) % 1;
+    b.fillStyle = `rgba(240,240,240,${0.5 * (1 - ph)})`;
+    C(hx + f * (3 + ph * 4) * s, hy + 4.4 * s + ph * 1.5, (0.8 + ph * 1.6) * s, `rgba(240,240,240,${0.5 * (1 - ph)})`);
+    C(hx + f * (2.4 + ph * 3) * s, hy + 5.2 * s + ph, (0.6 + ph * 1.2) * s, `rgba(240,240,240,${0.4 * (1 - ph)})`);
+  }
+  if (bl.state === 'tired'){ // panting tongue + heaving
+    R(hx + f * 2 * s - (f < 0 ? 1.4 * s : 0), hy + 4.4 * s, 1.4 * s, 1.6 * s + Math.sin(G.time * 7) * 0.4, '#d8707a');
+  }
+  // rider aboard while bucking
+  if (bl.hasRider && rider.state === 'mounted') drawRiderFigure(bx - f * 1 * s, bodyY - buck * 0.4, f, 'mounted');
+}
+function drawRiderFigure(bx, topY, f, pose){
+  const s = u() * 1.28;
+  if (pose === 'mounted'){
+    R(bx - 1.2 * s, topY - 5.4 * s, 2.6 * s, 4.4 * s, '#2e7f86');       // torso
+    R(bx - 1.2 * s, topY - 1.2 * s, 1.1 * s, 3.4 * s, '#33507e');       // leg L
+    R(bx + 0.6 * s, topY - 1.2 * s, 1.1 * s, 3.4 * s, '#33507e');        // leg R
+    C(bx, topY - 6.6 * s, 1.5 * s, '#e8b88a');                          // head
+    R(bx - 2.2 * s, topY - 7.9 * s, 4.6 * s, 0.9 * s, '#caa25e');       // hat brim
+    R(bx - 1.2 * s, topY - 9.3 * s, 2.6 * s, 1.6 * s, '#caa25e');       // hat top
+    const wave = Math.sin(G.time * 9) * 1.4 * s;                        // free arm up, waving with the buck
+    R(bx + f * 1.4 * s, topY - 9.6 * s + wave * 0.3, 1 * s, 3.6 * s, '#2e7f86');
+    return;
+  }
+}
+function drawRider(){
+  if (rider.state === 'mounted' || rider.state === 'gone') return;
+  const s = u() * 1.28, bx = PX(rider.x), by = PY(rider.z) - rider.airY;
+  const f = rider.face;
+  shadow(rider.x, rider.z, 3.4 * s, rider.airY);
+  if (rider.state === 'fly'){
+    b.save(); b.translate(bx, by - 5 * s); b.rotate(G.time * 7);
+    R(-2.6 * s, -1 * s, 5.2 * s, 2 * s, '#2e7f86');
+    C(3.4 * s, -0.6 * s, 1.5 * s, '#e8b88a');
+    R(-4.4 * s, 0.6 * s, 2.2 * s, 1 * s, '#33507e'); R(2.4 * s, 1.2 * s, 2.2 * s, 1 * s, '#33507e');
+    b.restore();
+    return;
+  }
+  if (rider.state === 'down'){
+    R(bx - 4.6 * s, by - 1.8 * s, 6.4 * s, 1.9 * s, '#2e7f86');          // torso flat
+    R(bx + 1.6 * s, by - 1.5 * s, 3.4 * s, 1.3 * s, '#33507e');          // legs
+    C(bx - 5.6 * s, by - 1.6 * s, 1.5 * s, '#e8b88a');                   // head
+    R(bx - 8.6 * s, by - 0.8 * s, 3.6 * s, 0.8 * s, '#caa25e');          // hat on the dirt
+    for (let i = 0; i < 3; i++){                                        // dizzy stars
+      const a = G.time * 3.4 + i * 2.09;
+      C(bx - 5.6 * s + Math.cos(a) * 2.6 * s, by - 4.4 * s + Math.sin(a) * 0.9 * s, 0.5 * s, '#ffd23c');
+    }
+    return;
+  }
+  // scramble / escape: running cowboy
+  const rp = rider.run, climb = rider.state === 'escape';
+  const bobY = climb ? -Math.abs(Math.sin(G.time * 6)) * 1.6 : -Math.abs(Math.sin(rp)) * 0.7;
+  const gy = by + bobY;
+  const l1 = Math.sin(rp) * 2.2 * s, l2 = Math.sin(rp + 3.14) * 2.2 * s;
+  R(bx - 0.6 * s + l1 * 0.4, gy - 4.4 * s, 1.15 * s, 4.4 * s, '#33507e');
+  R(bx - 0.6 * s + l2 * 0.4, gy - 4.4 * s, 1.15 * s, 4.4 * s, '#2a4470');
+  R(bx - 1.3 * s, gy - 8.8 * s, 2.7 * s, 4.6 * s, '#2e7f86');
+  if (climb){ R(bx - 3.4 * s, gy - 11.6 * s, 1 * s, 3.4 * s, '#2e7f86'); R(bx + 2.4 * s, gy - 11.6 * s, 1 * s, 3.4 * s, '#2e7f86'); }
+  else { R(bx + f * 1.2 * s, gy - 8.4 * s + Math.sin(rp + 3.14) * 0.8, 1 * s, 3.2 * s, '#2e7f86'); R(bx - f * 2.1 * s, gy - 8.4 * s + Math.sin(rp) * 0.8, 1 * s, 3.2 * s, '#2e7f86'); }
+  C(bx, gy - 10 * s, 1.5 * s, '#e8b88a');
+  R(bx - 2.2 * s, gy - 11.3 * s, 4.6 * s, 0.9 * s, '#caa25e');
+  R(bx - 1.2 * s, gy - 12.7 * s, 2.6 * s, 1.6 * s, '#caa25e');
+}
+function drawClown(){
+  const s = u() * 1.28, bx = PX(clown.x), by = PY(clown.z) - clown.airY;
+  const f = clown.face;
+  if (clown.invulnT > 0 && clown.downT <= 0 && Math.sin(G.time * 26) > 0.2) { /* blink: skip body */ }
+  else {
+    shadow(clown.x, clown.z, 3.6 * s, clown.airY);
+    if (clown.downT > 0 && clown.airY <= 0){
+      // flat on his back, stars circling
+      R(bx - 5 * s, by - 1.7 * s, 7 * s, 1.9 * s, '#d84f4f');
+      R(bx + 1.8 * s, by - 1.5 * s, 3.6 * s, 1.3 * s, '#3c6ad8');
+      C(bx - 6 * s, by - 1.6 * s, 1.6 * s, '#fff2e0');
+      C(bx - 6.8 * s, by - 1.8 * s, 0.55 * s, '#e03c2e');
+      C(bx - 7.6 * s, by - 2.6 * s, 1 * s, '#ff8a3c'); C(bx - 4.4 * s, by - 2.6 * s, 1 * s, '#ff8a3c');
+      for (let i = 0; i < 3; i++){
+        const a = G.time * 4 + i * 2.09;
+        C(bx - 6 * s + Math.cos(a) * 3 * s, by - 4.6 * s + Math.sin(a) * 1 * s, 0.55 * s, '#ffd23c');
+      }
+    } else if (clown.airY > 0){
+      // launched! limbs splayed, tilted
+      b.save(); b.translate(bx, by - 5 * s); b.rotate(clamp(-clown.airVy * 0.0016, -0.7, 0.7) * f);
+      R(-1.3 * s, -2.4 * s, 2.7 * s, 4.8 * s, '#d84f4f');
+      R(-3.6 * s, 1.8 * s, 2.4 * s, 1.2 * s, '#3c6ad8'); R(1.4 * s, 1.8 * s, 2.4 * s, 1.2 * s, '#3c6ad8');
+      R(-4.6 * s, -3.4 * s, 2.6 * s, 1.1 * s, '#fff2e0'); R(2.2 * s, -3.4 * s, 2.6 * s, 1.1 * s, '#fff2e0');
+      C(0, -4 * s, 1.7 * s, '#fff2e0'); C(0, -4 * s, 0.6 * s, '#e03c2e');
+      C(-1.9 * s, -4.4 * s, 1.05 * s, '#ff8a3c'); C(1.9 * s, -4.4 * s, 1.05 * s, '#ff8a3c');
+      b.restore();
+    } else if (clown.diveT > 0){
+      // rolling dive: low ball of clown, spinning wig
+      const roll = (0.38 - clown.diveT) / 0.38 * 6.28;
+      C(bx, by - 2.6 * s, 2.9 * s, '#d84f4f');
+      C(bx + Math.cos(roll) * 2.2 * s, by - 2.6 * s + Math.sin(roll) * 2.2 * s, 1.15 * s, '#ff8a3c');
+      C(bx - Math.cos(roll) * 2.2 * s, by - 2.6 * s - Math.sin(roll) * 2.2 * s, 1.3 * s, '#fff2e0');
+      C(bx + Math.sin(roll * 1.3) * 2.4 * s, by - 1 * s, 0.9 * s, '#3c6ad8');
+    } else {
+      const running = clown.moving, taunting = clown.tauntT > 0;
+      const rp = clown.run;
+      const bobY = taunting ? -Math.abs(Math.sin(G.time * 10)) * 1.1 : (running ? -Math.abs(Math.sin(rp)) * 0.8 : Math.sin(G.time * 2.4) * 0.3);
+      const gy = by + bobY;
+      // baggy pants + big shoes
+      const l1 = running ? Math.sin(rp) * 2.4 * s : 0, l2 = running ? Math.sin(rp + 3.14) * 2.4 * s : 0;
+      R(bx - 1.5 * s + l1 * 0.45, gy - 5 * s, 2.2 * s, 5 * s, '#3c6ad8');
+      R(bx + 0.2 * s + l2 * 0.45, gy - 5 * s, 2.2 * s, 5 * s, '#335fc0');
+      R(bx - 1.9 * s + l1, gy - 1.1 * s, 3 * s, 1.15 * s, '#d83c3c');
+      R(bx + 0.1 * s + l2, gy - 1.1 * s, 3 * s, 1.15 * s, '#d83c3c');
+      // striped torso
+      R(bx - 1.6 * s, gy - 9.8 * s, 3.4 * s, 5 * s, '#e03c2e');
+      R(bx - 1.6 * s, gy - 8.6 * s, 3.4 * s, 1.1 * s, '#fff2e0');
+      R(bx - 1.6 * s, gy - 6.6 * s, 3.4 * s, 1.1 * s, '#fff2e0');
+      // arms
+      if (taunting){
+        const w1 = Math.sin(G.time * 18) * 1.3 * s, w2 = Math.sin(G.time * 18 + 2) * 1.3 * s;
+        R(bx - 3.6 * s, gy - 13.4 * s + w1 * 0.4, 1.1 * s, 4.4 * s, '#fff2e0');
+        R(bx + 2.6 * s, gy - 13.4 * s + w2 * 0.4, 1.1 * s, 4.4 * s, '#fff2e0');
+        C(bx - 3 * s, gy - 13.8 * s + w1 * 0.4, 0.8 * s, '#fff2e0'); C(bx + 3.1 * s, gy - 13.8 * s + w2 * 0.4, 0.8 * s, '#fff2e0');
+      } else if (running){
+        R(bx + f * 1.4 * s, gy - 9.2 * s + Math.sin(rp + 3.14) * 0.9, 1.05 * s, 3.6 * s, '#fff2e0');
+        R(bx - f * 2.4 * s, gy - 9.2 * s + Math.sin(rp) * 0.9, 1.05 * s, 3.6 * s, '#fff2e0');
+      } else {
+        R(bx - 2.6 * s, gy - 9.4 * s, 1.05 * s, 3.6 * s, '#fff2e0');
+        R(bx + 1.6 * s, gy - 9.4 * s, 1.05 * s, 3.6 * s, '#fff2e0');
+      }
+      // head: white face, red nose, wig puffs, tiny hat
+      C(bx, gy - 11.4 * s, 1.8 * s, '#fff2e0');
+      C(bx - 2 * s, gy - 11.8 * s, 1.1 * s, '#ff8a3c'); C(bx + 2 * s, gy - 11.8 * s, 1.1 * s, '#ff8a3c');
+      C(bx + f * 0.7 * s, gy - 11.2 * s, 0.62 * s, '#e03c2e');
+      C(bx + f * 0.9 * s, gy - 11.9 * s, 0.3 * s, '#222'); C(bx - f * 0.7 * s, gy - 11.9 * s, 0.3 * s, '#222');
+      R(bx - 1.3 * s, gy - 13.4 * s, 2.7 * s, 0.7 * s, '#ffd23c');
+      R(bx - 0.8 * s, gy - 14.6 * s, 1.7 * s, 1.3 * s, '#ffd23c');
+    }
+  }
+}
+function drawParts(){
+  for (const p of parts){
+    const a = 1 - p.t / p.life;
+    b.fillStyle = `rgba(${p.col},${0.5 * a})`;
+    C(PX(p.x), PY(p.z) - p.y, p.sz * (1.6 - a * 0.6), `rgba(${p.col},${0.5 * a})`);
+  }
+}
+function render(){
+  b.clearRect(0, 0, BW, BH);
+  drawScene();
+  // y-sorted draw list
+  const items = [];
+  for (const bl of bulls) items.push({ z: bl.z, f: () => drawBull(bl) });
+  items.push({ z: rider.z, f: drawRider });
+  items.push({ z: clown.z, f: drawClown });
+  items.sort((a, c) => a.z - c.z);
+  for (const it of items) it.f();
+  drawParts();
+  // blit with optional shake
+  ctx.imageSmoothingEnabled = false;
+  const shx = G.shake ? rnd(-G.shake, G.shake) * 0.5 : 0, shy = G.shake ? rnd(-G.shake, G.shake) * 0.35 : 0;
+  ctx.clearRect(0, 0, VW, VH);
+  ctx.drawImage(buf, shx, shy, VW, VH);
+}
+
+// ---------- main loop ----------
+let lastT = performance.now();
+function frame(now){
+  requestAnimationFrame(frame);
+  let dt = (now - lastT) / 1000; lastT = now;
+  if (dt > 0.05) dt = 0.05;
+  if (dt <= 0) return;
+  step(dt);
+  render();
+}
+requestAnimationFrame(frame);
+
+// ---------- buttons / debug ----------
+document.getElementById('startBtn').addEventListener('click', () => { AU.init(); startGame(); });
+document.getElementById('againBtn').addEventListener('click', () => { AU.init(); startGame(); });
+resetRound();   // demo scene behind the title card: bull bucking with rider aboard
+syncHUD();
+window.__dbg = {
+  state: () => G.state, G, clown, rider, bulls: () => bulls,
+  start: () => startGame(),
+  forceThrow: () => { const bl = bulls[0]; if (bl && bl.state === 'ride') throwRider(bl); },
+  setClown: (x, z) => { clown.x = x; clown.z = z; },
+  pressA: () => { dbgPress.a = true; },
+  pressB: () => { dbgPress.b = true; },
+  end: (r) => endShow(r || 'gored'),
+};
+</script>
+</body>
+</html>
