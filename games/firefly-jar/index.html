@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<title>FIREFLY JAR</title>
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; touch-action:none; -webkit-tap-highlight-color:transparent; user-select:none; -webkit-user-select:none; }
+  html, body { width:100%; height:100%; overflow:hidden; background:#060a14; font-family:system-ui, -apple-system, sans-serif; }
+  #cv { position:fixed; inset:0; width:100%; height:100%; display:block; }
+  #hud {
+    position:fixed; top:0; left:0; right:0; z-index:1200; pointer-events:none;
+    display:flex; justify-content:space-between; align-items:flex-start;
+    padding:calc(env(safe-area-inset-top, 0px) + 10px) 14px 0 14px;
+    color:#fdf6d8; font-weight:800; text-shadow:0 2px 6px rgba(0,0,0,.85);
+  }
+  #hud .lab { font-size:10px; letter-spacing:.14em; opacity:.75; font-weight:700; }
+  #hud .val { font-size:22px; line-height:1.05; }
+  #jarBox { text-align:center; }
+  #timeBox { text-align:right; }
+  .overlay {
+    position:fixed; inset:0; z-index:1300; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; text-align:center; padding:24px;
+    background:radial-gradient(ellipse at 50% 42%, rgba(8,14,30,.25), rgba(3,5,10,.88) 78%);
+    color:#fdf6d8;
+  }
+  .overlay h1 { font-size:42px; letter-spacing:.04em; color:#ffe873; text-shadow:0 0 22px rgba(255,220,90,.55), 0 3px 0 #332b00; margin-bottom:6px; }
+  .overlay h2 { font-size:30px; color:#ffe873; margin-bottom:8px; text-shadow:0 2px 10px rgba(0,0,0,.7); }
+  .overlay p { font-size:15.5px; line-height:1.55; max-width:330px; opacity:.94; }
+  .overlay .big { font-size:19px; }
+  .overlay button {
+    margin-top:22px; pointer-events:auto; cursor:pointer;
+    font-family:inherit; font-weight:900; font-size:20px; letter-spacing:.06em;
+    color:#1c1600; background:linear-gradient(180deg,#fff3a0,#ffd94d);
+    border:none; border-radius:999px; padding:15px 44px;
+    box-shadow:0 6px 22px rgba(255,215,70,.35), 0 3px 0 #9a7b14;
+  }
+  .overlay button:active { transform:scale(.95); }
+  .stats { margin-top:10px; font-size:16.5px; line-height:1.65; }
+  .stats b { color:#ffe873; }
+  .hidden { display:none !important; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+
+<div id="hud" class="hidden">
+  <div><div class="lab">SCORE</div><div class="val" id="score">0</div></div>
+  <div id="jarBox"><div class="lab">JAR</div><div class="val" id="jar">🫙 0/10</div></div>
+  <div id="timeBox"><div class="lab">NIGHT</div><div class="val" id="time">2:00</div></div>
+</div>
+
+<div class="overlay" id="titleCard">
+  <h1>🫙 FIREFLY JAR</h1>
+  <p class="big">One dark clearing. One jar. <b>Two minutes of night.</b></p>
+  <p style="margin-top:10px">✨ <b>HOLD A</b> to open the jar — lit fireflies drift to its glow. Catch them!<br>
+     🦋 <b>MOTHS</b> dive at the open jar too — snap it shut or they slam it and <b>stun you</b>!<br>
+     🏮 Jar full (10)? Run to the <b>porch lantern</b> and tap <b>A</b> to release them for bonus points.<br>
+     💨 <b>B</b> dashes. A golden firefly is worth <b>300</b>.</p>
+  <button id="startBtn">START</button>
+</div>
+
+<div class="overlay hidden" id="endCard">
+  <h2 id="endTitle">NIGHT OVER</h2>
+  <div class="stats" id="endStats"></div>
+  <button id="againBtn">NEXT NIGHT</button>
+</div>
+
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ============================== setup ==============================
+const cv = document.getElementById('cv');
+const ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1;
+let bgCanvas = null;
+const LANTERN = { x: 0, y: 96, zoneR: 58 };
+
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 3);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  LANTERN.x = W / 2;
+  buildBg();
+}
+window.addEventListener('resize', resize);
+
+// Pre-render the night clearing: gradient ground, tree ring, stars, moon, path.
+function buildBg() {
+  bgCanvas = document.createElement('canvas');
+  bgCanvas.width = Math.round(W * DPR); bgCanvas.height = Math.round(H * DPR);
+  const g = bgCanvas.getContext('2d');
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const grad = g.createRadialGradient(W / 2, H * 0.45, 60, W / 2, H * 0.5, Math.max(W, H) * 0.72);
+  grad.addColorStop(0, '#16233d');
+  grad.addColorStop(0.55, '#0d1626');
+  grad.addColorStop(1, '#05080f');
+  g.fillStyle = grad; g.fillRect(0, 0, W, H);
+  // stars
+  for (let i = 0; i < 70; i++) {
+    const x = Math.random() * W, y = Math.random() * H * 0.5;
+    g.globalAlpha = 0.25 + Math.random() * 0.55;
+    g.fillStyle = '#dfe9ff';
+    g.fillRect(x, y, Math.random() < 0.12 ? 2.4 : 1.3, Math.random() < 0.12 ? 2.4 : 1.3);
+  }
+  g.globalAlpha = 1;
+  // moon (crescent, top-left)
+  g.beginPath(); g.arc(46, 52, 17, 0, 7); g.fillStyle = '#f4eecb'; g.fill();
+  g.beginPath(); g.arc(55, 47, 14, 0, 7); g.fillStyle = '#0a1120'; g.fill();
+  // dirt path from bottom center up to the lantern
+  g.beginPath();
+  g.moveTo(W / 2 - 26, H); g.lineTo(LANTERN.x - 15, LANTERN.y + 26);
+  g.lineTo(LANTERN.x + 15, LANTERN.y + 26); g.lineTo(W / 2 + 26, H);
+  g.closePath();
+  g.fillStyle = 'rgba(96,78,54,.35)'; g.fill();
+  // grass speckles
+  for (let i = 0; i < 260; i++) {
+    const x = Math.random() * W, y = H * 0.12 + Math.random() * H * 0.88;
+    g.strokeStyle = `rgba(70,140,90,${0.12 + Math.random() * 0.22})`;
+    g.lineWidth = 1.4;
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + (Math.random() - 0.5) * 3, y - 3 - Math.random() * 4); g.stroke();
+  }
+  // tree silhouettes around the edges
+  const tree = (x, y, s) => {
+    g.fillStyle = '#04070c';
+    g.fillRect(x - 3 * s, y, 6 * s, 16 * s);
+    for (let k = 0; k < 3; k++) {
+      const w = (26 - k * 6) * s, ty = y - k * 13 * s;
+      g.beginPath();
+      g.moveTo(x - w, ty); g.lineTo(x + w, ty); g.lineTo(x, ty - 20 * s);
+      g.closePath(); g.fill();
+    }
+  };
+  for (let x = -10; x < W + 10; x += 34 + Math.random() * 22) tree(x, 96 + Math.random() * 14, 0.85 + Math.random() * 0.5);
+  for (let y = 130; y < H; y += 74 + Math.random() * 30) { tree(8, y, 0.9 + Math.random() * 0.5); tree(W - 8, y + 30, 0.9 + Math.random() * 0.5); }
+  for (let x = -6; x < W + 6; x += 40 + Math.random() * 24) tree(x, H + 26, 1.0 + Math.random() * 0.5);
+}
+
+// ============================== audio ==============================
+let AC = null, humOsc = null, humGain = null;
+function audio() {
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    humOsc = AC.createOscillator(); humOsc.type = 'sine'; humOsc.frequency.value = 165;
+    humGain = AC.createGain(); humGain.gain.value = 0;
+    humOsc.connect(humGain); humGain.connect(AC.destination);
+    humOsc.start();
+  } catch (e) { AC = null; }
+}
+function beep(freq0, freq1, dur, type, vol, delay = 0) {
+  if (!AC) return;
+  const t = AC.currentTime + delay;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq0, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(freq1, 1), t + dur);
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(AC.destination);
+  o.start(t); o.stop(t + dur + 0.02);
+}
+function noise(dur, vol, freq, delay = 0) {
+  if (!AC) return;
+  const t = AC.currentTime + delay;
+  const len = Math.max(1, (dur * AC.sampleRate) | 0);
+  const buf = AC.createBuffer(1, len, AC.sampleRate);
+  const d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  const src = AC.createBufferSource(); src.buffer = buf;
+  const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
+  const g = AC.createGain();
+  g.gain.setValueAtTime(vol, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(f); f.connect(g); g.connect(AC.destination);
+  src.start(t);
+}
+const sfx = {
+  catch_() { beep(1560, 2340, 0.09, 'sine', 0.12); beep(2090, 2790, 0.08, 'sine', 0.07, 0.05); },
+  gold() { beep(1318, 1318, 0.08, 'sine', 0.13); beep(1760, 1760, 0.08, 'sine', 0.13, 0.07); beep(2349, 2349, 0.13, 'sine', 0.13, 0.14); },
+  full() { beep(520, 520, 0.07, 'square', 0.10); beep(520, 520, 0.07, 'square', 0.10, 0.11); },
+  stun() { noise(0.22, 0.30, 750); beep(320, 58, 0.32, 'sawtooth', 0.20); beep(2500, 2350, 0.05, 'square', 0.06, 0.02); },
+  bank() { [659, 831, 988, 1319].forEach((f, i) => beep(f, f, 0.13, 'sine', 0.12, i * 0.07)); },
+  dash() { noise(0.12, 0.07, 1600); },
+  chirp() { for (let i = 0; i < 3; i++) beep(4300, 4100, 0.03, 'sine', 0.011, i * 0.055); },
+  over() { beep(523, 523, 0.14, 'sine', 0.12); beep(392, 392, 0.14, 'sine', 0.12, 0.15); beep(330, 262, 0.3, 'sine', 0.12, 0.3); },
+};
+
+// ============================== input ==============================
+const tc = new TouchController({
+  buttons: [ { id: 'b', label: 'B', size: 72 }, { id: 'a', label: 'A', size: 88 } ],
+  zIndex: 1100,
+});
+const keys = {};
+window.addEventListener('keydown', e => { keys[e.code] = true; if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault(); });
+window.addEventListener('keyup', e => { keys[e.code] = false; });
+
+// ============================== game state ==============================
+const NIGHT_LEN = 120, JAR_CAP = 10, ATTRACT_R = 168, CATCH_R = 31;
+const G = { score: 0, banked: 0, caught: 0, stuns: 0, time: 0, left: NIGHT_LEN };
+let state = 'title'; // title | play | over
+let player, flies, moths, parts, pops, goldT, cricketT, shake;
+
+function reset() {
+  G.score = 0; G.banked = 0; G.caught = 0; G.stuns = 0; G.time = 0; G.left = NIGHT_LEN;
+  player = { x: W / 2, y: H * 0.62, vx: 0, vy: 0, r: 14, face: -Math.PI / 2,
+             jar: 0, jarOpen: false, stunT: 0, dashCd: 0, dashT: 0, dashA: 0, walk: 0 };
+  flies = []; moths = []; parts = []; pops = [];
+  goldT = 9 + Math.random() * 6; cricketT = 0.5; shake = 0;
+  for (let i = 0; i < 8; i++) spawnFly(false, true);
+  spawnMoth();
+  syncHud();
+}
+function edgePos() {
+  const side = (Math.random() * 4) | 0, m = 26;
+  if (side === 0) return { x: m + Math.random() * (W - 2 * m), y: 118 };
+  if (side === 1) return { x: m + Math.random() * (W - 2 * m), y: H - m };
+  if (side === 2) return { x: m, y: 130 + Math.random() * (H - 160) };
+  return { x: W - m, y: 130 + Math.random() * (H - 160) };
+}
+function spawnFly(gold, anywhere) {
+  const p = anywhere ? { x: 40 + Math.random() * (W - 80), y: 140 + Math.random() * (H - 190) } : edgePos();
+  flies.push({
+    x: p.x, y: p.y, vx: 0, vy: 0, gold: !!gold,
+    period: gold ? 0.8 + Math.random() * 0.35 : 1.7 + Math.random() * 1.5,
+    phase: Math.random(),
+    wanderA: Math.random() * Math.PI * 2,
+    life: gold ? 14 : Infinity,
+  });
+}
+function spawnMoth() {
+  const p = edgePos();
+  moths.push({ x: p.x, y: p.y, vx: 0, vy: 0, mode: 'roam', wanderA: Math.random() * Math.PI * 2, cool: 0, flap: Math.random() * 9 });
+}
+function flyBrightness(f, t) {
+  const s = Math.sin(Math.PI * 2 * (t / f.period + f.phase));
+  return Math.pow(Math.max(0, s), 1.4);
+}
+
+// ============================== HUD ==============================
+const el = id => document.getElementById(id);
+function syncHud() {
+  el('score').textContent = G.score;
+  el('jar').textContent = `🫙 ${player ? player.jar : 0}/${JAR_CAP}`;
+  const s = Math.max(0, Math.ceil(G.left));
+  el('time').textContent = `${(s / 60) | 0}:${String(s % 60).padStart(2, '0')}`;
+}
+
+// ============================== update ==============================
+function addPop(x, y, txt, col) { pops.push({ x, y, txt, col, t: 0 }); }
+function burst(x, y, col, n, spd = 120) {
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, s = 30 + Math.random() * spd;
+    parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, t: 0, life: 0.4 + Math.random() * 0.35, col });
+  }
+}
+
+function update(dt) {
+  G.time += dt;
+  G.left -= dt;
+  if (G.left <= 0) { G.left = 0; syncHud(); gameOver(); return; }
+  if (shake > 0) shake = Math.max(0, shake - dt * 2.2);
+  // crickets
+  cricketT -= dt;
+  if (cricketT <= 0) { cricketT = 0.7 + Math.random() * 0.9; sfx.chirp(); }
+
+  // ---- input (read touch exactly once per frame) ----
+  const ti = tc.getInput();
+  let mx = ti.x, my = ti.y;
+  if (keys.ArrowLeft || keys.KeyA) mx -= 1;
+  if (keys.ArrowRight || keys.KeyD) mx += 1;
+  if (keys.ArrowUp || keys.KeyW) my -= 1;
+  if (keys.ArrowDown || keys.KeyS) my += 1;
+  const mLen = Math.hypot(mx, my);
+  if (mLen > 1) { mx /= mLen; my /= mLen; }
+  const aHeld = ti.a || keys.KeyJ || keys.KeyZ || keys.Space;
+  const aPressed = ti.aPressed || keys.KeyJ || keys.KeyZ || keys.Space;
+  const bPressed = ti.bPressed || keys.KeyK || keys.KeyX;
+  keys.KeyJ = keys.KeyZ = keys.KeyK = keys.KeyX = keys.Space = false;
+
+  const stunned = player.stunT > 0;
+  if (stunned) player.stunT -= dt;
+  player.dashCd = Math.max(0, player.dashCd - dt);
+
+  const atLantern = Math.hypot(player.x - LANTERN.x, player.y - (LANTERN.y + 18)) < LANTERN.zoneR;
+
+  // bank at the lantern: tap A while standing in the glow with a non-empty jar
+  if (aPressed && atLantern && player.jar > 0 && !stunned) {
+    const bonus = player.jar * 25;
+    G.score += bonus; G.banked += player.jar;
+    addPop(LANTERN.x, LANTERN.y + 44, `RELEASED! +${bonus}`, '#ffe873');
+    burst(LANTERN.x, LANTERN.y + 10, '#ffe873', 16, 150);
+    sfx.bank();
+    player.jar = 0;
+    syncHud();
+  }
+
+  // jar open state: held A, not stunned, jar not full
+  player.jarOpen = !!(aHeld && !stunned && player.jar < JAR_CAP);
+  if (AC && humGain) humGain.gain.setTargetAtTime(player.jarOpen ? 0.022 : 0, AC.currentTime, 0.06);
+
+  // ---- player movement ----
+  if (bPressed && !stunned && player.dashCd <= 0 && mLen > 0.12) {
+    player.dashCd = 1.0; player.dashT = 0.16; player.dashA = Math.atan2(my, mx);
+    sfx.dash();
+  }
+  let tvx = 0, tvy = 0;
+  if (!stunned) {
+    if (mLen > 0.12) player.face = Math.atan2(my, mx);
+    tvx = mx * 252; tvy = my * 252;
+    if (player.dashT > 0) {
+      player.dashT -= dt;
+      tvx = Math.cos(player.dashA) * 640; tvy = Math.sin(player.dashA) * 640;
+    }
+  }
+  const blend = 1 - Math.pow(0.0001, dt);
+  player.vx += (tvx - player.vx) * blend;
+  player.vy += (tvy - player.vy) * blend;
+  player.x += player.vx * dt; player.y += player.vy * dt;
+  player.x = Math.max(20, Math.min(W - 20, player.x));
+  player.y = Math.max(112, Math.min(H - 18, player.y));
+  player.walk += Math.hypot(player.vx, player.vy) * dt * 0.055;
+
+  // ---- population control (escalating night) ----
+  const flyTarget = Math.min(14, 8 + G.time / 14);
+  if (flies.filter(f => !f.gold).length < flyTarget && Math.random() < dt * 1.6) spawnFly(false);
+  const mothTarget = Math.min(5, 1 + Math.floor(G.time / 25));
+  if (moths.length < mothTarget && Math.random() < dt * 0.8) spawnMoth();
+  goldT -= dt;
+  if (goldT <= 0) { goldT = 17 + Math.random() * 11; if (!flies.some(f => f.gold)) spawnFly(true); }
+
+  // ---- fireflies ----
+  const t = G.time;
+  for (let i = flies.length - 1; i >= 0; i--) {
+    const f = flies[i];
+    if (f.life !== Infinity) { f.life -= dt; if (f.life <= 0) { flies.splice(i, 1); continue; } }
+    const lit = flyBrightness(f, t) > 0.25;
+    const dxp = player.x - f.x, dyp = player.y - f.y;
+    const dp = Math.hypot(dxp, dyp) || 1;
+    let ax, ay;
+    if (player.jarOpen && lit && dp < ATTRACT_R) {
+      // drift toward the jar's glow
+      ax = dxp / dp * 300; ay = dyp / dp * 300;
+    } else {
+      f.wanderA += (Math.random() - 0.5) * 3.2 * dt;
+      ax = Math.cos(f.wanderA) * 26; ay = Math.sin(f.wanderA) * 26;
+    }
+    f.vx += ax * dt; f.vy += ay * dt;
+    const damp = Math.pow(0.12, dt);
+    f.vx *= damp; f.vy *= damp;
+    const spd = Math.hypot(f.vx, f.vy), maxSpd = player.jarOpen && lit && dp < ATTRACT_R ? 105 : 34;
+    if (spd > maxSpd) { f.vx = f.vx / spd * maxSpd; f.vy = f.vy / spd * maxSpd; }
+    f.x += f.vx * dt; f.y += f.vy * dt;
+    // soft bounce off the clearing edges
+    if (f.x < 16) { f.x = 16; f.vx = Math.abs(f.vx); }
+    if (f.x > W - 16) { f.x = W - 16; f.vx = -Math.abs(f.vx); }
+    if (f.y < 116) { f.y = 116; f.vy = Math.abs(f.vy); }
+    if (f.y > H - 14) { f.y = H - 14; f.vy = -Math.abs(f.vy); }
+    // caught?
+    if (player.jarOpen && dp < CATCH_R) {
+      flies.splice(i, 1);
+      player.jar++; G.caught++;
+      if (f.gold) { G.score += 300; addPop(f.x, f.y - 14, '+300 GOLD!', '#ffd94d'); sfx.gold(); burst(f.x, f.y, '#ffd94d', 12); }
+      else { G.score += 50; addPop(f.x, f.y - 14, '+50', '#eaffb0'); sfx.catch_(); burst(f.x, f.y, '#eaff7a', 6, 80); }
+      if (player.jar >= JAR_CAP) { addPop(player.x, player.y - 34, 'JAR FULL — TO THE LANTERN!', '#ffe873'); sfx.full(); }
+      syncHud();
+    }
+  }
+
+  // ---- moths ----
+  const mothSpd = Math.min(265, 168 + G.time * 0.8);
+  for (let i = moths.length - 1; i >= 0; i--) {
+    const m = moths[i];
+    m.flap += dt * 26;
+    if (m.cool > 0) m.cool -= dt;
+    const dxp = player.x - m.x, dyp = player.y - m.y;
+    const dp = Math.hypot(dxp, dyp) || 1;
+    if (m.mode === 'leave') {
+      m.vx += (0 - m.vx) * dt * 2; m.vy += (-340 - m.vy) * dt * 3;
+      m.x += m.vx * dt; m.y += m.vy * dt;
+      if (m.y < 60) moths.splice(i, 1);
+      continue;
+    }
+    if (player.jarOpen && dp < 400 && m.cool <= 0) m.mode = 'dive';
+    else if (!player.jarOpen && m.mode === 'dive') m.mode = 'roam';
+    let ax, ay, maxSpd;
+    if (m.mode === 'dive') {
+      ax = dxp / dp * 900; ay = dyp / dp * 900; maxSpd = mothSpd;
+    } else {
+      m.wanderA += (Math.random() - 0.5) * 2.6 * dt;
+      ax = Math.cos(m.wanderA) * 30; ay = Math.sin(m.wanderA) * 30; maxSpd = 42;
+    }
+    m.vx += ax * dt; m.vy += ay * dt;
+    const damp = Math.pow(0.1, dt);
+    m.vx *= damp; m.vy *= damp;
+    const spd = Math.hypot(m.vx, m.vy);
+    if (spd > maxSpd) { m.vx = m.vx / spd * maxSpd; m.vy = m.vy / spd * maxSpd; }
+    m.x += m.vx * dt; m.y += m.vy * dt;
+    if (m.mode === 'roam') {
+      if (m.x < 14) { m.x = 14; m.vx = Math.abs(m.vx); }
+      if (m.x > W - 14) { m.x = W - 14; m.vx = -Math.abs(m.vx); }
+      if (m.y < 112) { m.y = 112; m.vy = Math.abs(m.vy); }
+      if (m.y > H - 12) { m.y = H - 12; m.vy = -Math.abs(m.vy); }
+    }
+    // slam the open jar?
+    if (player.jarOpen && dp < 30) {
+      player.stunT = 2.0; player.jarOpen = false;
+      G.stuns++;
+      shake = 1;
+      m.mode = 'leave'; m.cool = 3;
+      sfx.stun();
+      burst(player.x, player.y - 8, '#cfd6e4', 12, 140);
+      addPop(player.x, player.y - 40, 'STUNNED!', '#ff9d5c');
+      if (AC && humGain) humGain.gain.setTargetAtTime(0, AC.currentTime, 0.03);
+    }
+  }
+
+  // ---- particles & popups ----
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i]; p.t += dt;
+    p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= 0.92; p.vy *= 0.92;
+    if (p.t > p.life) parts.splice(i, 1);
+  }
+  for (let i = pops.length - 1; i >= 0; i--) {
+    const p = pops[i]; p.t += dt; p.y -= 32 * dt;
+    if (p.t > 1.15) pops.splice(i, 1);
+  }
+  syncHud();
+}
+
+function gameOver() {
+  state = 'over';
+  pops.length = 0;
+  if (AC && humGain) humGain.gain.setTargetAtTime(0, AC.currentTime, 0.05);
+  sfx.over();
+  const s = G.score;
+  const grade = s >= 2500 ? 'S' : s >= 1900 ? 'A' : s >= 1300 ? 'B' : s >= 750 ? 'C' : 'D';
+  el('endStats').innerHTML =
+    `SCORE <b>${s}</b><br>FIREFLIES BANKED <b>${G.banked}</b><br>` +
+    `CAUGHT <b>${G.caught}</b> · MOTH STUNS <b>${G.stuns}</b><br>` +
+    `<span style="font-size:26px">GRADE <b>${grade}</b></span>`;
+  el('endCard').classList.remove('hidden');
+}
+
+// ============================== draw ==============================
+function drawLantern(t) {
+  const { x, y } = LANTERN;
+  // release zone ring
+  ctx.beginPath(); ctx.arc(x, y + 18, LANTERN.zoneR, 0, 7);
+  ctx.strokeStyle = 'rgba(255,210,110,.35)'; ctx.lineWidth = 2;
+  ctx.setLineDash([7, 7]); ctx.stroke(); ctx.setLineDash([]);
+  // warm glow
+  const flick = 0.92 + Math.sin(t * 9) * 0.05 + Math.sin(t * 23.7) * 0.03;
+  const glow = ctx.createRadialGradient(x, y, 4, x, y, 95 * flick);
+  glow.addColorStop(0, 'rgba(255,205,100,.5)');
+  glow.addColorStop(0.5, 'rgba(255,170,60,.16)');
+  glow.addColorStop(1, 'rgba(255,170,60,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(x, y, 95 * flick, 0, 7); ctx.fill();
+  // post + arm
+  ctx.fillStyle = '#2a1d12';
+  ctx.fillRect(x - 3, y - 34, 6, 62);
+  ctx.fillRect(x - 3, y - 34, 26, 5);
+  // lantern body
+  ctx.fillStyle = '#151312';
+  ctx.fillRect(x + 14, y - 30, 18, 24);
+  ctx.fillRect(x + 12, y - 34, 22, 5);
+  const fl = ctx.createRadialGradient(x + 23, y - 18, 1, x + 23, y - 18, 13);
+  fl.addColorStop(0, 'rgba(255,240,190,.95)');
+  fl.addColorStop(1, 'rgba(255,180,70,.15)');
+  ctx.fillStyle = fl;
+  ctx.beginPath(); ctx.arc(x + 23, y - 18, 11, 0, 7); ctx.fill();
+  ctx.fillStyle = '#ffdf8a';
+  ctx.beginPath(); ctx.arc(x + 23, y - 18, 4.2, 0, 7); ctx.fill();
+  if (player && player.jar > 0 && state === 'play') {
+    ctx.font = '800 12px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(255,232,150,.9)';
+    ctx.fillText('TAP A HERE TO RELEASE', x, y + 52);
+  }
+}
+
+function drawFly(f, t) {
+  const b = flyBrightness(f, t);
+  const r = f.gold ? 5 : 3.6;
+  if (b > 0.03) {
+    const glowR = (f.gold ? 26 : 19) * b;
+    const glow = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, glowR);
+    glow.addColorStop(0, f.gold ? `rgba(255,215,80,${0.85 * b})` : `rgba(230,255,140,${0.8 * b})`);
+    glow.addColorStop(1, 'rgba(230,255,140,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(f.x, f.y, glowR, 0, 7); ctx.fill();
+    ctx.beginPath(); ctx.arc(f.x, f.y, r * (0.6 + 0.4 * b), 0, 7);
+    ctx.fillStyle = f.gold ? '#ffe873' : '#f4ffb0';
+    ctx.fill();
+  } else {
+    ctx.beginPath(); ctx.arc(f.x, f.y, 2, 0, 7);
+    ctx.fillStyle = 'rgba(190,200,180,.28)'; ctx.fill();
+  }
+}
+
+function drawMoth(m) {
+  ctx.save();
+  ctx.translate(m.x, m.y);
+  const ang = Math.atan2(m.vy, m.vx);
+  ctx.rotate(Number.isFinite(ang) ? ang : 0);
+  const flap = Math.sin(m.flap) * 0.5;
+  ctx.fillStyle = m.mode === 'dive' ? 'rgba(216,180,150,.9)' : 'rgba(168,150,132,.85)';
+  for (const s of [-1, 1]) {
+    ctx.save(); ctx.rotate(s * (0.75 + flap * 0.45));
+    ctx.beginPath(); ctx.ellipse(-1, s * 8, 11, 5.4, 0, 0, 7); ctx.fill();
+    ctx.restore();
+  }
+  ctx.beginPath(); ctx.ellipse(0, 0, 8.5, 5, 0, 0, 7);
+  ctx.fillStyle = '#6e5b49'; ctx.fill();
+  ctx.beginPath(); ctx.arc(7, 0, 3.6, 0, 7);
+  ctx.fillStyle = '#54432f'; ctx.fill();
+  ctx.fillStyle = '#ffb3a0';
+  ctx.beginPath(); ctx.arc(8.6, -1.8, 1.3, 0, 7); ctx.arc(8.6, 1.8, 1.3, 0, 7); ctx.fill();
+  ctx.restore();
+  if (m.mode === 'dive') {
+    ctx.font = '900 15px system-ui, sans-serif'; ctx.textAlign = 'center';
+    ctx.fillStyle = '#ff9d5c';
+    ctx.fillText('!', m.x, m.y - 18);
+  }
+}
+
+function drawPlayer(t) {
+  const p = player;
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  // shadow
+  ctx.beginPath(); ctx.ellipse(0, 13, 14, 4.5, 0, 0, 7);
+  ctx.fillStyle = 'rgba(0,0,0,.4)'; ctx.fill();
+  const bob = Math.sin(p.walk * 2) * 1.6;
+  ctx.translate(0, bob * 0.4);
+  // legs
+  ctx.strokeStyle = '#2c3550'; ctx.lineWidth = 4.6; ctx.lineCap = 'round';
+  const lp = Math.sin(p.walk * 2) * 5;
+  ctx.beginPath(); ctx.moveTo(-3, 4); ctx.lineTo(-3 + lp * 0.5, 12); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(3, 4); ctx.lineTo(3 - lp * 0.5, 12); ctx.stroke();
+  // body
+  ctx.beginPath();
+  ctx.roundRect(-8, -8, 16, 14, 6);
+  ctx.fillStyle = '#2e8f86'; ctx.fill();
+  // head
+  ctx.beginPath(); ctx.arc(0, -13, 7, 0, 7);
+  ctx.fillStyle = '#f2c79b'; ctx.fill();
+  // cap
+  ctx.beginPath(); ctx.arc(0, -15.5, 7, Math.PI, 0);
+  ctx.fillStyle = '#d64545'; ctx.fill();
+  ctx.fillRect(-1, -16.5, 11, 2.6);
+  // arm + jar in facing direction
+  const jx = Math.cos(p.face) * 13, jy = Math.sin(p.face) * 10 + 1;
+  ctx.strokeStyle = '#f2c79b'; ctx.lineWidth = 3.6;
+  ctx.beginPath(); ctx.moveTo(0, -3); ctx.lineTo(jx, jy); ctx.stroke();
+  ctx.translate(jx, jy);
+  if (p.jarOpen) {
+    const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, 46);
+    glow.addColorStop(0, 'rgba(255,240,150,.55)');
+    glow.addColorStop(1, 'rgba(255,240,150,0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath(); ctx.arc(0, 0, 46, 0, 7); ctx.fill();
+  }
+  // jar glass
+  ctx.beginPath(); ctx.roundRect(-6.5, -8, 13, 16, 4);
+  ctx.fillStyle = p.jarOpen ? 'rgba(255,246,170,.34)' : 'rgba(190,220,235,.25)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(230,245,255,.85)'; ctx.lineWidth = 1.4; ctx.stroke();
+  // lid (off to the side when open)
+  ctx.fillStyle = '#c9a227';
+  if (p.jarOpen) ctx.fillRect(4, -13, 8, 3);
+  else ctx.fillRect(-6.5, -11, 13, 3.4);
+  // caught fireflies inside
+  ctx.fillStyle = '#ffe873';
+  for (let i = 0; i < p.jar; i++) {
+    const ix = -3.6 + (i % 3) * 3.6, iy = 3.6 - Math.floor(i / 3) * 3.6 + Math.sin(t * 5 + i * 1.7) * 0.7;
+    ctx.beginPath(); ctx.arc(ix, iy, 1.5, 0, 7); ctx.fill();
+  }
+  ctx.restore();
+  // stun stars
+  if (p.stunT > 0) {
+    for (let i = 0; i < 3; i++) {
+      const a = t * 4.4 + i * (Math.PI * 2 / 3);
+      const sx = p.x + Math.cos(a) * 13, sy = p.y - 24 + Math.sin(a) * 3.4;
+      ctx.fillStyle = '#ffd94d';
+      ctx.font = '11px system-ui, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('★', sx, sy);
+    }
+  }
+}
+
+function draw(t) {
+  if (bgCanvas) ctx.drawImage(bgCanvas, 0, 0, W, H);
+  ctx.save();
+  if (shake > 0) ctx.translate((Math.random() - 0.5) * shake * 8, (Math.random() - 0.5) * shake * 8);
+  drawLantern(t);
+  const flyT = state === 'title' ? t : G.time; // blink clock matches the attraction logic
+  for (const f of flies) drawFly(f, flyT);
+  for (const m of moths) drawMoth(m);
+  if (player) drawPlayer(t);
+  // particles
+  for (const p of parts) {
+    ctx.globalAlpha = Math.max(0, 1 - p.t / p.life);
+    ctx.beginPath(); ctx.arc(p.x, p.y, 2.4, 0, 7); ctx.fillStyle = p.col; ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  // popups
+  ctx.textAlign = 'center'; ctx.font = '900 15px system-ui, sans-serif';
+  for (const p of pops) {
+    ctx.globalAlpha = Math.max(0, 1 - p.t / 1.15);
+    ctx.fillStyle = p.col;
+    ctx.fillText(p.txt, p.x, p.y);
+  }
+  ctx.globalAlpha = 1;
+  ctx.restore();
+}
+
+// ============================== loop ==============================
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  let dt = (now - last) / 1000; last = now;
+  dt = Math.min(dt, 0.05);
+  if (state === 'play') update(dt);
+  draw(now / 1000);
+}
+resize();
+reset();
+state = 'title';
+requestAnimationFrame(frame);
+
+// ============================== flow ==============================
+el('startBtn').addEventListener('click', () => {
+  audio();
+  el('titleCard').classList.add('hidden');
+  el('hud').classList.remove('hidden');
+  reset();
+  state = 'play';
+});
+el('againBtn').addEventListener('click', () => {
+  audio();
+  el('endCard').classList.add('hidden');
+  reset();
+  state = 'play';
+});
+document.addEventListener('touchmove', e => { e.preventDefault(); }, { passive: false });
+document.addEventListener('dblclick', e => e.preventDefault());
+
+// QA / bot hooks
+window.__dbg = {
+  state: () => state,
+  G,
+  player: () => player,
+  lantern: () => LANTERN,
+  flies: () => flies.map(f => ({ x: Math.round(f.x), y: Math.round(f.y), gold: f.gold, lit: flyBrightness(f, G.time) > 0.25 })),
+  moths: () => moths.map(m => ({ x: Math.round(m.x), y: Math.round(m.y), mode: m.mode })),
+};
+</script>
+</body>
+</html>
