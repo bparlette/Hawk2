@@ -59,6 +59,7 @@
 
 <script type="module">
 import { TouchController } from './gptouch.js';
+import * as PFX from './pixelfx.js'; // pixelfx (MIT, github.com/patch-gg/pixelfx) — vendored juice effects
 
 // ============================== setup ==============================
 const cv = document.getElementById('game');
@@ -150,6 +151,49 @@ let parts = [];
 let texts = [];
 let splats = [];
 
+// ---- pixelfx layer: each live effect renders into its own tiny pixel frame,
+// composited transparent and blitted over the game canvas ----
+const PFX_POOF = { // 6-step ramps matching the slime palette per kind
+  norm:  ['#0d2b0a', '#2f8f27', '#4cb83a', '#69d84f', '#a5ec8e', '#eaffea'],
+  spiky: ['#22083a', '#712a94', '#9b3fc4', '#b45fd8', '#e0a6f7', '#fdf4ff'],
+  gold:  ['#3a2400', '#c78f0a', '#f5b921', '#ffd94d', '#ffedb0', '#fffef5'],
+};
+const PFX_ACID = { // 8-step goo ramps per kind
+  norm:  ['#0e140a', '#1c3010', '#2c5214', '#457e18', '#6aae1c', '#a0dc2a', '#dcff6a', '#f8ffd0'],
+  spiky: ['#140a1e', '#2a1050', '#4a1c7a', '#6d28a8', '#9b3fc4', '#c77fe8', '#eec4ff', '#fdf4ff'],
+  gold:  ['#1a1002', '#3d2703', '#7a5205', '#c78f0a', '#f5b921', '#ffd94d', '#ffedb0', '#fffef0'],
+};
+const PFX_GOLD8 = ['#241300', '#5e3208', '#a05c0c', '#e09414', '#ffc626', '#ffe866', '#fff3b0', '#ffffff'];
+let pfxList = [];
+function pfxSpawn(mod, x, y, scale, opts, stopAfter){
+  const [mw, mh] = mod.meta.size, [ox, oy] = mod.meta.origin;
+  const oc = document.createElement('canvas'); oc.width = mw; oc.height = mh;
+  pfxList.push({
+    fx: PFX.createFx(mod, { x: ox, y: oy, seed: (Math.random() * 1e9) | 0, ...opts }),
+    frame: PFX.createFrame(mw, mh), img: new ImageData(mw, mh),
+    oc, octx: oc.getContext('2d'), x, y, ox, oy, scale,
+    age: 0, stopAfter: stopAfter || 0, stopped: false,
+  });
+  if (pfxList.length > 24) pfxList.shift();
+}
+function pfxUpdate(dt){
+  for (const it of pfxList){
+    it.age += dt;
+    if (it.stopAfter && it.age > it.stopAfter && !it.stopped){ it.fx.stop(); it.stopped = true; }
+    it.fx.update(dt);
+  }
+  pfxList = pfxList.filter(it => !it.fx.done());
+}
+function pfxDraw(){
+  for (const it of pfxList){
+    PFX.clearFrame(it.frame);
+    it.fx.draw(it.frame);
+    PFX.composite(it.frame, it.img.data, null);
+    it.octx.putImageData(it.img, 0, 0);
+    ctx.drawImage(it.oc, it.x - it.ox * it.scale, it.y - it.oy * it.scale, it.oc.width * it.scale, it.oc.height * it.scale);
+  }
+}
+
 // static clearing dressing (regenerated on resize)
 let decor = [];
 function genDecor(){
@@ -181,7 +225,7 @@ function syncHUD(){
 function resetGame(){
   G.score = 0; G.hearts = 3; G.wave = 0; G.popped = 0;
   G.combo = 0; G.bestCombo = 0; G.lastPopT = -9; G.time = 0;
-  slimes = []; parts = []; texts = []; splats = [];
+  slimes = []; parts = []; texts = []; splats = []; pfxList = [];
   player.x = W / 2; player.y = H / 2;
   player.invulnT = 0; player.swingT = 0; player.swingCD = 0; player.dashT = 0; player.dashCD = 0;
   nextWave();
@@ -245,7 +289,14 @@ function hitSlime(s){
   if (idx < 0) return;
   slimes.splice(idx, 1);
   const col = SLIME_COLORS[s.kind][s.size === 2 ? 0 : s.size === 1 ? 1 : 2];
-  spawnParticles(s.x, s.y - 6, s.size === 0 ? 14 : 10, col, 150);
+  if (s.size === 0){
+    // POP: pixelfx poof in the slime's own colours replaces the flat dot burst
+    pfxSpawn(PFX.poof, s.x, s.y + 6, 0.8, { palette: PFX_POOF[s.kind], stars: ['#ffe03c', '#fff3a6', '#ffffff'] }, 1.15);
+  } else {
+    spawnParticles(s.x, s.y - 6, 10, col, 150);
+    // SPLIT: pixelfx acid crown bursts where the slime tore apart
+    pfxSpawn(PFX.acidSplash, s.x, s.y + s.r * 0.55, s.size === 2 ? 0.75 : 0.6, { palette: PFX_ACID[s.kind] }, 1.05);
+  }
   splats.push({ x: s.x, y: s.y + s.r * 0.55, r: s.r * (0.7 + Math.random() * 0.4), color: col, t: 0, life: 2.6 });
   if (splats.length > 40) splats.shift();
   if (s.size === 0){
@@ -258,6 +309,9 @@ function hitSlime(s){
     G.score += pts; G.popped++;
     AU.pop(mult);
     floatText(s.x, s.y - 18, '+' + pts + (mult > 1 ? ' ×' + mult : ''), s.kind === 'gold' ? '#ffe98a' : '#d8ffd0', mult > 1 ? 20 : 16);
+    // combo milestones + gold pops get a pixelfx collect-burst of gold sparkles
+    if (s.kind === 'gold' || G.combo === 7 || G.combo === 12 || G.combo === 20)
+      pfxSpawn(PFX.collectBurst, s.x, s.y + 4, 0.9, { palette: PFX_GOLD8 });
     if (G.combo === 7) toast('COMBO ×3! 🔥', '#ffe98a');
     if (G.combo === 12) toast('COMBO ×4! 🔥🔥', '#ffd94d');
     if (G.combo === 20) toast('COMBO ×5! SLIME STORM! 🌪️', '#ffd94d');
@@ -316,6 +370,7 @@ function update(dt){
   texts = texts.filter(t => t.t < t.life);
   for (const s of splats) s.t += dt;
   splats = splats.filter(s => s.t < s.life);
+  pfxUpdate(dt);
   if (state !== 'play') return;
 
   G.time += dt;
@@ -612,6 +667,8 @@ function draw(){
     ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
   }
   ctx.globalAlpha = 1;
+  // pixelfx effects over the entities, under the floating texts
+  pfxDraw();
   // floating texts
   ctx.textAlign = 'center';
   for (const t of texts){
