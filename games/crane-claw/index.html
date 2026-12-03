@@ -165,7 +165,11 @@ function readInput(){
   if (keyA) { aP = true; keyA = false; }
   if (keyB) { bP = true; keyB = false; }
   const m = Math.hypot(x, y); if (m > 1) { x /= m; y /= m; }
-  return { x, y, mag: Math.min(1, Math.hypot(x, y)), aP, bP };
+  // standard pass: radial input curve (fine control at small throw, full throw unchanged)
+  const mag0 = Math.min(1, Math.hypot(x, y));
+  if (mag0 > 0.001) { const cm = Math.pow(mag0, 1.4), sc = cm / mag0; x *= sc; y *= sc;
+    return { x, y, mag: cm, aP, bP }; }
+  return { x, y, mag: mag0, aP, bP };
 }
 
 // ---------- prizes & physics ----------
@@ -254,6 +258,7 @@ const claw = {
   x: 0, y: 0, vx: 0, vy: 0, pvx: 0, pvy: 0,
   state: 'aim',             // aim | descend | close | rise | carry
   t: 0, holding: null, grip: 0, strain: 0, sway: 0,
+  swayAng: 0, swayVel: 0,    // standard pass: pendulum sway of the hanging claw head
 };
 const clawStrength = () => 6 + G.power * 1.3;
 const toastEl = document.getElementById('toast');
@@ -394,12 +399,21 @@ function update(dt){
   // carriage movement (locked while the claw cycles)
   claw.pvx = claw.vx; claw.pvy = claw.vy;
   if (claw.state === 'aim' || claw.state === 'carry'){
-    // stick vector already carries magnitude; scale to carriage speed
-    claw.vx = inp.x * MAX_SPEED; claw.vy = inp.y * MAX_SPEED;
+    // standard pass: eased carriage — velocity approaches the stick target (glides to a stop, no snap)
+    const tvx = inp.x * MAX_SPEED, tvy = inp.y * MAX_SPEED;
+    const ez = 1 - Math.exp(-9 * dt);
+    claw.vx += (tvx - claw.vx) * ez; claw.vy += (tvy - claw.vy) * ez;
+    if (inp.mag === 0 && Math.hypot(claw.vx, claw.vy) < 1.5) { claw.vx = 0; claw.vy = 0; }
     claw.x += claw.vx * dt; claw.y += claw.vy * dt;
     claw.x = Math.max(PIT.x + 22, Math.min(pitR() - 22, claw.x));
     claw.y = Math.max(PIT.y + 22, Math.min(pitB() - 22, claw.y));
   } else { claw.vx = 0; claw.vy = 0; }
+
+  // standard pass: pendulum sway — carriage acceleration tips the hanging claw, damped spring settles it
+  { const accX = (claw.vx - claw.pvx) / Math.max(dt, 1e-4);
+    claw.swayVel += (-claw.swayAng * 26 - claw.swayVel * 3.4 - accX * 0.0035) * dt;
+    claw.swayAng += claw.swayVel * dt;
+    if (claw.swayAng > 0.6) claw.swayAng = 0.6; if (claw.swayAng < -0.6) claw.swayAng = -0.6; }
 
   // servo hum follows carriage speed
   if (AU.ctx && AU.servoGain){
@@ -445,7 +459,8 @@ function update(dt){
   // held prize rides under the claw, lagging & swinging
   if (claw.holding){
     const p = claw.holding;
-    const lag = 0.055, swing = Math.sin(claw.sway) * Math.min(14, Math.hypot(claw.vx, claw.vy) * 0.05);
+    const lag = 0.055, swing = Math.sin(claw.sway) * Math.min(14, Math.hypot(claw.vx, claw.vy) * 0.05)
+      + Math.sin(claw.swayAng) * 30;   // standard pass: prize rides the pendulum sway too
     p.x += ((claw.x + swing) - p.x) * Math.min(1, dt / lag);
     p.y += ((claw.y + 16) - p.y) * Math.min(1, dt / lag);
     p.vx = claw.vx; p.vy = claw.vy;
@@ -505,20 +520,22 @@ function drawClaw(t){
   else if (claw.state === 'rise') { depth = 1 - claw.t / 0.55; open = claw.holding ? 0 : claw.t / 0.55; }
   else if (claw.state === 'carry') { depth = 0; open = 0; }
   const scale = 0.78 + depth * 0.42;
+  const swayX = Math.sin(claw.swayAng || 0) * 30 * (1 - depth * 0.55);   // standard pass: head hangs off the carriage when moving
+  const hx = claw.x + swayX;
   const R = CLAW_R * scale;
   // cables up to the top rail
   ctx.strokeStyle = 'rgba(200,200,220,.5)'; ctx.lineWidth = 2;
-  ctx.beginPath(); ctx.moveTo(claw.x - 14, claw.y - R * 0.4); ctx.lineTo(claw.x - 14, PIT.y - 30); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(claw.x + 14, claw.y - R * 0.4); ctx.lineTo(claw.x + 14, PIT.y - 30); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(hx - 14, claw.y - R * 0.4); ctx.lineTo(claw.x - 14, PIT.y - 30); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(hx + 14, claw.y - R * 0.4); ctx.lineTo(claw.x + 14, PIT.y - 30); ctx.stroke();
   // shadow on the pile (shrinks & darkens as the claw lands)
   ctx.fillStyle = 'rgba(8,2,24,' + (0.18 + depth * 0.25) + ')';
-  ctx.beginPath(); ctx.ellipse(claw.x, claw.y + 10 - depth * 6, R * 1.05, R * 0.6, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(hx, claw.y + 10 - depth * 6, R * 1.05, R * 0.6, 0, 0, Math.PI * 2); ctx.fill();
   // strain warning: the claw shakes when the grip is about to go
   let jx = 0, jy = 0;
   if (claw.state === 'carry' && claw.holding && claw.strain > claw.grip * 0.6){
     jx = RND(-2.4, 2.4); jy = RND(-2.4, 2.4);
   }
-  ctx.save(); ctx.translate(claw.x + jx, claw.y + jy);
+  ctx.save(); ctx.translate(hx + jx, claw.y + jy); ctx.rotate((claw.swayAng || 0) * 0.65);
   // three prongs
   ctx.strokeStyle = '#d7dce6'; ctx.lineWidth = 6 * scale + 2; ctx.lineCap = 'round';
   for (let i = 0; i < 3; i++){
