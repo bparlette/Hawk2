@@ -63,3 +63,35 @@ Append a `## DONE — <date>` section at the bottom of THIS file, in the same co
 ---
 
 <!-- Neon: append your DONE entry below this line. -->
+
+## DONE — 2026-12-03
+
+### Deliverables (26 files in `games/iron-ring-94/assets/new-roster/`)
+All 12 fighter design sheets (`<id>-design.png`, 8× crisp nearest-neighbor 16-bit pixel scale, true side profile facing right, 3-shade dimensional shading matching `drawFighter()`/`drawBox()`, ground ellipse shadows, idle + signature poses, and exact hex palette swatches) plus 12 paste-ready `<id>-spec.md` files, plus arena/crowd detail art:
+
+1. `games/iron-ring-94/assets/new-roster/karate-design.png` (1376×864) + `karate-spec.md` — **KENZO TAKAHASHI** `"IRON CRANE"` (gi + black belt + extended snap-kick/knife-hand)
+2. `games/iron-ring-94/assets/new-roster/sumo-design.png` (1376×864) + `sumo-spec.md` — **RAIDEN OSHIMA** `"MOUNTAIN"` (`build: 1.48`, crimson/gold mawashi, topknot, *tsuppari* palm thrust)
+3. `games/iron-ring-94/assets/new-roster/wwf-design.png` (1376×864) + `wwf-spec.md` — **BRICK MERCER** `"THE ANVIL"` (purple/gold singlet, 90s mullet + stache, perched top-rope flying elbow launch)
+4. `games/iron-ring-94/assets/new-roster/street-design.png` (1376×864) + `street-spec.md` — **DANTE CRUZ** `"CROWBAR"` (mohawk, denim biker vest, red steel crowbar swing + dropped-on-mat version)
+5. `games/iron-ring-94/assets/new-roster/football-design.png` (1376×864) + `football-spec.md` — **TANK CALLAHAN** `"BLITZ 94"` (navy/gold helmet + pads + low driving shoulder-charge blitz)
+6. `games/iron-ring-94/assets/new-roster/chef-design.png` (1376×864) + `chef-spec.md` — **HENRI DUBOIS** `"THE SKILLET"` (tall pleated toque + whites + overhead cast-iron frying pan swing)
+7. `games/iron-ring-94/assets/new-roster/luchador-design.png` (1376×864) + `luchador-spec.md` — **EL RELAMPAGO** `"SKY BOLT"` (turquoise/gold/crimson mask + capelet + springboard rope dive)
+8. `games/iron-ring-94/assets/new-roster/hockey-design.png` (1376×864) + `hockey-spec.md` — **GORDIE MCGRATH** `"SIN BIN"` (hockey sweater + steel skate blades + dropped mitts & stick-check shove)
+9. `games/iron-ring-94/assets/new-roster/robot-design.png` (1376×864) + `robot-spec.md` — **UNIT-94 PISTON** `"STEEL JAW"` (full-metal chassis on human rig + max-range telescoping arm & telegraphed haymaker wind-up)
+10. `games/iron-ring-94/assets/new-roster/clown-design.png` (1376×864) + `clown-spec.md` — **BOBO BINKLEY** `"BIG TOP"` (2× giant novelty gloves + squirting lapel flower + cream pie super)
+11. `games/iron-ring-94/assets/new-roster/knight-design.png` (1728×864, 3 panels) + `knight-spec.md` — **SIR ALDRIC VANE** `"IRON WALL"` (full frontal tower shield + shield-bash + exposed unarmored back weak-side view)
+12. `games/iron-ring-94/assets/new-roster/grandma-design.png` (1376×864) + `grandma-spec.md` — **ETHEL GABLE** `"PURSE SWING"` (`height: 0.84, build: 0.82`, cardigan/housedress + full-extension brick-loaded handbag swing arc)
+13. `games/iron-ring-94/assets/new-roster/arena-detail-sheet.png` (1280×920) + `arena-detail-spec.md` — Ring detail callouts (rope sag, metal turnbuckles, padded corner posts, canvas seams, center emblem, apron skirt lettering), 8 distinct crowd fan silhouettes with neutral + knockdown pop poses (raised arms, flashbulbs, sign), and layered backdrop specs for all 4 existing `ARENAS` themes (`metro, harbor, tokyo, vegas`).
+
+### Key Creative Decisions & New Config Values for Opus
+- **Street Fighter weapon choice:** **Red Steel Crowbar** (`prop: 'crowbar'`, `['#e63232', '#8c1616', '#ff9e9e']`) — unmistakable hooked silhouette in hand and high-contrast pickup lying flat on the ring canvas when disarmed.
+- **Football Player helmet call:** **HELMET-ON** (`hairStyle: 'football_helmet'`) — navy/gold shell with silver facemask cage gives instant silhouette clarity at 16-bit scale and sells the head-down blitz charge.
+- **New `outfit` values introduced:** `'gi' | 'mawashi' | 'singlet' | 'street' | 'gridiron' | 'chef' | 'lucha' | 'hockey' | 'robot' | 'clown' | 'knight' | 'grandma'` (matching `OPUS-NEW-ROSTER.md`'s suggested enum).
+- **New `hairStyle` values introduced:** `'topknot' | 'mullet_stache' | 'mohawk' | 'football_helmet' | 'toque_stache' | 'lucha_mask' | 'hockey_flow' | 'robot_visor' | 'clown_tufts' | 'knight_helm' | 'bun_glasses'` (`karate` reuses existing `'spiky'`).
+- **New `prop` values introduced:** `'crowbar' | 'pan' | 'stick' | 'telescoping_arms' | 'pie' | 'shield' | 'handbag'`.
+
+### Verification & Binary Push Route
+- Rendered all 13 PNG sheets deterministically with Python Pillow (`uv run --with pillow python3`) using the exact `drawBox` / `drawGlove` / `drawLimbSegment` / `#120d1a` 1px outline logic from `games/iron-ring-94/index.html` upscaled 8× nearest-neighbor.
+- Visually opened and inspected all 13 PNG files (`karate`, `sumo`, `wwf`, `knight`, `street`, `football`, `chef`, `luchador`, `hockey`, `robot`, `clown`, `grandma`, `arena-detail-sheet`) directly via image viewer; caught and fixed minor edge clearance on `sumo`, `robot`, `chef`, and `arena-detail-sheet` text width, then re-rendered and re-inspected.
+- Verified dimensions (`1376×864` for 2-panel fighter sheets, `1728×864` for 3-panel `knight-design.png`, `1280×920` for `arena-detail-sheet.png`) and pushed byte-exact binaries directly via native `git commit` + `git push origin main` in ONE batched commit without touching `index.html` or any game code.
+
