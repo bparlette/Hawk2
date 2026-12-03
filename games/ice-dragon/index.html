@@ -307,14 +307,25 @@ function update(dt){
 
   if(state.mode!=='play'){ updateFx(dt); return; }
 
-  // dragon movement
-  if(mag>.12)dragon.face=Math.atan2(my,mx);
+  // dragon movement — STANDARD: curved stick, CAPPED turn rate, eased velocity.
+  // (Was: face snapped instantly to atan2 and position teleported at full speed.
+  //  The old mag>.12 gate also stacked on gptouch's 0.18 deadzone — removed;
+  //  gptouch's deadzone is the only one, the curve handles fine aim.)
+  let cmx=mx,cmy=my;
+  if(mag>0){ const cm=Math.pow(mag,1.6)/mag; cmx=mx*cm; cmy=my*cm; }
+  if(mag>.02){
+    const want=Math.atan2(my,mx), d=angDiff(want,dragon.face), maxTurn=3.4*dt;
+    dragon.face+=Math.max(-maxTurn,Math.min(maxTurn,d));
+  }
   if(dragon.dash>0)dragon.dash-=dt;
   if(dragon.dashCD>0)dragon.dashCD-=dt;
   const spd=26*(dragon.dash>0?2.1:1);
-  dragon.x=clamp(dragon.x+mx*spd*dt,4,96);
-  dragon.y=clamp(dragon.y+my*spd*dt,4,WORLD_H-4);
-  dragon.wing+=dt*(mag>.12?20:9);
+  const vease=Math.min(1,dt*7);
+  dragon.vx+=(cmx*spd-dragon.vx)*vease;
+  dragon.vy+=(cmy*spd-dragon.vy)*vease;
+  dragon.x=clamp(dragon.x+dragon.vx*dt,4,96);
+  dragon.y=clamp(dragon.y+dragon.vy*dt,4,WORLD_H-4);
+  dragon.wing+=dt*(mag>.02?20:9);
 
   // breath
   const wantBreath=(!!ti.a||keyA);
@@ -702,6 +713,8 @@ function frame(now){
   render();
 }
 requestAnimationFrame(frame);
+// QA / bot hooks (same convention as sibling games)
+window.__dbg={dragon,state,start:startGame};
 </script>
 </body>
 </html>
