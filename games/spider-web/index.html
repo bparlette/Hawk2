@@ -291,10 +291,20 @@ function update(dt) {
   const SPD = 265;
   spider.shootCd = Math.max(0, spider.shootCd - dt);
   spider.lungeCd = Math.max(0, spider.lungeCd - dt);
-  if (mLen > 0.12) spider.face = Math.atan2(my, mx);
+  // input curve: fine control at small deflection, full speed at full throw
+  let cmx = mx, cmy = my;
+  if (mLen > 0.001) { const cm = Math.pow(Math.min(mLen, 1), 1.6) / mLen; cmx = mx * cm; cmy = my * cm; }
+  // capped turn toward the stick (no snap-spin): ~490 deg/s at full throw, gentler at partial throw
+  if (mLen > 0.12) {
+    let d = Math.atan2(my, mx) - spider.face;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    const maxTurn = 8.5 * (0.3 + 0.7 * Math.min(mLen, 1)) * dt;
+    spider.face += Math.max(-maxTurn, Math.min(maxTurn, d));
+  }
   else if (mouseAim && perfNow() - mouseT < 2.5 && state === 'play')
     spider.face = Math.atan2(mouseAim.y - spider.y, mouseAim.x - spider.x);
-  let tvx = mx * SPD, tvy = my * SPD;
+  let tvx = cmx * SPD, tvy = cmy * SPD;
   if (spider.lungeT > 0) {
     spider.lungeT -= dt;
     tvx = Math.cos(spider.face) * 660; tvy = Math.sin(spider.face) * 660;
@@ -520,29 +530,37 @@ function drawFly(f, t) {
 }
 
 function drawSpider(t) {
+  // ground shadow (screen space, does not rotate)
+  ctx.beginPath(); ctx.ellipse(spider.x, spider.y + 11, 21, 6.5, 0, 0, 7);
+  ctx.fillStyle = 'rgba(0,0,0,.38)'; ctx.fill();
   ctx.save();
   ctx.translate(spider.x, spider.y);
-  // legs (behind body), animated
+  // legs (behind body), animated — fanned all around the body, rear legs included
   ctx.strokeStyle = '#1c1426'; ctx.lineWidth = 3.4; ctx.lineCap = 'round';
   for (let i = 0; i < 8; i++) {
     const side = i < 4 ? -1 : 1;
     const k = i % 4;
-    const baseA = spider.face + side * (0.5 + k * 0.42);
+    const baseA = spider.face + side * (0.35 + k * 0.58);
     const swing = Math.sin(legPhase + i * 1.7) * 0.16;
     const kneeA = baseA + swing;
+    const sx = Math.cos(baseA) * 6, sy = Math.sin(baseA) * 6;
     const kx = Math.cos(kneeA) * 17, ky = Math.sin(kneeA) * 17;
-    const fx = Math.cos(baseA + swing * 0.6) * 30, fy = Math.sin(baseA + swing * 0.6) * 30;
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(kx, ky); ctx.lineTo(fx, fy); ctx.stroke();
+    const fx = Math.cos(baseA + swing * 0.6) * 31, fy = Math.sin(baseA + swing * 0.6) * 31;
+    ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(kx, ky); ctx.lineTo(fx, fy); ctx.stroke();
   }
   ctx.rotate(spider.face);
-  // abdomen
+  // abdomen — gradient shading, lit toward the front-top
+  const ag = ctx.createRadialGradient(-13, -4, 2, -9, 0, 15);
+  ag.addColorStop(0, '#7a5aa8'); ag.addColorStop(0.55, '#4b3566'); ag.addColorStop(1, '#2a1c40');
   ctx.beginPath(); ctx.ellipse(-9, 0, 12.5, 10, 0, 0, 7);
-  ctx.fillStyle = '#4b3566'; ctx.fill();
+  ctx.fillStyle = ag; ctx.fill();
   ctx.beginPath(); ctx.ellipse(-11, -3, 5.5, 4, 0.4, 0, 7);
-  ctx.fillStyle = '#6d4f96'; ctx.fill();
-  // head
+  ctx.fillStyle = 'rgba(140,110,190,.55)'; ctx.fill();
+  // head — gradient shading
+  const hg = ctx.createRadialGradient(8, -3, 1.5, 5, 0, 9.5);
+  hg.addColorStop(0, '#513d78'); hg.addColorStop(1, '#241735');
   ctx.beginPath(); ctx.arc(5, 0, 8, 0, 7);
-  ctx.fillStyle = '#33234a'; ctx.fill();
+  ctx.fillStyle = hg; ctx.fill();
   // eyes
   ctx.fillStyle = '#fff';
   ctx.beginPath(); ctx.arc(10.5, -3.4, 2.7, 0, 7); ctx.arc(10.5, 3.4, 2.7, 0, 7); ctx.fill();
