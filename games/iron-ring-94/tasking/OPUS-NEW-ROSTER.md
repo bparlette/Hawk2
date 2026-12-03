@@ -84,3 +84,123 @@ Append a `## DONE — <date>` section at the bottom of THIS file, in the same co
 ---
 
 <!-- Opus: append your DONE entry below this line. -->
+
+## DONE — 2026-12-03
+
+**Commits.** This work landed in **two** commits on `main`, not the one this brief asked for. A session Stop-hook forced the mechanics to be pushed before Neon's art existed (`ee33c84`). This commit then adds Neon's character and arena specs, the beauty pass, the verify screenshots and this entry. No branches were used.
+
+### Method
+- Everything is in `games/iron-ring-94/index.html` (single file, canvas 2D).
+- I worked on mechanics while Neon drew. The user said "don't develop art, Neon will", so no character art went in until `58b4df0` landed. After that I implemented Neon's specs.
+- Tools: headless Chromium plus Playwright scripts in my session scratchpad. These are not in the repo.
+  - `before.cjs`: before/after captures.
+  - `soak.cjs`: AI-vs-AI soak with error capture.
+  - `probe.cjs` / `mech.cjs` / `knight.cjs`: measurements and mechanic assertions.
+  - `flow.cjs` / `flow-desk.cjs`: full menu flow.
+  - `live.cjs` / `live1.cjs`: real keyboard input with screenshots taken on game-state triggers.
+- The old build was served next to the new one (ports 8766 and 8765) for before/after and for movement A/B tests.
+- Test hook added: `window.__IR` exposes game, OPPONENTS, MOVES, props, startBout and a few internals. It is read-only unless a script calls it.
+
+### Engine changes (shared, data-driven)
+- **Roster as data.** `ROSTER_BASE` (the original 4) plus `NEWCOMERS` (12) are ordered by `LADDER`. Each row carries:
+  - stats, `style` and flags (`mass`, `knock`, `skate`, `gloveDrop`, `shield`, `turnTime`, `weapon`)
+  - `moves` overrides, merged over `MOVES` by `buildMoves()`
+  - an `ai` block (`pattern`, `band`, `kit`)
+  - **The player keeps pure `MOVES`.**
+- **Ladder** (easy → hard, 16 bouts): RICO → BOBO → HENRI → BRUNO → DANTE → KENZO → TANK → GORDIE → RAIDEN → EL RELÁMPAGO → KENJI → BRICK → SIR ALDRIC → UNIT‑94 → ETHEL → **VIKTOR** (final).
+- **Circuit label** reads `CHAMPIONSHIP CIRCUIT (16 BOUTS)` from `OPPONENTS.length`; the tale-of-the-tape screen shows "BOUT n OF 16".
+- **Select screen.** An 8-column grid whose draw and click both use `selectCardRect(i)`; up/down moves ±8, with a detail panel. Desktop click test passes. On touch, the gptouch overlay (z 1200) takes taps by design, so selection there is stick + A.
+- **New fighter states:**
+  - `air`, `climb`, `perch`, `spring`, `pickup`, `taunt`, `feint`.
+  - Generic gravity (`AIR_G`=520).
+  - Only uppercut and super connect on an airborne target.
+  - Hitting a fighter mid-taunt, pickup, climb or spring counts as a counter.
+- **Bodies, hits and props:**
+  - Mass-weighted `separateFighters`, plus a `knockOf()` knockback multiplier.
+  - A knight shield check (facing, |dz|<11) with a slow-turn cap; a hit from the flank counts as a counter.
+  - `props[]` holds the dropped crowbar (physics, the player can kick it away) and the hockey gloves.
+  - Clinch: a dirty variant, a suplex, and heavy fighters slide the clinch point.
+
+### The 12 (Neon's names and looks; ids, stats, movesets and AI are mine)
+| Bout | id → name | Style / AI pattern | Signature kit |
+|---|---|---|---|
+| 2 | chuckles → **BOBO BINKLEY** (clown) | erratic | Giant-glove long jab/hook; **SQUIRT FLOWER**: 0.6s stun plus a water jet; super **PIE IN THE FACE** splats the screen, a 1.6s partial blind |
+| 3 | gaston → **HENRI DUBOIS** (chef) | brawler | **FRYING PAN** slam with a clang sfx; heavy and slow to recover; pan visible all fight |
+| 5 | snake → **DANTE CRUZ** (street) | weapon | Armed **CROWBAR** swing / jab-poke, super **ALLEY BREAKER**. A parry, counter or heavy hit **disarms** him; the crowbar drops and slides. He walks to fetch it (`pickup`, punishable); the player can kick it away. Bare super **DIRTY HAYMAKER** |
+| 6 | mori → **KENZO TAKAHASHI** (karate) | counter | Fast chops, **FRONT KICK** (long, low), a stationary counter stance; punishes whiffs |
+| 7 | duke → **TANK CALLAHAN** (football) | blitz | **SHOULDER CHARGE**: a telegraphed beep then a sustained rush with gold afterimages; mass 1.4 (shoves 45.6 vs Rico's 37) |
+| 8 | kowalchuk → **GORDIE MCGRATH** (hockey) | goon | Drops his gloves in the intro (props on the mat); **skate glide** movement; **CROSS-CHECK** (stick, long body shot); wild haymaker hooks |
+| 9 | yamanaka → **RAIDEN OSHIMA** (sumo) | pressure | Mass 1.8, knock 0.35; **HARITE** slaps; **STOMP** quake stagger; walks you down, wins shoving matches |
+| 10 | cometa → **EL RELÁMPAGO** (luchador) | lucha | **Springboard**: runs to the rope, `spring`, then a diving crossbody; fast jabs |
+| 12 | buck → **BRICK MERCER** (WWF) | grappler | Walks to a corner, **climbs** (0.9s, punishable), **perches** ("OFF THE TOP ROPE!"), then a **flying elbow** dive at your launch position; clinch **SUPLEX** |
+| 13 | aldric → **SIR ALDRIC VANE** (knight) | shield | **Frontal shield** zeroes straight shots (front jab 0 dmg; off-line hook 13; from behind 8). Slow turn (`turnTime`), so circle him. **SHIELD BASH** and sword super |
+| 14 | rx94 → **UNIT‑94 PISTON** (robot) | metronome | **Telescoping arms** (long range); a fixed 1.1s beat clock with the **HAYMAKER** always on beat 4, telegraphed by beeps and an eye flash, so it is readable and dodgeable |
+| 15 | nana → **ETHEL GABLE** (grandma) | crafty | **HANDBAG** toss, **feints**, low blows, a dirty clinch cheap shot at the break, crafty retreat; super **BRICK PURSE WHIRL** |
+
+Viktor, Kenji, Bruno and Rico are unchanged apart from their position on the ladder.
+
+### Art: Neon vs me
+- **From Neon's specs** (`assets/new-roster/*-spec.md`, `arena-detail-spec.md`): all 12 fighters' palettes, outfits, heights and builds, hair/headgear, props (pan, crowbar, handbag, shield and sword, hockey stick and gloves, clown pie and flower), super names, and the whole arena spec.
+- **My own work, not specced:** signature poses per outfit, the airborne rotation, the dropped-prop rendering, the pie-blind overlay, and portrait headgear on the HUD.
+
+### Beauty pass
+- **Ring:**
+  - back ropes sag (`quadraticCurveTo`)
+  - corner posts with a steel cap, shaded pads and 3 strap ties
+  - turnbuckles
+  - woven mat grain bands and scuffs
+  - a 3-ring "94" centre emblem
+  - a key-light pool under the fighters
+  - apron trim, a shadow lip and scrolling skirt lettering
+- **Crowd:**
+  - 8 fan silhouettes in 3 depth tiers (back row darker)
+  - an idle bob and a pop pose (raised arms, hoisted signs) driven by `crowdMomentum` and knockdowns
+  - flashbulbs biased by momentum, capped at 12, with 4 flashes on a knockdown
+  - a dim veil so the fighters pop more, not less
+- **Backdrop per arena:**
+  - metro: rafters, dual neon tubes, pennants
+  - harbor: girders, caged lamps, fog
+  - tokyo: dome truss, katakana pillars, searchlights
+  - vegas: drapes, chasing marquee bulbs, chandelier spots
+- **Fighter lighting:**
+  - world-consistent key light (`LIGHT_FLIP`), plus an arena-tinted rim light
+  - sweat sheen late in rounds
+  - squash on hit
+  - the shadow shrinks with altitude
+- **Performance:**
+  - gradients are cached per arena (`arenaGrad`); fan seats are pre-generated
+  - no per-frame allocations in the new draw paths
+  - median frame time 16.7 ms, p95 about 17–18.5 ms in headless Chromium at 390×844 and at desktop size
+  - not measured on a physical phone
+
+### Verification
+Screenshots are in `games/iron-ring-94/tasking/verify/`.
+- **`roster-live-1.jpg` / `roster-live-2.jpg`:** every new opponent in idle, signature mid-animation, and hit reaction, all from **real keyboard input**. Screenshots fire on game-state triggers; nothing was posed.
+- **`wwf-top-rope.jpg`:** Brick perched on the top rope ("OFF THE TOP ROPE!").
+- **`street-dropped-crowbar.jpg`:** Dante disarmed with the crowbar on the mat.
+- **`before-after-390x844.png`:** real play at 390×844 in the same arena, before vs after.
+- **`arenas-portrait.jpg`, `arenas-landscape.jpg`:** all 4 arenas.
+
+**Movement probes (old build vs new build, measured):**
+- **Player:** unchanged. Top speed 88 units/s; stop 2.7 units in about 217 ms in both builds.
+- **Hockey skate:** 63.8 units/s after 100 ms, 90% speed at 717 ms; glide-stop 39 units over 2.28 s.
+- **Mass, push and knockback:**
+
+| Opponent | Shoves player, he walks into you (1s) | Pushed back, you walk into him (1s) | Knockback from the player's cross |
+|---|---|---|---|
+| Rico | 37 | 44 | 44 |
+| Tank | 45.6 | 35.2 | 30.8 |
+| Raiden | 34.5 | 22 | 15.4 |
+
+- **Robot beat:** steady 1.1 s; the haymaker lands on beat 4.
+- **Knight shield:** 0 / 13 / 8 damage from front / off-line / behind.
+
+**Mechanic assertions (all pass):** climb→perch→dive hits; spring→air→crash; tackle; disarm→pickup; robot beat; pie blind; glove drop; grandma toss and feint; sumo pressure.
+
+**Errors:**
+- AI-vs-AI soak, 9 s per opponent × 16: **0 page errors**.
+- Title → circuit → exhibition → champion flow, at 390×844 and at desktop size: **0 console errors**. The ladder order was checked; to keep the run short it wins bout 1 for real, then jumps to bout 16.
+- Controls and gptouch are untouched.
+
+### Live-page check
+See the line below, added after the push.
