@@ -342,6 +342,9 @@
     g.fillStyle = '#101420'; g.fillRect(-7, -6, 14, 10);
     g.fillStyle = prof.col; g.fillRect(-6, -5, 12, 8);
     g.fillStyle = prof.trim; g.fillRect(-6, -5, 12, 2); g.fillRect(-2, -3, 4, 6);
+    // STANDARD PASS: dimensional shading (lower + side shade over the flat fill)
+    g.fillStyle = 'rgba(0,0,0,0.20)'; g.fillRect(-6, 1, 12, 2);
+    g.fillStyle = 'rgba(0,0,0,0.14)'; g.fillRect(3, -3, 3, 6);
     const im = FACES[prof.id];
     if (im && im.complete && im.naturalWidth > 0) g.drawImage(im, -9, -22, 18, 20);
     if (isPl) {
@@ -702,8 +705,16 @@
       update(st, dt) {
         st.timer += dt;
         const pl = st.karts[0];
-        if (app.keys.KeyA || app.keys.ArrowLeft) pl.rOff = Math.max(-22, pl.rOff - 65 * dt);
-        if (app.keys.KeyD || app.keys.ArrowRight) pl.rOff = Math.min(22, pl.rOff + 65 * dt);
+        // STANDARD PASS: steering stays CAPPED at 65/s, but on touch it is
+        // now ANALOG (curved app.touchVec.x scales the rate) instead of
+        // bang-bang keys only; keyboard keeps the same capped digital rate.
+        let steer = 0;
+        if (app.touchVec && Math.abs(app.touchVec.x) > 0.01) steer = app.touchVec.x;
+        else {
+          if (app.keys.KeyA || app.keys.ArrowLeft) steer -= 1;
+          if (app.keys.KeyD || app.keys.ArrowRight) steer += 1;
+        }
+        if (steer) pl.rOff = Math.max(-22, Math.min(22, pl.rOff + steer * 65 * dt));
         const gas = (app.keys.KeyW || app.keys.ArrowUp) ? 1.55 : 1.05;
         if (pl.boost > 0) pl.boost -= dt;
         pl.spd += ((pl.boost > 0 ? 2.25 : gas) - pl.spd) * Math.min(1, dt * 4);
@@ -731,10 +742,19 @@
         for (let i = 0; i < 6; i++) { g.fillStyle = i%2===0 ? '#fff' : '#000'; g.fillRect(158, 28 + i*7, 5, 7); }
 
         st.karts.forEach(k => {
-          const x = Math.round(160 + Math.cos(k.ang) * (118 + k.rOff));
-          const y = Math.round(124 + Math.sin(k.ang) * (76 + k.rOff * 0.65));
-          g.fillStyle = '#101420'; g.fillRect(x - 9, y - 5, 18, 11);
-          g.fillStyle = k.prof.col; g.fillRect(x - 8, y - 4, 16, 9);
+          const rx = 118 + k.rOff, ry = 76 + k.rOff * 0.65;
+          const x = Math.round(160 + Math.cos(k.ang) * rx);
+          const y = Math.round(124 + Math.sin(k.ang) * ry);
+          // STANDARD PASS: kart body rotates to the track tangent (was drawn
+          // axis-aligned at every point of the oval). Face stays upright.
+          const head = Math.atan2(Math.cos(k.ang) * ry, -Math.sin(k.ang) * rx);
+          g.save(); g.translate(x, y); g.rotate(head);
+          g.fillStyle = 'rgba(16,30,20,0.30)'; g.fillRect(-9, -3, 18, 11);
+          g.fillStyle = '#101420'; g.fillRect(-9, -5, 18, 11);
+          g.fillStyle = k.prof.col; g.fillRect(-8, -4, 16, 9);
+          g.fillStyle = 'rgba(255,255,255,0.25)'; g.fillRect(-8, -4, 16, 2);
+          g.fillStyle = '#101420'; g.fillRect(6, -3, 3, 6);
+          g.restore();
           const im = FACES[k.prof.id]; if (im && im.complete) g.drawImage(im, x - 7, y - 16, 14, 15);
         });
         const pl = st.karts[0];
@@ -1234,7 +1254,7 @@
     }
     function clearAll() {
       DIRS.forEach(([k1, k2]) => { setKey(k1, false); setKey(k2, false); });
-      app.keys.Space = false; app.actionHeld = false;
+      app.keys.Space = false; app.actionHeld = false; app.touchVec = { x: 0, y: 0 };
     }
     function poll() {
       requestAnimationFrame(poll);
@@ -1243,8 +1263,14 @@
       if (ov) ov.style.display = playing ? 'block' : 'none';
       if (!playing) { clearAll(); return; }
       // Stick -> WASD/arrows, 2-poll peak latch so quick flicks are not dropped.
-      if (ti.x < -0.35) latch.l = 2; if (ti.x > 0.35) latch.r = 2;
-      if (ti.y < -0.35) latch.u = 2; if (ti.y > 0.35) latch.d = 2;
+      // STANDARD PASS: latch threshold 0.35 -> 0.15 (gptouch already applies the
+      // 0.18 deadzone + rescale; the old stacked threshold meant ~47% raw throw
+      // before any key fired). Analog vector (input curve |v|^1.5) is exposed
+      // for analog movers (plow / kart) as app.touchVec.
+      if (ti.x < -0.15) latch.l = 2; if (ti.x > 0.15) latch.r = 2;
+      if (ti.y < -0.15) latch.u = 2; if (ti.y > 0.15) latch.d = 2;
+      const cv = v => Math.sign(v) * Math.pow(Math.abs(v), 1.5);
+      app.touchVec = { x: cv(ti.x), y: cv(ti.y) };
       DIRS.forEach(([k1, k2, s]) => { const on = latch[s] > 0; setKey(k1, on); setKey(k2, on); if (latch[s] > 0) latch[s]--; });
       // A = ACTION edge (same call the Space/click path makes) + hold state.
       if (ti.aPressed) { sfx.unlock(); const m = MINI[app.gameId]; if (m && m.action && app.st) m.action(app.st); }
