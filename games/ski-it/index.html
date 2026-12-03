@@ -427,8 +427,12 @@ function update(dt){
   const airborne = S.airT > 0;
   const mush = S.wobble > 0 ? 0.45 : 1;
   let turnRate = 2.7 * mush * (inp.tuck ? 0.55 : 1) * (airborne ? 0.45 : 1);
-  if (Math.abs(inp.x) > 0.86 && Math.abs(S.th) > 0.3 && !airborne) turnRate *= 1.3;   // skid snaps the skis round
-  S.th = clamp(S.th + inp.x * turnRate * dt, -1.15, 1.15);
+  // STANDARD (Dec 3): input curve — small throw = fine aim, full throw = full rate;
+  // skid boost ramps in smoothly (was a hard x1.3 step at |x|>0.86)
+  const cx = Math.sign(inp.x) * Math.pow(Math.abs(inp.x), 1.25);
+  const skid = clamp((Math.abs(inp.x) - 0.80) / 0.20, 0, 1);
+  if (Math.abs(S.th) > 0.3 && !airborne) turnRate *= 1 + 0.3 * skid * skid;   // skid swings the skis round
+  S.th = clamp(S.th + cx * turnRate * dt, -1.15, 1.15);
   if (inp.stop) S.th = lerp(S.th, 0, 1 - Math.exp(-7*dt));
 
   // ----- rhythm: flipping edge-to-edge with commitment builds FLOW -----
@@ -605,12 +609,21 @@ function drawSkierFig(sx, sy, ppm, o){
   // body, leaning into the carve
   b.save(); b.translate(sx, sy); b.rotate(o.lean * 0.45);
   const crouch = o.tuck ? 0.72 : 1;
-  b.fillStyle = '#3c3f66'; b.fillRect(-s*0.15, -s*0.30*crouch, s*0.12, s*0.26); b.fillRect(s*0.04, -s*0.30*crouch, s*0.12, s*0.26); // legs
+  // STANDARD (Dec 3): movement cycle — legs scissor with the carve rhythm, poles swing with lag
+  const ph = (o.phase !== undefined ? o.phase : game.t * 8);
+  const sw = Math.sin(ph), poleLag = Math.sin(ph - 1.1) * 0.05 - o.lean * 0.07;
+  b.fillStyle = '#3c3f66';
+  b.fillRect(-s*0.15 + sw*s*0.03, -s*0.30*crouch + Math.max(0, sw)*s*0.03, s*0.12, s*0.26 - Math.max(0, sw)*s*0.03);   // leg L (knee lift)
+  b.fillRect( s*0.04 - sw*s*0.03, -s*0.30*crouch + Math.max(0, -sw)*s*0.03, s*0.12, s*0.26 - Math.max(0, -sw)*s*0.03); // leg R
+  b.fillStyle = 'rgba(10,10,40,0.20)'; b.fillRect(s*0.04 - sw*s*0.03, -s*0.30*crouch + Math.max(0, -sw)*s*0.03, s*0.12, s*0.26 - Math.max(0, -sw)*s*0.03); // shadow-side leg
   b.fillStyle = o.coat; b.fillRect(-s*0.23, -s*0.74*crouch, s*0.46, s*0.48);                                                     // coat
-  b.strokeStyle = o.coat; b.lineWidth = Math.max(1, s*0.08);                                                                     // poles
-  b.beginPath(); b.moveTo(-s*0.2, -s*0.5*crouch); b.lineTo(-s*0.34, -s*0.05); b.stroke();
-  b.beginPath(); b.moveTo( s*0.2, -s*0.5*crouch); b.lineTo( s*0.34, -s*0.05); b.stroke();
+  b.fillStyle = 'rgba(255,255,255,0.30)'; b.fillRect(-s*0.23, -s*0.74*crouch, s*0.46, s*0.10);                                    // lit top edge
+  b.fillStyle = 'rgba(10,10,40,0.27)'; b.fillRect(s*0.02, -s*0.74*crouch, s*0.21, s*0.48);                                       // shadow side
+  b.strokeStyle = o.coat; b.lineWidth = Math.max(1, s*0.08);                                                                     // poles (tips lag the swing)
+  b.beginPath(); b.moveTo(-s*0.2, -s*0.5*crouch); b.lineTo(-s*0.34 + poleLag*s, -s*0.05); b.stroke();
+  b.beginPath(); b.moveTo( s*0.2, -s*0.5*crouch); b.lineTo( s*0.34 + poleLag*s, -s*0.05); b.stroke();
   b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -s*0.88*crouch, s*0.15, 0, 7); b.fill();                                       // head
+  b.fillStyle = 'rgba(120,60,20,0.22)'; b.beginPath(); b.arc(s*0.05, -s*0.88*crouch, s*0.13, -1.1, 1.1); b.fill();               // head shadow side
   b.fillStyle = o.hat; b.fillRect(-s*0.16, -s*1.07*crouch, s*0.32, s*0.13);                                                      // hat
   b.fillStyle = '#fff'; b.beginPath(); b.arc(0, -s*1.10*crouch, s*0.055, 0, 7); b.fill();                                         // bobble
   b.restore();
@@ -724,7 +737,7 @@ function render(){
       const p = dr.p, x = W2(p.x), y = H2(p.d);
       b.fillStyle = PAL.shadow; b.beginPath(); b.ellipse(x, y+1, 0.34*ppm, 0.13*ppm, 0, 0, 7); b.fill();
       longShadow(x, y+1, 0.85, 0.30, ppm, 0.3);
-      drawSkierFig(x, y, ppm, { th: Math.sin(game.t*0.9 + p.phase)*0.3, lean: Math.sin(game.t*0.9 + p.phase)*0.5, coat: p.coat, hat: p.coat, tuck: false, scale: 0.92 });
+      drawSkierFig(x, y, ppm, { th: Math.sin(game.t*0.9 + p.phase)*0.3, lean: Math.sin(game.t*0.9 + p.phase)*0.5, coat: p.coat, hat: p.coat, tuck: false, scale: 0.92, phase: game.t * 8 + p.phase * 7 });
     }
   }
   // particles
@@ -746,7 +759,7 @@ function render(){
     } else {
       longShadow(x, gy + 1, 0.85, 0.30, ppm, 0.35);
       const lean = clamp(inp.x * 0.7 + skier.th * 0.35, -1, 1);
-      drawSkierFig(x, gy - airLift, ppm, { th: skier.th, lean, coat: PAL.charCoat, hat: PAL.charHat, tuck: inp.tuck, scale: 1 });
+      drawSkierFig(x, gy - airLift, ppm, { th: skier.th, lean, coat: PAL.charCoat, hat: PAL.charHat, tuck: inp.tuck, scale: 1, phase: game.dist * 2.4 });
     }
   }
   // falling snow sparkles
