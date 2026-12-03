@@ -203,4 +203,9 @@ Screenshots are in `games/iron-ring-94/tasking/verify/`.
 - Controls and gptouch are untouched.
 
 ### Live-page check
-See the line below, added after the push.
+Done after pushing `1458e9c`. https://bparlette.github.io/Hawk2/games/iron-ring-94/ served the new build within a few minutes; I polled for the string `BRICK PURSE WHIRL`.
+- Loaded the live URL in headless Chromium at 390×844.
+- `OPPONENTS.length` = 16, ladder order as listed above, Viktor last.
+- Played a bout against Brick Mercer with real keys: **0 page and 0 console errors**.
+
+The live-check result needed a follow-up commit to record, since the page could only be checked after pushing.
