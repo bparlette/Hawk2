@@ -281,7 +281,12 @@ function readInput(){
   kbDashPrev = dashKb; kbSpinPrev = spinKb;
   const m = Math.hypot(x, y);
   if (m > 1) { x/=m; y/=m; }
-  return { x, y, mag: Math.min(1, m), aP, bP };
+  // STANDARD (Dec 3): input curve — scale the accel vector by mag^0.6 so small
+  // deflections skate gently and full throw keeps full authority. mag itself is
+  // returned uncurved (dash/spin direction thresholds use it). gptouch supplies
+  // the 0.18 deadzone upstream; this is a curve, not a second deadzone.
+  const cm = Math.min(1, m), cf = cm > 0 ? Math.pow(cm, 0.6) : 0;
+  return { x: x*cf, y: y*cf, mag: cm, aP, bP };
 }
 
 // ---------- game state ----------
@@ -641,28 +646,45 @@ function drawSkaterFig(x, y, ppm, s){
     for (let i=0;i<3;i++){ const a = game.t*3.4 + i*2.1 + s.phase; b.fillRect(Math.cos(a)*sc*0.24 - 0.7, -sc*0.30 + Math.sin(a)*sc*0.07 - 0.7, 1.6, 1.6); }
     b.restore(); return;
   }
+  // STANDARD (Dec 3) — TRUE TOP-DOWN skater, rewritten: the old figure was a
+  // front-view upright sprite that never rotated (the Dragon Sneeze bug). Now
+  // the whole figure rotates to s.face; local frame: forward = -y. Seen from
+  // directly above: hat dome + shoulders at the front, coat body centre, arms
+  // out to the sides, legs trailing behind with a scissoring skate stride,
+  // blades on the ice behind. Bilaterally symmetric about the heading axis.
   const sp = Math.hypot(s.vx, s.vy);
-  const lean = clamp(sp*0.05, 0, 0.35) * (s.spinT > 0 ? 0 : 1);
-  if (s.spinT > 0) b.rotate((0.45 - s.spinT)/0.45 * Math.PI*4);
-  else b.rotate(clamp((s.vx * Math.cos(s.face) + s.vy * Math.sin(s.face)) * 0.0 + Math.sin(s.phase*0.5)*0.02, -0.1, 0.1));
-  const stride = sp > 0.6 ? Math.sin(s.phase*2.2)*sc*0.085 : 0;
-  // skate blades + legs (scissoring stride)
+  if (s.spinT > 0) b.rotate(s.face + Math.PI/2 + (0.45 - s.spinT)/0.45 * Math.PI*4);
+  else b.rotate(s.face + Math.PI/2);
+  const stride = sp > 0.6 ? Math.sin(s.phase*2.2)*sc*0.09 : 0;
+  const swing = sp > 0.6 ? Math.sin(s.phase*2.2)*sc*0.06 : 0;
+  // skate blades (on the ice, trailing)
+  b.fillStyle = '#ffffff';
+  b.fillRect(-sc*0.18, sc*0.30 + Math.max(0, stride), sc*0.06, sc*0.27);
+  b.fillRect( sc*0.12, sc*0.30 + Math.max(0,-stride), sc*0.06, sc*0.27);
+  // legs scissoring along the heading axis
   b.fillStyle = '#3c3f66';
-  b.fillRect(-sc*0.16, -sc*0.26 + Math.max(0, stride), sc*0.12, sc*0.26 - Math.max(0, stride));
-  b.fillRect( sc*0.05, -sc*0.26 + Math.max(0,-stride), sc*0.12, sc*0.26 - Math.max(0,-stride));
-  b.fillStyle = '#e8ecff';
-  b.fillRect(-sc*0.19, -sc*0.015 + Math.max(0, stride), sc*0.17, sc*0.028);
-  b.fillRect( sc*0.03, -sc*0.015 + Math.max(0,-stride), sc*0.17, sc*0.028);
-  // coat (leans into the glide)
-  b.save(); b.translate(0, -sc*0.02); b.rotate(lean * Math.sin(s.face)*0 + lean*0.4);
-  b.fillStyle = s.coat; b.fillRect(-sc*0.23, -sc*0.72, sc*0.46, sc*0.48);
-  b.fillStyle = 'rgba(255,255,255,0.75)'; b.fillRect(-sc*0.23, -sc*0.34, sc*0.46, sc*0.05);   // belt of frost
-  b.restore();
-  // head + hat + pompom
-  b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -sc*0.86, sc*0.15, 0, 7); b.fill();
-  b.fillStyle = s.hat; b.fillRect(-sc*0.16, -sc*1.05, sc*0.32, sc*0.12);
-  b.fillStyle = '#fff'; b.beginPath(); b.arc(0, -sc*1.08, sc*0.055, 0, 7); b.fill();
-  if (s.dashT > 0){ b.fillStyle = 'rgba(255,255,255,0.85)'; b.fillRect(-sc*0.30, -sc*0.66, sc*0.07, sc*0.3); b.fillRect(sc*0.23, -sc*0.66, sc*0.07, sc*0.3); }
+  b.fillRect(-sc*0.155, sc*0.10 + Math.max(0, stride)*0.6, sc*0.11, sc*0.24 - Math.max(0, stride)*0.5);
+  b.fillRect( sc*0.045, sc*0.10 + Math.max(0,-stride)*0.6, sc*0.11, sc*0.24 - Math.max(0,-stride)*0.5);
+  // arms out to the sides, swinging against the legs
+  b.fillStyle = s.coat;
+  b.fillRect(-sc*0.44, -sc*0.16 + swing, sc*0.20, sc*0.12);
+  b.fillRect( sc*0.24, -sc*0.16 - swing, sc*0.20, sc*0.12);
+  b.fillStyle = '#f2c49b';
+  b.fillRect(-sc*0.44, -sc*0.155 + swing, sc*0.06, sc*0.09);
+  b.fillRect( sc*0.38, -sc*0.155 - swing, sc*0.06, sc*0.09);
+  // coat body: rounded, gradient — lit toward the front, shaded at the back
+  const cg = b.createLinearGradient(0, -sc*0.34, 0, sc*0.22);
+  cg.addColorStop(0, '#ffffff'); cg.addColorStop(0.18, s.coat); cg.addColorStop(1, 'rgba(16,16,48,1)');
+  b.fillStyle = s.coat; b.beginPath(); b.ellipse(0, -sc*0.04, sc*0.26, sc*0.33, 0, 0, 7); b.fill();
+  b.fillStyle = cg; b.globalAlpha = 0.28; b.beginPath(); b.ellipse(0, -sc*0.04, sc*0.26, sc*0.33, 0, 0, 7); b.fill(); b.globalAlpha = 1;
+  b.strokeStyle = 'rgba(18,18,48,0.45)'; b.lineWidth = Math.max(1, sc*0.03); b.beginPath(); b.ellipse(0, -sc*0.04, sc*0.26, sc*0.33, 0, 0, 7); b.stroke();
+  b.fillStyle = 'rgba(255,255,255,0.75)'; b.fillRect(-sc*0.24, sc*0.06, sc*0.48, sc*0.045);   // belt of frost (across the back)
+  // head from above: skin ring at the front edge, hat dome behind it, pompom centre-back
+  b.fillStyle = '#f2c49b'; b.beginPath(); b.arc(0, -sc*0.42, sc*0.165, 0, 7); b.fill();
+  b.fillStyle = s.hat; b.beginPath(); b.arc(0, -sc*0.385, sc*0.15, 0, 7); b.fill();
+  b.strokeStyle = 'rgba(18,18,48,0.35)'; b.lineWidth = Math.max(1, sc*0.025); b.beginPath(); b.arc(0, -sc*0.385, sc*0.15, 0, 7); b.stroke();
+  b.fillStyle = '#fff'; b.beginPath(); b.arc(0, -sc*0.35, sc*0.055, 0, 7); b.fill();
+  if (s.dashT > 0){ b.fillStyle = 'rgba(255,255,255,0.85)'; b.fillRect(-sc*0.30, sc*0.02, sc*0.07, sc*0.3); b.fillRect(sc*0.23, sc*0.02, sc*0.07, sc*0.3); }
   b.restore();
   // the player's gold ring — always findable in the pile-up
   if (s.isPlayer){
