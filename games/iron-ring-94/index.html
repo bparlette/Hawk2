@@ -265,13 +265,14 @@
       <span class="ctrl-item"><kbd>I</kbd>/<kbd>V</kbd> Body Shot</span>
       <span class="ctrl-item"><kbd>SPACE</kbd> Guard/Parry</span>
       <span class="ctrl-item"><kbd>SHIFT</kbd>/<kbd>U</kbd> Slip Dash</span>
+      <span class="ctrl-item">CLINCH: mash punches = body work · hold away = shove off</span>
     </div>
     <div class="ctrl-group">
       <span class="ctrl-item"><kbd>P</kbd> Pause</span>
       <span class="ctrl-item"><kbd>M</kbd> Mute</span>
     </div>
   </div>
-<div class="touch-hint">STICK · 2.5D MOVE &nbsp;—&nbsp; FLICK · SLIP DASH &nbsp;—&nbsp; A · JAB &nbsp;—&nbsp; B · CROSS &nbsp;—&nbsp; HOLD B · GUARD &nbsp;—&nbsp; A+B · UPPERCUT / CYCLONE</div>
+<div class="touch-hint">STICK · 2.5D MOVE &nbsp;—&nbsp; FLICK · SLIP DASH &nbsp;—&nbsp; A · JAB &nbsp;—&nbsp; B · CROSS &nbsp;—&nbsp; HOLD B · GUARD &nbsp;—&nbsp; A+B · UPPERCUT / CYCLONE &nbsp;—&nbsp; CLINCH · MASH = BODY WORK, STICK AWAY = SHOVE</div>
 </div>
 
 <script>
@@ -309,11 +310,18 @@ const W = 384;
 const H = (window.__IR_VIEW && window.__IR_VIEW.h) || 224;
 const FILL_VIEW = !!(window.__IR_VIEW && window.__IR_VIEW.fill);
 const WORLD_W = 680;
-const RING_LEFT = 76;
-const RING_RIGHT = 604;
+// The fighting ring is HALF its old size (264 wide instead of 528) — tighter
+// fights, more rope and clinch contact. Everything outside the ropes (crowd
+// bowl, apron, venue dressing) keeps the full stage.
+const RING_LEFT = 208;
+const RING_RIGHT = 472;
 const RING_CENTER = (RING_LEFT + RING_RIGHT) / 2;
 const Z_MIN = 0;
 const Z_MAX = 100;
+// Playable depth band: half the old 0..100 plane, centered (projection still
+// maps the full 0..100 plane; fighters simply live in the middle half).
+const RING_Z_MIN = 25;
+const RING_Z_MAX = 75;
 // Portrait fill mode stretches the arena vertically: the mat (and with it
 // the whole projected scene) sits lower, the crowd bowl grows above it and
 // the apron/floor extends below. World and physics coordinates untouched.
@@ -633,7 +641,9 @@ const ARENAS = {
     apron: '#1c2440', apronTrim: '#29e3f0',
     ropeColors: ['#ff4769', '#eef2ff', '#29e3f0'],
     spotlight: 'rgba(130, 235, 255, 0.08)',
-    bannerText: 'METRO BOXING CLUB'
+    bannerText: 'METRO BOXING CLUB',
+    // Crowd personality: Rico's home gym — crowd starts behind the local boy
+    crowdBias: -22, crowdSwing: 1.0, crowdKd: 1.0
   },
   harbor: {
     skyTop: '#141114', skyBot: '#291e1a',
@@ -643,7 +653,9 @@ const ARENAS = {
     apron: '#2b221e', apronTrim: '#ff9633',
     ropeColors: ['#e8902e', '#e8dec8', '#b83c28'],
     spotlight: 'rgba(255, 210, 120, 0.09)',
-    bannerText: 'DOCKSIDE HEAVYWEIGHTS'
+    bannerText: 'DOCKSIDE HEAVYWEIGHTS',
+    // Crowd personality: loyal dockers behind Bruno, but slow to turn
+    crowdBias: -14, crowdSwing: 0.85, crowdKd: 1.0
   },
   tokyo: {
     skyTop: '#09091f', skyBot: '#1c1142',
@@ -653,7 +665,9 @@ const ARENAS = {
     apron: '#181336', apronTrim: '#c63dff',
     ropeColors: ['#ff3b6b', '#ffffff', '#7a52ff'],
     spotlight: 'rgba(200, 120, 255, 0.09)',
-    bannerText: 'TOKYO NEON CHAMPIONSHIP'
+    bannerText: 'TOKYO NEON CHAMPIONSHIP',
+    // Crowd personality: polite Tokyo — muted swings, huge pops for knockdowns
+    crowdBias: -10, crowdSwing: 0.55, crowdKd: 1.9
   },
   vegas: {
     skyTop: '#170812', skyBot: '#331122',
@@ -663,7 +677,9 @@ const ARENAS = {
     apron: '#2b0d19', apronTrim: '#ffd447',
     ropeColors: ['#e62e3d', '#ffd447', '#ffffff'],
     spotlight: 'rgba(255, 226, 130, 0.11)',
-    bannerText: 'WORLD TITLE MAIN EVENT'
+    bannerText: 'WORLD TITLE MAIN EVENT',
+    // Crowd personality: fickle Vegas — neutral start, swings fast and hard
+    crowdBias: 0, crowdSwing: 1.5, crowdKd: 1.1
   }
 };
 
@@ -873,6 +889,10 @@ function createFighter(cfg, isPlayer) {
     getupProgress: 0,
     getupTarget: 100,
     afterimages: [],
+    // Clinch game state
+    clinchAnim: 0,
+    clinchShotCd: 0,
+    rattledShown: false,
     // AI memory
     aiTimer: 0.4,
     aiGoalX: 0,
@@ -1001,6 +1021,11 @@ const game = {
   downFighter: null,
   winner: null,
   winMethod: '',
+  // Crowd momentum: -100 (all behind the opponent) .. +100 (all behind you)
+  crowdMomentum: 0,
+  // Clinch game: active grapple object + contact pressure building toward one
+  clinch: null,
+  clinchPressure: 0,
   stateTimer: 0,
   p1: null,
   p2: null,
@@ -1040,6 +1065,9 @@ function startBout(oppIdx, isCircuit) {
   game.roundTime = ROUND_TIME;
   game.winner = null;
   game.winMethod = '';
+  game.clinch = null;
+  game.clinchPressure = 0;
+  game.crowdMomentum = game.arena.crowdBias || 0;
   game.screen = 'tale';
   game.stateTimer = 2.8;
   particles.length = 0;
@@ -1061,6 +1089,10 @@ function beginRound() {
   game.countValue = 0;
   game.ropeBendLeft = 0;
   game.ropeBendRight = 0;
+  game.clinch = null;
+  game.clinchPressure = 0;
+  // Each round the crowd resets to the venue's home bias
+  game.crowdMomentum = game.arena.crowdBias || 0;
 
   [game.p1, game.p2].forEach((f, idx) => {
     f.x = idx === 0 ? RING_CENTER - 62 : RING_CENTER + 62;
@@ -1112,6 +1144,32 @@ function advanceFromResult() {
 // ============================================================
 // 9. COMBAT LOGIC & 2.5D PHYSICS
 // ============================================================
+
+// ---- Crowd momentum ----
+// The crowd backs whoever is winning exchanges. Positive = behind the
+// player. Venue personality (crowdBias/crowdSwing/crowdKd in ARENAS) sets
+// the home tilt, how fast it swings, and how hard knockdowns move it.
+function shiftCrowd(amount, forPlayer) {
+  const swing = game.arena.crowdSwing || 1;
+  const before = game.crowdMomentum;
+  game.crowdMomentum = Math.max(-100, Math.min(100,
+    game.crowdMomentum + amount * (forPlayer ? 1 : -1) * swing));
+  // A hard swing to either side gets a cheer swell
+  if ((before < 70 && game.crowdMomentum >= 70) ||
+      (before > -70 && game.crowdMomentum <= -70)) {
+    sfx.sfxCrowd(0.45);
+  }
+}
+
+// Stamina-recovery multiplier from the crowd: the favorite breathes easier,
+// a fighter the crowd has turned on is rattled and recovers slower.
+function crowdFactor(f) {
+  const signed = f.isPlayer ? game.crowdMomentum : -game.crowdMomentum;
+  if (signed > 20) return 1.13;
+  if (signed < -45) return 0.88;
+  return 1.0;
+}
+
 function startMove(f, moveKey) {
   const m = MOVES[moveKey];
   if (!m) return false;
@@ -1168,6 +1226,13 @@ function triggerKnockdown(victim, attacker, dir) {
   game.shakeTime = 0.35;
   game.shakeMag = 6;
   crowdExcitement = 1.0;
+  // The crowd erupts for a knockdown — and gasps if it fells their favorite
+  const crowdWasBehindVictim = (victim.isPlayer ? game.crowdMomentum : -game.crowdMomentum) > 45;
+  shiftCrowd(30 * (game.arena.crowdKd || 1), attacker.isPlayer);
+  if (crowdWasBehindVictim) {
+    sfx.sfxCrowd(0.9);
+    sfx.tone(300, 0.5, 'sawtooth', 0.05, 110);
+  }
   victim.getupProgress = 0;
   victim.getupTarget = 72 + victim.knockdownsTotal * 32;
   game.bannerText = 'DOWN!';
@@ -1225,6 +1290,7 @@ function resolveHit(atk, def) {
       def.stateTimer = 1.05;
       spawnPopup(def.x, def.z, 56, 'GUARD BREAK!', '#ff9f43');
       sfx.sfxHit('heavy');
+      shiftCrowd(8, atk.isPlayer);
     } else {
       spawnPopup(def.x, def.z, 52, 'BLOCK', '#b8c4e0');
     }
@@ -1255,6 +1321,8 @@ function resolveHit(atk, def) {
   game.shakeTime = m.kind === 'super' ? 0.26 : (m.kind === 'heavy' || isCounter ? 0.14 : 0.06);
   game.shakeMag = m.kind === 'super' ? 5 : (m.kind === 'heavy' || isCounter ? 3 : 1.5);
   crowdExcitement = Math.min(1, crowdExcitement + (m.kind === 'heavy' || isCounter ? 0.35 : 0.1));
+  // Clean offense swings the crowd toward the attacker
+  shiftCrowd(2 + dmg * 0.45 + (isCounter ? 7 : 0), atk.isPlayer);
 
   sfx.sfxHit(m.kind);
   spawnHitParticles(hitX, hitZ, hitY, isCounter && m.kind === 'light' ? 'heavy' : m.kind, atk.facing);
@@ -1455,7 +1523,7 @@ function updateAI(f, opp, dt) {
     } else {
       f.aiAction = Math.random() < ai.aggro + 0.22 ? 'approach' : 'circle';
     }
-    f.aiGoalZ = Math.max(10, Math.min(90, opp.z + (Math.random() - 0.5) * 44));
+    f.aiGoalZ = Math.max(RING_Z_MIN + 5, Math.min(RING_Z_MAX - 5, opp.z + (Math.random() - 0.5) * 30));
   }
 
   const spd = f.cfg.speed;
@@ -1467,9 +1535,10 @@ function updateAI(f, opp, dt) {
     mx = -Math.sign(dx) * 0.85;
     mz = Math.sign(50 - f.z) * 0.6;
   } else {
-    // Circle on 2.5D Z plane while keeping medium distance
-    if (absX > 64) mx = Math.sign(dx) * 0.7;
-    else if (absX < 34) mx = -Math.sign(dx) * 0.6;
+    // Circle on 2.5D Z plane — preferred band tightened for the half-size
+    // ring so the AI works the middle instead of camping the ropes
+    if (absX > 52) mx = Math.sign(dx) * 0.7;
+    else if (absX < 30) mx = -Math.sign(dx) * 0.6;
     if (Math.abs(f.aiGoalZ - f.z) > 6) mz = Math.sign(f.aiGoalZ - f.z);
   }
 
@@ -1488,6 +1557,8 @@ function updateAI(f, opp, dt) {
 function updateFighter(f, opp, dt) {
   f.animTime += dt;
   if (f.flashTimer > 0) f.flashTimer -= dt;
+  if (f.clinchAnim > 0) f.clinchAnim -= dt;
+  if (f.clinchShotCd > 0) f.clinchShotCd -= dt;
   if (f.invuln > 0) f.invuln -= dt;
   if (f.parryWindow > 0) f.parryWindow -= dt;
   if (f.counterBuff > 0) f.counterBuff -= dt;
@@ -1508,11 +1579,14 @@ function updateFighter(f, opp, dt) {
     if (f.afterimages[i].life <= 0) f.afterimages.splice(i, 1);
   }
 
-  // Stamina regeneration
+  // Stamina regeneration — the crowd favorite recovers ~13% faster; a
+  // fighter the crowd has turned on is rattled and recovers ~12% slower.
+  // (No regen at all while tied up in a clinch.)
+  const crowdF = crowdFactor(f);
   if (f.state === 'idle' || f.state === 'walk') {
-    f.stam = Math.min(f.maxStam, f.stam + (f.state === 'idle' ? 24 : 15) * dt);
+    f.stam = Math.min(f.maxStam, f.stam + (f.state === 'idle' ? 24 : 15) * crowdF * dt);
   } else if (f.state === 'guard') {
-    f.stam = Math.min(f.maxStam, f.stam + 4 * dt);
+    f.stam = Math.min(f.maxStam, f.stam + 4 * crowdF * dt);
   }
 
   // Auto-face opponent when neutral
@@ -1521,7 +1595,12 @@ function updateFighter(f, opp, dt) {
   }
 
   // State transitions
-  if (f.state === 'attack') {
+  if (f.state === 'clinch') {
+    // Tied up chest-to-chest: the clinch system (updateClinch) owns
+    // position and actions; here we just kill any drift velocity.
+    f.vx *= Math.pow(0.001, dt);
+    f.vz *= Math.pow(0.001, dt);
+  } else if (f.state === 'attack') {
     f.stateTimer -= dt;
     f.vx *= Math.pow(0.05, dt);
     f.vz *= Math.pow(0.05, dt);
@@ -1599,8 +1678,8 @@ function updateFighter(f, opp, dt) {
       f.vx = 0;
     }
   }
-  if (f.z < Z_MIN) { f.z = Z_MIN; f.vz = 0; }
-  if (f.z > Z_MAX) { f.z = Z_MAX; f.vz = 0; }
+  if (f.z < RING_Z_MIN) { f.z = RING_Z_MIN; f.vz = 0; }
+  if (f.z > RING_Z_MAX) { f.z = RING_Z_MAX; f.vz = 0; }
 }
 
 function separateFighters(a, b) {
@@ -1612,6 +1691,159 @@ function separateFighters(a, b) {
     const dir = dx >= 0 ? 1 : -1;
     a.x = Math.max(RING_LEFT, Math.min(RING_RIGHT, a.x - dir * push));
     b.x = Math.max(RING_LEFT, Math.min(RING_RIGHT, b.x + dir * push));
+  }
+}
+
+// ============================================================
+// CLINCH GAME — sustained chest-to-chest contact ties the boxers up.
+// Inside: mash punches for short body shots (small HP damage, big stamina
+// drain), push the stick away (or dash) to shove off with a counter window.
+// Stall ~1.6s (or 4.5s total) and the referee steps in and separates them.
+// ============================================================
+const CLINCH_RANGE_X = 24;
+const CLINCH_RANGE_Z = 14;
+const CLINCH_SNAP_X = 17;
+
+function enterClinch(a, b) {
+  const dir = b.x >= a.x ? 1 : -1;
+  game.clinch = {
+    timer: 0, stall: 0, breaking: 0,
+    dir,
+    midX: Math.max(RING_LEFT + 10, Math.min(RING_RIGHT - 10, (a.x + b.x) / 2)),
+    midZ: (a.z + b.z) / 2,
+    aiTimer: 0.55, p1Away: 0, p1Shots: 0, p2Shots: 0
+  };
+  game.clinchPressure = 0;
+  for (const f of [a, b]) {
+    f.state = 'clinch';
+    f.move = null;
+    f.vx = 0; f.vz = 0;
+    f.clinchShotCd = 0;
+  }
+  a.facing = dir;
+  b.facing = -dir;
+  a.x = game.clinch.midX - dir * (CLINCH_SNAP_X / 2);
+  b.x = game.clinch.midX + dir * (CLINCH_SNAP_X / 2);
+  a.z = game.clinch.midZ;
+  b.z = game.clinch.midZ;
+  spawnPopup(game.clinch.midX, game.clinch.midZ, 56, 'CLINCH!', '#54f0ff');
+  // Dull grapple thud
+  sfx.noise(0.09, 0.16, 90, 500);
+  sfx.tone(75, 0.12, 'sine', 0.24, 45);
+}
+
+function endClinch() {
+  game.clinch = null;
+  game.clinchPressure = 0;
+}
+
+function clinchInsideShot(att, def) {
+  att.clinchAnim = 0.16;
+  att.clinchShotCd = 0.17;
+  att.stam = Math.max(0, att.stam - 3);
+  def.hp = Math.max(0, def.hp - 3);
+  def.stam = Math.max(0, def.stam - 10);
+  def.flashTimer = 0.08;
+  att.sp = Math.min(100, att.sp + 3);
+  att.punchesLanded++;
+  if (game.clinch) {
+    game.clinch.stall = 0;
+    if (att.isPlayer) game.clinch.p1Shots++; else game.clinch.p2Shots++;
+  }
+  shiftCrowd(2, att.isPlayer);
+  sfx.sfxHit('body');
+  spawnHitParticles((att.x + def.x) / 2 + att.facing * 4, def.z, 26, 'light', att.facing);
+  spawnPopup(def.x, def.z, 48, 'BODY!', '#ffd54a');
+  if (def.hp <= 0) {
+    const dir = att.facing;
+    att.state = 'idle';
+    endClinch();
+    triggerKnockdown(def, att, dir);
+  }
+}
+
+function clinchShove(shover, other) {
+  const dir = other.x >= shover.x ? 1 : -1;
+  endClinch();
+  other.state = 'hit';
+  other.stateTimer = 0.22;
+  other.x = Math.max(RING_LEFT, Math.min(RING_RIGHT, other.x + dir * 26));
+  other.vx = dir * 150;
+  // Space-making bonus: the shover's next clean hit inside the window
+  // counts as a counter (counterBuff is already honored by resolveHit).
+  shover.counterBuff = 0.5;
+  shover.sp = Math.min(100, shover.sp + 5);
+  spawnPopup(shover.x, shover.z, 54, 'SHOVE!', '#54f0ff');
+  sfx.noise(0.08, 0.12, 300, 1400);
+  sfx.tone(140, 0.09, 'triangle', 0.12, 70);
+}
+
+function updateClinch(dt) {
+  const c = game.clinch;
+  const p1 = game.p1;
+  const p2 = game.p2;
+  if (!c) return;
+  c.timer += dt;
+  c.stall += dt;
+
+  // Glued chest-to-chest; grappling drains both men slowly
+  p1.x = c.midX - c.dir * (CLINCH_SNAP_X / 2);
+  p2.x = c.midX + c.dir * (CLINCH_SNAP_X / 2);
+  p1.z = c.midZ;
+  p2.z = c.midZ;
+  p1.stam = Math.max(0, p1.stam - 2.5 * dt);
+  p2.stam = Math.max(0, p2.stam - 2.5 * dt);
+
+  // Referee break: he steps in (driven from the fight loop), then separates
+  if (c.breaking > 0) {
+    c.breaking -= dt;
+    if (c.breaking <= 0) {
+      p1.x = Math.max(RING_LEFT, Math.min(RING_RIGHT, c.midX - c.dir * 29));
+      p2.x = Math.max(RING_LEFT, Math.min(RING_RIGHT, c.midX + c.dir * 29));
+      p1.z = c.midZ;
+      p2.z = c.midZ;
+      p1.state = 'idle';
+      p2.state = 'idle';
+      spawnPopup(c.midX, c.midZ, 56, 'BREAK!', '#ffffff');
+      sfx.sfxSelect();
+      endClinch();
+    }
+    return;
+  }
+  if (c.stall > 1.6 || c.timer > 4.5) {
+    c.breaking = 0.5;
+    return;
+  }
+
+  // --- Player: mash = inside shots; stick away (held) or dash = shove ---
+  const awayHeld = (p1.facing === 1 && isDown(BIND.left)) ||
+                   (p1.facing === -1 && isDown(BIND.right));
+  if (awayHeld) {
+    c.p1Away += dt;
+    if (c.p1Away > 0.22) { clinchShove(p1, p2); return; }
+  } else {
+    c.p1Away = 0;
+  }
+  if (wasPressed(BIND.dash)) { clinchShove(p1, p2); return; }
+  if ((wasPressed(BIND.jab) || wasPressed(BIND.heavy) ||
+       wasPressed(BIND.body) || wasPressed(BIND.upper)) &&
+      p1.clinchShotCd <= 0 && p1.stam > 2) {
+    clinchInsideShot(p1, p2);
+    if (!game.clinch) return; // inside shot scored a knockdown
+  }
+
+  // --- AI: works its own inside shots; shoves out when gassed or mauled ---
+  c.aiTimer -= dt;
+  if (c.aiTimer <= 0) {
+    const ai = p2.cfg.ai;
+    c.aiTimer = 0.38 + Math.random() * 0.4;
+    const wantShove = (p2.stam < 26 && Math.random() < 0.45) ||
+                      (c.p1Shots >= 4 && Math.random() < 0.4);
+    if (wantShove) { clinchShove(p2, p1); return; }
+    if (p2.stam > 2 && Math.random() < 0.35 + ai.aggro * 0.5) {
+      clinchInsideShot(p2, p1);
+      if (!game.clinch) return;
+    }
   }
 }
 
@@ -1759,17 +1991,58 @@ function update(dt) {
     if (game.roundTime <= 20 || p1.hp < 32 || p2.hp < 32) {
       sfx.bgmMode = 'urgent';
     }
-    updatePlayerInput(p1, p2, dt);
-    updateAI(p2, p1, dt);
-    updateFighter(p1, p2, dt);
-    updateFighter(p2, p1, dt);
-    separateFighters(p1, p2);
+    // Crowd momentum drifts back toward the venue's home bias in lulls,
+    // and a hot crowd keeps the building buzzing
+    const biasT = game.arena.crowdBias || 0;
+    game.crowdMomentum += (biasT - game.crowdMomentum) * Math.min(1, dt * 0.05);
+    if (Math.abs(game.crowdMomentum) > 30) {
+      crowdExcitement = Math.max(crowdExcitement, Math.abs(game.crowdMomentum) * 0.0032);
+    }
+    for (const f of [p1, p2]) {
+      const signed = f.isPlayer ? game.crowdMomentum : -game.crowdMomentum;
+      if (signed < -60 && !f.rattledShown) {
+        f.rattledShown = true;
+        spawnPopup(f.x, f.z, 58, 'RATTLED!', '#b8c4e0');
+      }
+      if (signed > -25) f.rattledShown = false;
+    }
 
-    // Referee tracks fighters from safe back-plane
+    if (game.clinch) {
+      updateClinch(dt);
+      updateFighter(p1, p2, dt);
+      updateFighter(p2, p1, dt);
+    } else {
+      updatePlayerInput(p1, p2, dt);
+      updateAI(p2, p1, dt);
+      updateFighter(p1, p2, dt);
+      updateFighter(p2, p1, dt);
+      separateFighters(p1, p2);
+
+      // Sustained chest-to-chest contact in neutral states ties them up
+      const neutral = s => s === 'idle' || s === 'walk' || s === 'guard';
+      if (Math.abs(p2.x - p1.x) <= CLINCH_RANGE_X &&
+          Math.abs(p2.z - p1.z) <= CLINCH_RANGE_Z &&
+          neutral(p1.state) && neutral(p2.state)) {
+        game.clinchPressure += dt;
+        if (game.clinchPressure > 0.25) enterClinch(p1, p2);
+      } else {
+        game.clinchPressure = 0;
+      }
+    }
+
+    // Referee tracks fighters from safe back-plane — during a clinch he
+    // hovers close, and steps right in when a break is coming
     const refTargetX = Math.max(RING_LEFT + 35, Math.min(RING_RIGHT - 35, (p1.x + p2.x) * 0.5));
-    game.ref.x += (refTargetX - game.ref.x) * Math.min(1, dt * 3.2);
-    game.ref.z += (14 - game.ref.z) * Math.min(1, dt * 3.0);
-    game.ref.state = 'watch';
+    game.ref.x += (refTargetX - game.ref.x) * Math.min(1, dt * (game.clinch ? 6.5 : 3.2));
+    const refTargetZ = game.clinch
+      ? Math.max(8, Math.min(p1.z, p2.z) - 12)
+      : 14;
+    game.ref.z += (refTargetZ - game.ref.z) * Math.min(1, dt * (game.clinch ? 6.5 : 3.0));
+    if (game.clinch && game.clinch.breaking > 0) {
+      game.ref.state = game.clinch.breaking < 0.18 ? 'wave' : 'watch';
+    } else {
+      game.ref.state = 'watch';
+    }
     game.ref.anim += dt;
 
     // Round clock expires
@@ -1992,10 +2265,10 @@ function drawArenaBackground(camX) {
 
 function drawRingBackAndMat(camX) {
   const a = game.arena;
-  const bl = project(RING_LEFT - 14, 0, 0, camX);
-  const br = project(RING_RIGHT + 14, 0, 0, camX);
-  const fl = project(RING_LEFT - 14, 100, 0, camX);
-  const fr = project(RING_RIGHT + 14, 100, 0, camX);
+  const bl = project(RING_LEFT - 14, RING_Z_MIN, 0, camX);
+  const br = project(RING_RIGHT + 14, RING_Z_MIN, 0, camX);
+  const fl = project(RING_LEFT - 14, RING_Z_MAX, 0, camX);
+  const fr = project(RING_RIGHT + 14, RING_Z_MAX, 0, camX);
 
   // Outer floor around apron
   pxRect(-100, MAT_Y_BACK - 4, W + 200, H - (MAT_Y_BACK - 4), '#0c0a16');
@@ -2036,15 +2309,15 @@ function drawRingBackAndMat(camX) {
   ctx.fill();
 
   // Subtle perspective canvas seams & depth bands (makes 2.5D depth unmistakable!)
-  for (let z = 20; z < 100; z += 20) {
+  for (let z = RING_Z_MIN + 12; z < RING_Z_MAX; z += 12) {
     const l = project(RING_LEFT - 12, z, 0, camX);
     const r = project(RING_RIGHT + 12, z, 0, camX);
     ctx.fillStyle = 'rgba(0,0,0,0.10)';
     ctx.fillRect(Math.round(l.sx), Math.round(l.groundY), Math.round(r.sx - l.sx), 1);
   }
   for (let wx = RING_LEFT + 60; wx < RING_RIGHT; wx += 88) {
-    const top = project(wx, 0, 0, camX);
-    const bot = project(wx, 100, 0, camX);
+    const top = project(wx, RING_Z_MIN, 0, camX);
+    const bot = project(wx, RING_Z_MAX, 0, camX);
     ctx.strokeStyle = 'rgba(255,255,255,0.06)';
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -2069,8 +2342,8 @@ function drawRingBackAndMat(camX) {
   ctx.restore();
 
   // Corner color triangles (Red left, Blue right)
-  const cbl = project(RING_LEFT - 14, 0, 0, camX);
-  const cfl = project(RING_LEFT - 14, 100, 0, camX);
+  const cbl = project(RING_LEFT - 14, RING_Z_MIN, 0, camX);
+  const cfl = project(RING_LEFT - 14, RING_Z_MAX, 0, camX);
   ctx.fillStyle = 'rgba(220,45,60,0.28)';
   ctx.beginPath();
   ctx.moveTo(cbl.sx, cbl.groundY);
@@ -2080,8 +2353,8 @@ function drawRingBackAndMat(camX) {
   ctx.closePath();
   ctx.fill();
 
-  const cbr = project(RING_RIGHT + 14, 0, 0, camX);
-  const cfr = project(RING_RIGHT + 14, 100, 0, camX);
+  const cbr = project(RING_RIGHT + 14, RING_Z_MIN, 0, camX);
+  const cfr = project(RING_RIGHT + 14, RING_Z_MAX, 0, camX);
   ctx.fillStyle = 'rgba(40,120,240,0.28)';
   ctx.beginPath();
   ctx.moveTo(cbr.sx, cbr.groundY);
@@ -2165,8 +2438,8 @@ function drawCornerPost(x, groundY, padColor, h, scale) {
 
 function drawRingForegroundRopes(camX) {
   const a = game.arena;
-  const fl = project(RING_LEFT - 14, 100, 0, camX);
-  const fr = project(RING_RIGHT + 14, 100, 0, camX);
+  const fl = project(RING_LEFT - 14, RING_Z_MAX, 0, camX);
+  const fr = project(RING_RIGHT + 14, RING_Z_MAX, 0, camX);
 
   // Front posts
   drawCornerPost(fl.sx, fl.groundY, '#d92b3a', 48, 1.1);
@@ -2337,6 +2610,20 @@ function drawFighter(f, camX) {
     lean = -1;
     frontHand = { x: 9 * Wmod, y: -39 * Hmod };
     backHand = { x: 5 * Wmod, y: -38 * Hmod };
+  } else if (f.state === 'clinch') {
+    // Chest-to-chest: leaned in, gloves low and busy at body height; an
+    // inside shot (clinchAnim) digs a short hook into the ribs
+    bob = 1.5;
+    lean = 5;
+    headX = 2;
+    headY = 1;
+    if (f.clinchAnim > 0) {
+      frontHand = { x: 17 * Wmod, y: -24 * Hmod };
+      backHand = { x: 3 * Wmod, y: -30 * Hmod };
+    } else {
+      frontHand = { x: 9 * Wmod, y: -27 * Hmod };
+      backHand = { x: 2 * Wmod, y: -25 * Hmod };
+    }
   } else if (f.state === 'parry') {
     lean = -4;
     frontHand = { x: 13, y: -43 * Hmod };
@@ -2712,6 +2999,21 @@ function drawHUD() {
   ctx.font = 'bold 7px monospace';
   ctx.fillStyle = '#b9b0db';
   ctx.fillText('RND ' + game.round + '/' + MAX_ROUNDS, W / 2, 29);
+
+  // Crowd momentum tug-of-war: green (player) vs orange (opponent), the
+  // fill pulls from center toward whoever the building is behind
+  const cm = game.crowdMomentum || 0;
+  const cwW = 84;
+  const cwX = W / 2 - cwW / 2;
+  const cwY = 41;
+  pxRect(cwX - 1, cwY - 1, cwW + 2, 6, 'rgba(10,8,20,0.75)');
+  pxRect(cwX, cwY, cwW, 4, '#241d3d');
+  pxRect(cwX, cwY, 2, 4, '#42e368');
+  pxRect(cwX + cwW - 2, cwY, 2, 4, '#ff9f2e');
+  const cwFill = Math.round((cwW / 2 - 2) * Math.min(1, Math.abs(cm) / 100));
+  if (cm > 1) pxRect(W / 2 - cwFill, cwY + 1, cwFill, 2, '#42e368');
+  else if (cm < -1) pxRect(W / 2 + 1, cwY + 1, cwFill, 2, '#ff9f2e');
+  pxRect(W / 2, cwY - 1, 1, 6, '#ffd54a');
 
   // Subtle 2.5D Ring Position Radar (shows horizontal scroll position in the wide ring!)
   const radW = 68;
