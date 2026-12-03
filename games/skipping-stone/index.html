@@ -1,0 +1,797 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>Skipping Stone — time the bounce</title>
+<style>
+  *{touch-action:none;-webkit-tap-highlight-color:transparent;}
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#2c2340;
+    -webkit-user-select:none;user-select:none;
+    font-family:ui-rounded,"Trebuchet MS",system-ui,sans-serif;}
+  #game{position:fixed;inset:0;width:100%;height:100%;display:block;}
+  .hud{position:fixed;z-index:1200;color:#fff;pointer-events:none;
+    text-shadow:0 2px 0 rgba(70,30,60,.45),0 0 12px rgba(120,50,80,.45);}
+  #hudTop{top:calc(8px + env(safe-area-inset-top));left:10px;right:10px;
+    display:flex;justify-content:space-between;align-items:flex-start;}
+  .chip{background:rgba(58,32,64,.5);border:2px solid rgba(255,220,170,.4);border-radius:14px;
+    padding:5px 11px;font-weight:800;font-size:19px;letter-spacing:.3px;backdrop-filter:blur(2px);min-width:52px;text-align:center;}
+  .chip small{display:block;font-size:9px;font-weight:700;opacity:.85;letter-spacing:1.4px;}
+  #comboChip{color:#ffd98a;opacity:0;transition:opacity .15s;}
+  #hint{position:fixed;z-index:1200;left:50%;transform:translateX(-50%);
+    bottom:calc(150px + env(safe-area-inset-bottom));width:92vw;text-align:center;
+    color:#fff;font-size:13.5px;font-weight:700;pointer-events:none;
+    text-shadow:0 1px 3px rgba(60,20,50,.7);opacity:.92;}
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div class="hud" id="hudTop">
+  <div class="chip"><small>SKIPS</small><span id="hudSkips">0</span></div>
+  <div class="chip" id="comboChip"><small>COMBO</small><span id="hudCombo">×0</span></div>
+  <div class="chip"><small>DISTANCE</small><span id="hudDist">0 m</span></div>
+</div>
+<div id="hint">tap anywhere (or A) the instant the stone kisses the water</div>
+
+<script type="module">
+import { TouchController } from './gptouch.js';
+
+// ---------- guards: no double-tap zoom / gestures ----------
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault(), { passive:false });
+document.addEventListener('touchmove', e => { if (e.cancelable) e.preventDefault(); }, { passive:false });
+document.addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------- canvas ----------
+const cv = document.getElementById('game');
+const ctx = cv.getContext('2d');
+let VW = 0, VH = 0, DPR = 1;
+function resize(){
+  DPR = Math.min(3, window.devicePixelRatio || 1);
+  VW = innerWidth; VH = innerHeight;
+  cv.width = Math.round(VW * DPR); cv.height = Math.round(VH * DPR);
+}
+addEventListener('resize', resize); resize();
+
+// ---------- utils ----------
+const clamp = (v,a,c) => v<a?a:(v>c?c:v);
+const lerp = (a,c,t) => a+(c-a)*t;
+function mulberry32(seed){ let t = seed>>>0; return function(){ t+=0x6D2B79F5; let r=Math.imul(t^t>>>15,1|t); r^=r+Math.imul(r^r>>>7,61|r); return ((r^r>>>14)>>>0)/4294967296; }; }
+
+// ---------- audio (in-file WebAudio) ----------
+let AC = null, ambGain = null;
+function audioInit(){
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    // gentle water ambience: looped filtered noise, very quiet
+    const len = AC.sampleRate * 2, buf = AC.createBuffer(1, len, AC.sampleRate);
+    const d = buf.getChannelData(0); let last = 0;
+    for (let i=0;i<len;i++){ const w = Math.random()*2-1; last = (last + 0.02*w)/1.02; d[i] = last*3.2; }
+    const src = AC.createBufferSource(); src.buffer = buf; src.loop = true;
+    const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 420;
+    ambGain = AC.createGain(); ambGain.gain.value = 0.05;
+    src.connect(f); f.connect(ambGain); ambGain.connect(AC.destination); src.start();
+  } catch(e) { AC = null; }
+}
+function plip(combo, quality){
+  if (!AC) return;
+  const t = AC.currentTime;
+  const steps = Math.min(combo, 24);
+  const base = quality === 3 ? 660 : quality === 2 ? 560 : quality === 1 ? 470 : 200;
+  const freq = base * Math.pow(1.045, steps);
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = 'sine'; o.frequency.setValueAtTime(freq, t);
+  o.frequency.exponentialRampToValueAtTime(freq*1.35, t + 0.07);
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(quality === 0 ? 0.12 : 0.22, t + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + (quality === 3 ? 0.22 : 0.16));
+  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + 0.26);
+  if (quality === 3) { // perfect sparkle: a quick second note
+    const o2 = AC.createOscillator(), g2 = AC.createGain();
+    o2.type = 'triangle'; o2.frequency.setValueAtTime(freq*2, t + 0.05);
+    g2.gain.setValueAtTime(0.0001, t + 0.05);
+    g2.gain.exponentialRampToValueAtTime(0.1, t + 0.065);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+    o2.connect(g2); g2.connect(AC.destination); o2.start(t + 0.05); o2.stop(t + 0.22);
+  }
+}
+function glug(){
+  if (!AC) return;
+  const t = AC.currentTime;
+  const o = AC.createOscillator(), g = AC.createGain();
+  o.type = 'sine';
+  o.frequency.setValueAtTime(320, t);
+  o.frequency.exponentialRampToValueAtTime(58, t + 0.55);
+  g.gain.setValueAtTime(0.22, t);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.6);
+  o.connect(g); g.connect(AC.destination); o.start(t); o.stop(t + 0.65);
+  for (let i=0;i<5;i++){ // bubbles
+    const bt = t + 0.1 + i*0.09, o2 = AC.createOscillator(), g2 = AC.createGain();
+    o2.type = 'sine'; o2.frequency.setValueAtTime(500 + Math.random()*500, bt);
+    o2.frequency.exponentialRampToValueAtTime(900 + Math.random()*400, bt + 0.05);
+    g2.gain.setValueAtTime(0.05, bt); g2.gain.exponentialRampToValueAtTime(0.0001, bt + 0.07);
+    o2.connect(g2); g2.connect(AC.destination); o2.start(bt); o2.stop(bt + 0.09);
+  }
+}
+function squawk(){
+  if (!AC) return;
+  const t = AC.currentTime;
+  for (let i=0;i<2;i++){
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.type = 'square';
+    o.frequency.setValueAtTime(880, t + i*0.13);
+    o.frequency.exponentialRampToValueAtTime(520, t + i*0.13 + 0.1);
+    g.gain.setValueAtTime(0.06, t + i*0.13);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + i*0.13 + 0.11);
+    o.connect(g); g.connect(AC.destination); o.start(t + i*0.13); o.stop(t + i*0.13 + 0.12);
+  }
+}
+function whoosh(){
+  if (!AC) return;
+  const t = AC.currentTime, len = AC.sampleRate * 0.25;
+  const buf = AC.createBuffer(1, len, AC.sampleRate), d = buf.getChannelData(0);
+  for (let i=0;i<len;i++) d[i] = (Math.random()*2-1) * (1 - i/len);
+  const src = AC.createBufferSource(); src.buffer = buf;
+  const f = AC.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 0.8;
+  const g = AC.createGain(); g.gain.value = 0.16;
+  src.connect(f); f.connect(g); g.connect(AC.destination); src.start(t);
+}
+
+// ---------- touch controls ----------
+// defs [{b},{a}]: gptouch lays defs[0] rightmost, so A ends up physically LEFT of B.
+const tc = new TouchController({
+  buttons: [ { id:'b', label:'B', size:62 }, { id:'a', label:'A', size:88 } ],
+  zIndex: 1100,
+});
+
+// ---------- game ----------
+const G = 20;                 // gravity m/s^2
+const SX = 46, SY = 150;      // screen px per metre (anisotropic: tall arcs, readable speed)
+const WIN = { perfect: 0.050, great: 0.110, ok: 0.190 };   // tap-error windows, seconds
+
+let state = 'title';          // title | fly | sink | end
+let stone = null;             // {x,y,vx,vy,rot,vr,flat,flatUsed}
+let camX = 0;
+let skips = 0, combo = 0, bestCombo = 0, perfects = 0, bestStreak = 0, streak = 0;
+let pendingQ = -1;            // judged tap quality for the upcoming contact: 3 perfect 2 great 1 ok, -1 none
+let pendingErr = 99;
+let sinkT = 0, endT = 0, runTime = 0;
+let flatFlash = 0;
+let best = { skips: 0, dist: 0, combo: 0 };
+try { const s = JSON.parse(localStorage.getItem('skipping-stone-best') || 'null'); if (s && s.skips >= 0) best = s; } catch(e) {}
+
+const particles = [];   // spray droplets {x,y,vx,vy,life,max,gold}
+const ripples = [];     // {x,r,max,alpha,gold}
+const popups = [];      // {x,y,text,life,color,size}
+const pads = [];        // lily pads {x,w, dip}
+const ducks = [];       // {x, fly:0|t, y, vy}
+let fish = null;        // {x, phase, t, y}
+let nextPad = 55, nextDuck = 38, nextFish = 130;
+const worldRng = mulberry32(987123);
+
+function resetWorld(){
+  pads.length = 0; ducks.length = 0; fish = null;
+  nextPad = 55; nextDuck = 38; nextFish = 130;
+}
+function genWorld(uptoX){
+  while (nextPad < uptoX) { pads.push({ x: nextPad, w: 1.7, dip: 0 }); nextPad += 24 + worldRng()*22; }
+  while (nextDuck < uptoX) { ducks.push({ x: nextDuck, fly: 0, y: 0, vy: 0 }); nextDuck += 34 + worldRng()*26; }
+  if (!fish && nextFish < uptoX) { fish = { x: nextFish, phase: 'wait', t: 0, y: 0 }; nextFish += 55 + worldRng()*35; }
+  // prune far-behind
+  while (pads.length && pads[0].x < camX - 30) pads.shift();
+  while (ducks.length && ducks[0].x < camX - 30) ducks.shift();
+}
+
+function throwStone(){
+  stone = { x: 0, y: 1.15, vx: 17.5, vy: 4.2, rot: 0, vr: 9, flat: false, flatUsed: false };
+  skips = 0; combo = 0; bestCombo = 0; perfects = 0; bestStreak = 0; streak = 0;
+  pendingQ = -1; pendingErr = 99; runTime = 0; flatFlash = 0;
+  particles.length = 0; ripples.length = 0; popups.length = 0;
+  resetWorld(); genWorld(140);
+  state = 'fly';
+  whoosh();
+  document.getElementById('hint').style.opacity = '0';
+}
+
+function predictContact(){
+  // seconds until the stone reaches y=0 on its current arc (Infinity if never)
+  if (!stone || stone.vy >= 3.2) return Infinity;
+  const y = stone.y, vy = stone.vy;
+  const disc = vy*vy + 2*G*y;
+  if (disc < 0) return Infinity;
+  const t = (vy + Math.sqrt(disc)) / G;
+  return t > 0 ? t : Infinity;
+}
+
+function judgeTap(){
+  if (state !== 'fly' || !stone) return;
+  const ttc = predictContact();
+  if (!isFinite(ttc)) return;
+  const err = ttc; // tapping now means the tap lands `ttc` before contact
+  let q = -1;
+  if (err <= WIN.perfect) q = 3;
+  else if (err <= WIN.great) q = 2;
+  else if (err <= WIN.ok) q = 1;
+  if (q > pendingQ || (q === pendingQ && err < pendingErr)) { pendingQ = q; pendingErr = err; }
+}
+
+function flatSpin(){
+  if (state !== 'fly' || !stone || stone.flatUsed) return;
+  stone.flatUsed = true; stone.flat = true;
+  stone.vy *= 0.45; stone.vx *= 1.05; stone.vr = 26;
+  flatFlash = 0.35;
+  popup(stone.x, stone.y + 0.7, 'FLAT SPIN', '#bfe8ff', 15);
+}
+
+function popup(x, y, text, color, size){
+  popups.push({ x, y, text, color, size: size || 17, life: 0.95 });
+}
+
+function spray(x, n, power, gold){
+  for (let i=0;i<n;i++){
+    const a = -Math.PI/2 + (Math.random()-0.5)*1.9;
+    const sp = (1.2 + Math.random()*2.6) * power;
+    particles.push({ x: x + (Math.random()-0.5)*0.3, y: 0.05,
+      vx: Math.cos(a)*sp + stone.vx*0.25, vy: -Math.sin(a)*sp,
+      life: 0, max: 0.35 + Math.random()*0.3, gold: !!gold });
+  }
+}
+function ripple(x, gold, big){
+  ripples.push({ x, r: 0.2, max: big ? 2.6 : 1.5, alpha: 0.75, gold: !!gold });
+}
+
+function padAt(x){
+  for (const p of pads) if (Math.abs(x - p.x) < p.w/2) return p;
+  return null;
+}
+function duckAt(x){
+  for (const d of ducks) if (!d.fly && Math.abs(x - d.x) < 0.62) return d;
+  return null;
+}
+
+function sink(){
+  state = 'sink'; sinkT = 0;
+  updateHUD();
+  glug();
+  ripple(stone.x, false, true);
+  spray(stone.x, 10, 0.7, false);
+}
+
+function contact(){
+  const s = stone;
+  const vyIn = -s.vy;                       // impact speed (positive)
+  const q = pendingQ; pendingQ = -1; pendingErr = 99;
+
+  // --- lily pad? ---
+  const pad = padAt(s.x);
+  if (pad) {
+    pad.dip = 1;
+    if (s.flat || vyIn <= 3.1) {
+      s.y = 0; s.vy = 2.1; s.vx *= 0.985; s.flat = false; s.flatUsed = false; s.vr = 9;
+      skips++; combo = Math.max(combo, 1); streak = 0;
+      popup(s.x, 0.9, 'LILY HOP', '#a8e6a1', 15);
+      plip(combo, 2); spray(s.x, 6, 0.5, false); ripple(s.x, false, false);
+      updateHUD(); return;
+    }
+    popup(s.x, 0.9, 'DEAD BOUNCE', '#ff9a8a', 16);
+    sink(); return;
+  }
+  // --- duck? ---
+  const duck = duckAt(s.x);
+  if (duck) {
+    duck.fly = 0.0001; duck.vy = 3.2;
+    squawk();
+    popup(s.x, 1.0, 'DUCK!', '#ffd98a', 17);
+    combo = 0; streak = 0;
+    s.y = 0; s.vy = 1.9; s.vx *= 0.6;
+    skips++;
+    plip(0, 0); spray(s.x, 12, 0.8, false); ripple(s.x, false, false);
+    if (s.vx < 3.4) { sink(); return; }
+    s.flat = false; s.flatUsed = false;
+    updateHUD(); return;
+  }
+
+  // --- open water ---
+  skips++;
+  let vxMul, vyMul, vyFloor;
+  if (q === 3)      { vxMul = 0.988; vyMul = 0.965; vyFloor = 2.30; }
+  else if (q === 2) { vxMul = 0.965; vyMul = 0.85;  vyFloor = 2.05; }
+  else if (q === 1) { vxMul = 0.93;  vyMul = 0.70;  vyFloor = 1.80; }
+  else              { vxMul = 0.78;  vyMul = 0.48;  vyFloor = 0; }
+  s.vx *= vxMul;
+  let vyOut = Math.max(vyIn * vyMul, vyFloor);
+  vyOut = Math.min(vyOut, 5.2);
+
+  if (q === 3) {
+    combo++; streak++; perfects++;
+    bestCombo = Math.max(bestCombo, combo); bestStreak = Math.max(bestStreak, streak);
+    popup(s.x, 1.15, combo >= 2 ? 'PERFECT ×' + combo : 'PERFECT!', '#ffd94d', combo >= 5 ? 22 : 18);
+    spray(s.x, 22, 1.25, true); ripple(s.x, true, true);
+    // speed lines
+    for (let i=0;i<5;i++) particles.push({ x: s.x - 0.4 - Math.random()*1.4, y: 0.25 + Math.random()*0.7,
+      vx: -6 - Math.random()*5, vy: 0, life: 0, max: 0.22, gold: true, line: true });
+  } else if (q === 2) {
+    combo = Math.max(1, Math.floor(combo * 0.6)); streak = 0;
+    popup(s.x, 1.05, 'GREAT', '#ffe9b0', 15);
+    spray(s.x, 14, 0.95, false); ripple(s.x, true, false);
+  } else if (q === 1) {
+    combo = 0; streak = 0;
+    popup(s.x, 0.95, 'OK', '#dfe8ff', 14);
+    spray(s.x, 9, 0.7, false); ripple(s.x, false, false);
+  } else {
+    combo = 0; streak = 0;
+    popup(s.x, 0.95, 'DUG IN', '#ff9a8a', 15);
+    spray(s.x, 7, 0.55, false); ripple(s.x, false, false);
+  }
+  plip(combo, q < 0 ? 0 : q);
+
+  if (vyOut < 1.5 || s.vx < 3.4) { sink(); return; }
+  s.y = 0; s.vy = vyOut;
+  s.flat = false; s.flatUsed = false; s.vr = 9;
+  updateHUD();
+}
+
+function updateHUD(){
+  document.getElementById('hudSkips').textContent = skips;
+  document.getElementById('hudDist').textContent = Math.max(0, Math.floor(stone ? stone.x : 0)) + ' m';
+  const cc = document.getElementById('comboChip');
+  document.getElementById('hudCombo').textContent = '×' + combo;
+  cc.style.opacity = combo >= 2 ? '1' : '0';
+}
+
+// ---------- input ----------
+let spacePrev = false, xPrev = false;
+const keys = {};
+addEventListener('keydown', e => {
+  if (e.code === 'Space') e.preventDefault();
+  keys[e.code] = true;
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+
+// tap anywhere (not on a gptouch button) = bounce tap / throw / restart
+addEventListener('pointerdown', e => {
+  audioInit();
+  if (e.target && e.target.dataset && e.target.dataset.gptouch) return;
+  handleTap();
+});
+function handleTap(){
+  if (state === 'title') throwStone();
+  else if (state === 'fly') judgeTap();
+  else if (state === 'end' && endT > 0.6) throwStone();
+}
+
+function pollInput(){
+  const ti = tc.getInput();
+  if (ti.aPressed) { audioInit(); if (state === 'fly') judgeTap(); else handleTap(); }
+  if (ti.bPressed) { audioInit(); flatSpin(); }
+  const sp = !!keys['Space'];
+  if (sp && !spacePrev) { audioInit(); if (state === 'fly') judgeTap(); else handleTap(); }
+  spacePrev = sp;
+  const xk = !!keys['KeyX'];
+  if (xk && !xPrev) flatSpin();
+  xPrev = xk;
+  // stick / arrow trim: up = lift, down = press
+  let trim = 0;
+  if (ti.y < -0.25) trim = -ti.y;
+  else if (ti.y > 0.25) trim = -ti.y;
+  if (keys['ArrowUp']) trim = 1;
+  if (keys['ArrowDown']) trim = -1;
+  return trim;
+}
+
+// ---------- update ----------
+function update(dt){
+  runTime += dt;
+  const trim = pollInput();
+
+  // particles / ripples / popups always animate
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i]; p.life += dt;
+    if (!p.line) { p.vy -= G * 0.55 * dt; p.x += p.vx * dt; p.y += p.vy * dt; if (p.y < 0) p.y = 0; }
+    else p.x += p.vx * dt;
+    if (p.life >= p.max) particles.splice(i, 1);
+  }
+  for (let i = ripples.length - 1; i >= 0; i--) {
+    const r = ripples[i]; r.r += dt * 1.9; r.alpha = 0.75 * Math.max(0, 1 - r.r / r.max);
+    if (r.r >= r.max) ripples.splice(i, 1);
+  }
+  for (let i = popups.length - 1; i >= 0; i--) {
+    const p = popups[i]; p.life -= dt; p.y += dt * 0.55;
+    if (p.life <= 0) popups.splice(i, 1);
+  }
+  for (const p of pads) if (p.dip > 0) p.dip = Math.max(0, p.dip - dt * 2.2);
+  for (const d of ducks) if (d.fly) { d.fly += dt; d.y += dt * 55; d.x += dt * 1.4; }
+  if (flatFlash > 0) flatFlash -= dt;
+
+  if (state === 'fly' && stone) {
+    genWorld(stone.x + 170);
+    // fish behaviour
+    if (fish) {
+      if (fish.phase === 'wait' && stone.x > fish.x - 26) fish.phase = 'warn';
+      else if (fish.phase === 'warn' && stone.x > fish.x - 5.5) { fish.phase = 'jump'; fish.t = 0; }
+      else if (fish.phase === 'jump') {
+        fish.t += dt;
+        const T = 0.72, tt = fish.t / T;
+        fish.y = tt >= 1 ? 0 : 4 * 1.7 * tt * (1 - tt);
+        if (tt >= 1) { fish.phase = 'gone'; ripple(fish.x, false, false); }
+        if (fish.y > 0.85 && Math.abs(stone.x - fish.x) < 0.85 && stone.y > 0.25 && stone.y < fish.y + 0.45) {
+          fish.phase = 'hit';
+          stone.vx *= 0.72; stone.vy = 2.1; combo = 0; streak = 0;
+          popup(stone.x, 1.3, 'FISH!', '#ffb27a', 18);
+          spray(stone.x, 16, 1.0, false); plip(0, 0);
+          if (stone.vx < 3.4) sink();
+        }
+      }
+      if (fish && (fish.phase === 'gone' || fish.phase === 'hit') && stone.x > fish.x + 6) fish = null;
+    }
+
+    // physics, substepped for clean contacts
+    const steps = Math.max(1, Math.ceil(dt / (1/120)));
+    const h = dt / steps;
+    for (let i = 0; i < steps && state === 'fly'; i++) {
+      stone.vy -= G * h;
+      if (trim) stone.vy = clamp(stone.vy + trim * 3.0 * h, -8.5, 6.5);
+      stone.x += stone.vx * h;
+      stone.y += stone.vy * h;
+      stone.rot += stone.vr * h;
+      if (stone.vr > 9) stone.vr = Math.max(9, stone.vr - 30 * h);
+      if (stone.y <= 0 && stone.vy < 0) { stone.y = 0; contact(); }
+    }
+    camX = lerp(camX, Math.max(0, stone.x - 0.5), 1 - Math.exp(-dt * 22));
+    const dInt = Math.floor(Math.max(0, stone.x));
+    if (dInt !== updateHUD._d) { updateHUD._d = dInt; updateHUD(); }
+  }
+  else if (state === 'sink' && stone) {
+    sinkT += dt;
+    stone.x += stone.vx * dt * Math.max(0, 1 - sinkT * 1.6);
+    stone.y = -0.85 * sinkT * sinkT;
+    stone.rot += dt * 2;
+    if (Math.random() < dt * 14) particles.push({ x: stone.x + (Math.random()-0.5)*0.4, y: stone.y + 0.1,
+      vx: 0, vy: 0.7 + Math.random()*0.5, life: 0, max: 0.5, gold: false, bubble: true });
+    if (sinkT >= 0.95) {
+      state = 'end'; endT = 0;
+      const dist = Math.floor(Math.max(0, stone.x));
+      if (skips >= best.skips) { best = { skips, dist, combo: bestCombo }; }
+      try { localStorage.setItem('skipping-stone-best', JSON.stringify(best)); } catch(e) {}
+    }
+  }
+  else if (state === 'end') endT += dt;
+  else if (state === 'title') camX = lerp(camX, 0, 1 - Math.exp(-dt * 3));
+}
+
+// ---------- render ----------
+function wX(x){ return (x - camX) * SX + VW * 0.36; }
+function waterYpx(){ return VH * 0.60; }
+function wY(y){ return waterYpx() - y * SY; }
+function hash(n){ const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); }
+
+const clouds = [];
+for (let i = 0; i < 6; i++) clouds.push({ fx: hash(i * 3.3), fy: 0.06 + hash(i * 7.1) * 0.26, s: 0.7 + hash(i * 5.7) * 1.1 });
+
+function draw(){
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const wy = waterYpx();
+  const t = runTime;
+
+  // sky
+  let g = ctx.createLinearGradient(0, 0, 0, wy);
+  g.addColorStop(0, '#3b3163'); g.addColorStop(0.45, '#8e4a72');
+  g.addColorStop(0.75, '#e2703a'); g.addColorStop(1, '#ffb347');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, VW, wy + 1);
+
+  // sun + glow
+  const sunX = VW * 0.68, sunY = wy - VH * 0.055, sunR = VH * 0.042;
+  const glow = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, sunR * 5.2);
+  glow.addColorStop(0, 'rgba(255,205,110,.55)'); glow.addColorStop(1, 'rgba(255,205,110,0)');
+  ctx.fillStyle = glow; ctx.fillRect(sunX - sunR * 5.2, sunY - sunR * 5.2, sunR * 10.4, sunR * 10.4);
+  g = ctx.createLinearGradient(0, sunY - sunR, 0, sunY + sunR);
+  g.addColorStop(0, '#fff3c4'); g.addColorStop(1, '#ffab3d');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(sunX, sunY, sunR, 0, Math.PI * 2); ctx.fill();
+
+  // clouds (slow parallax drift)
+  ctx.fillStyle = 'rgba(70,40,80,.36)';
+  for (const c of clouds) {
+    const cx = ((c.fx * (VW + 420) - (camX * 2.2 + t * 3) % (VW + 420)) + (VW + 420)) % (VW + 420) - 210;
+    const cy = c.fy * VH, s = c.s;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 62 * s, 13 * s, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx - 34 * s, cy + 4 * s, 38 * s, 10 * s, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx + 38 * s, cy + 3 * s, 42 * s, 11 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // far tree line (parallax 0.3)
+  ctx.fillStyle = 'rgba(58,38,74,.92)';
+  ctx.beginPath(); ctx.moveTo(0, wy);
+  for (let x = 0; x <= VW; x += 6) {
+    const w = camX * 0.3 + x * 0.018;
+    let hgt = 12 + 8 * Math.sin(w * 0.55) + 5 * Math.sin(w * 1.7 + 2) + 3 * Math.sin(w * 4.3 + 5);
+    if (hash(Math.floor(w * 5.1)) > 0.9) hgt += 8;   // pine spikes
+    ctx.lineTo(x, wy - Math.max(4, hgt));
+  }
+  ctx.lineTo(VW, wy); ctx.closePath(); ctx.fill();
+  // near shore strip (parallax 0.55)
+  ctx.fillStyle = 'rgba(43,30,58,.95)';
+  ctx.beginPath(); ctx.moveTo(0, wy);
+  for (let x = 0; x <= VW; x += 8) {
+    const w = camX * 0.55 + x * 0.03;
+    const hgt = 5 + 3.5 * Math.sin(w * 0.9 + 1) + 2 * Math.sin(w * 2.6);
+    ctx.lineTo(x, wy - Math.max(2, hgt));
+  }
+  ctx.lineTo(VW, wy); ctx.closePath(); ctx.fill();
+
+  // water
+  g = ctx.createLinearGradient(0, wy, 0, VH);
+  g.addColorStop(0, '#e88a52'); g.addColorStop(0.10, '#c05f63');
+  g.addColorStop(0.38, '#6e4470'); g.addColorStop(1, '#2c2a55');
+  ctx.fillStyle = g; ctx.fillRect(0, wy, VW, VH - wy);
+  // surface light line
+  ctx.fillStyle = 'rgba(255,205,130,.5)'; ctx.fillRect(0, wy, VW, 2);
+
+  // sun glitter path
+  for (let i = 0; i < 42; i++) {
+    const fy = i / 42, yy = wy + 5 + fy * (VH - wy) * 0.42;
+    const wob = Math.sin(t * 2.2 + i * 1.7) * (3 + fy * 9);
+    const gw = (10 + fy * 60) * (0.6 + 0.4 * Math.sin(t * 3 + i * 2.3));
+    ctx.fillStyle = 'rgba(255,190,100,' + (0.34 * (1 - fy) + 0.05) + ')';
+    ctx.fillRect(sunX - gw / 2 + wob, yy, gw, 2);
+  }
+  // drifting sparkle lines in the world
+  ctx.fillStyle = 'rgba(255,230,190,.20)';
+  const sp0 = Math.floor(camX / 3) * 3;
+  for (let wx = sp0; wx < camX + VW / SX + 6; wx += 3) {
+    const yy = wy + 10 + hash(wx * 1.31) * (VH - wy - 26);
+    const xx = wX(wx + Math.sin(t * 0.7 + wx) * 0.3);
+    if (xx > -30 && xx < VW + 30) ctx.fillRect(xx, yy, 13 + hash(wx) * 16, 1.6);
+  }
+
+  // dock (start)
+  if (camX < 16) {
+    const dx0 = wX(-13), dx1 = wX(1.3), dTop = wY(0.95);
+    ctx.fillStyle = '#5a3d2c';
+    for (let px = dx0; px < dx1; px += 34) ctx.fillRect(px, dTop + 6, 9, wy - dTop + 26);
+    ctx.fillStyle = '#7d5638'; ctx.fillRect(dx0 - 6, dTop, dx1 - dx0 + 12, 9);
+    ctx.fillStyle = '#96693f'; ctx.fillRect(dx0 - 6, dTop, dx1 - dx0 + 12, 3);
+    ctx.fillStyle = 'rgba(0,0,0,.18)';
+    for (let px = dx0 + 14; px < dx1; px += 30) ctx.fillRect(px, dTop, 2, 9);
+  }
+
+  // lily pads
+  for (const p of pads) {
+    const px = wX(p.x); if (px < -70 || px > VW + 70) continue;
+    const py = wy + 7 + p.dip * 5, rx = p.w * SX * 0.5, ry = 9;
+    g = ctx.createRadialGradient(px, py - 2, 2, px, py, rx);
+    g.addColorStop(0, '#5fae5f'); g.addColorStop(1, '#2f7a44');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.ellipse(px, py, rx, ry, 0, 0.35, Math.PI * 2 - 0.35); ctx.lineTo(px, py); ctx.closePath(); ctx.fill();
+    if (hash(p.x) > 0.55) { // flower
+      ctx.fillStyle = '#ff9ec7';
+      for (let k = 0; k < 5; k++) { const a = k / 5 * Math.PI * 2; ctx.beginPath(); ctx.ellipse(px + 12 + Math.cos(a) * 4, py - 4 + Math.sin(a) * 2.4, 3.6, 2.2, a, 0, Math.PI * 2); ctx.fill(); }
+      ctx.fillStyle = '#ffd94d'; ctx.beginPath(); ctx.arc(px + 12, py - 4, 2.2, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // ducks
+  for (const d of ducks) {
+    const px = wX(d.x); if (px < -60 || px > VW + 60) continue;
+    const py = wy - 3 - d.y;
+    ctx.save(); ctx.translate(px, py);
+    if (d.fly) { // wings up/down
+      const w = Math.sin(d.fly * 26) * 7;
+      ctx.strokeStyle = '#e8e2d4'; ctx.lineWidth = 3.4;
+      ctx.beginPath(); ctx.moveTo(-4, -6); ctx.lineTo(-13, -10 - w); ctx.moveTo(4, -6); ctx.lineTo(13, -10 + w); ctx.stroke();
+    }
+    ctx.fillStyle = '#f2ede0';
+    ctx.beginPath(); ctx.ellipse(0, 0, 13, 7.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(10, -7, 5.4, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#f5a623'; ctx.beginPath(); ctx.moveTo(14.5, -7); ctx.lineTo(21, -5.4); ctx.lineTo(14.5, -3.8); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#26221e'; ctx.beginPath(); ctx.arc(11.5, -8.2, 1.1, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  // fish
+  if (fish && fish.phase !== 'gone') {
+    const px = wX(fish.x);
+    if (px > -60 && px < VW + 60) {
+      if (fish.phase === 'warn') {
+        ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 2;
+        const rr = 8 + Math.sin(t * 9) * 2.4;
+        ctx.beginPath(); ctx.ellipse(px, wy + 5, rr + 8, (rr + 8) * 0.3, 0, 0, Math.PI * 2); ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(px, wy + 5, rr, rr * 0.3, 0, 0, Math.PI * 2); ctx.stroke();
+      } else if (fish.phase === 'jump' || fish.phase === 'hit') {
+        const fy = wY(Math.max(0, fish.y));
+        const dir = fish.t < 0.36 ? -0.6 : 0.6;
+        ctx.save(); ctx.translate(px, fy); ctx.rotate(dir); ctx.scale(1, 1);
+        ctx.fillStyle = '#ff8c42';
+        ctx.beginPath(); ctx.ellipse(0, 0, 11, 5.4, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(-17, -6); ctx.lineTo(-17, 6); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#ffd9a8'; ctx.beginPath(); ctx.ellipse(1, 1.8, 8, 3, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#26221e'; ctx.beginPath(); ctx.arc(6.5, -1.6, 1.3, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
+  // ripples
+  for (const r of ripples) {
+    const px = wX(r.x); if (px < -90 || px > VW + 90) continue;
+    ctx.strokeStyle = r.gold ? 'rgba(255,215,110,' + r.alpha + ')' : 'rgba(255,240,220,' + (r.alpha * 0.8) + ')';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.ellipse(px, wy + 4, r.r * SX * 0.45, r.r * SY * 0.085, 0, 0, Math.PI * 2); ctx.stroke();
+  }
+
+  // predicted-contact target ring (the timing cue)
+  if (state === 'fly' && stone) {
+    const ttc = predictContact();
+    if (isFinite(ttc) && ttc < 0.55) {
+      const cxp = wX(stone.x + stone.vx * ttc);
+      let col = 'rgba(255,255,255,.4)', lw = 2, rr = 15;
+      if (ttc <= WIN.perfect) { col = 'rgba(255,215,60,.98)'; lw = 3.4; rr = 15 + Math.sin(t * 30) * 2.4; }
+      else if (ttc <= WIN.great) { col = 'rgba(255,190,90,.85)'; lw = 3; }
+      else if (ttc <= WIN.ok) { col = 'rgba(255,235,200,.6)'; }
+      ctx.strokeStyle = col; ctx.lineWidth = lw;
+      ctx.beginPath(); ctx.ellipse(cxp, wy + 4, rr, rr * 0.32, 0, 0, Math.PI * 2); ctx.stroke();
+      if (ttc <= WIN.perfect) { ctx.beginPath(); ctx.ellipse(cxp, wy + 4, rr * 0.55, rr * 0.18, 0, 0, Math.PI * 2); ctx.stroke(); }
+    }
+  }
+
+  // spray particles
+  for (const p of particles) {
+    const px = wX(p.x), py = p.bubble ? wY(p.y) : wY(Math.max(0, p.y));
+    if (px < -20 || px > VW + 20) continue;
+    const f = 1 - p.life / p.max;
+    if (p.line) {
+      ctx.strokeStyle = 'rgba(255,225,150,' + (0.7 * f) + ')'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px + 26 * f + 8, py); ctx.stroke();
+    } else if (p.bubble) {
+      ctx.strokeStyle = 'rgba(210,240,255,' + (0.8 * f) + ')'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(px, py, 2.6, 0, Math.PI * 2); ctx.stroke();
+    } else {
+      ctx.fillStyle = p.gold ? 'rgba(255,220,130,' + (0.9 * f) + ')' : 'rgba(235,248,255,' + (0.85 * f) + ')';
+      ctx.beginPath(); ctx.arc(px, py, 2.1 * f + 0.6, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  // the stone
+  if (stone && state !== 'end') {
+    const px = wX(stone.x), py = wY(Math.max(stone.y, -0.85));
+    // shadow on the water
+    if (state === 'fly') {
+      const sf = clamp(1 - stone.y / 3.4, 0.15, 1);
+      ctx.fillStyle = 'rgba(30,16,40,' + (0.30 * sf) + ')';
+      ctx.beginPath(); ctx.ellipse(px, wy + 4, 13 * sf + 3, 3.4 * sf + 1, 0, 0, Math.PI * 2); ctx.fill();
+      // reflection shimmer
+      ctx.fillStyle = 'rgba(255,190,110,' + (0.16 * sf) + ')';
+      ctx.fillRect(px - 9 * sf, wy + 7, 18 * sf, 2);
+    }
+    ctx.save(); ctx.translate(px, py); ctx.rotate(clamp(Math.sin(stone.rot) * 0.4, -0.45, 0.45));
+    if (stone.flat) { ctx.strokeStyle = 'rgba(200,235,255,.6)'; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, 0, 15, 0.4, 2.4); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, 15, Math.PI + 0.4, Math.PI + 2.4); ctx.stroke(); }
+    g = ctx.createLinearGradient(0, -5, 0, 5);
+    g.addColorStop(0, '#79808f'); g.addColorStop(0.5, '#454b58'); g.addColorStop(1, '#2c3038');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.ellipse(0, 0, 11.5, 4.6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.5)';
+    ctx.beginPath(); ctx.ellipse(-2, -2.2, 5.5, 1.7, -0.15, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+  if (state === 'title') {
+    // resting stone on the dock
+    const px = wX(0.4), py = wY(1.06) + Math.sin(t * 1.6) * 1.2;
+    ctx.fillStyle = '#454b58';
+    ctx.beginPath(); ctx.ellipse(px, py, 11.5, 4.6, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.5)';
+    ctx.beginPath(); ctx.ellipse(px - 2, py - 2.2, 5.5, 1.7, -0.15, 0, Math.PI * 2); ctx.fill();
+  }
+
+  // popups
+  ctx.textAlign = 'center';
+  for (const p of popups) {
+    const px = wX(p.x); if (px < -80 || px > VW + 80) continue;
+    const a = clamp(p.life / 0.5, 0, 1);
+    ctx.font = '900 ' + p.size + 'px ui-rounded,"Trebuchet MS",system-ui,sans-serif';
+    ctx.globalAlpha = a;
+    ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(50,20,45,.65)';
+    const py = wY(p.y);
+    ctx.strokeText(p.text, px, py); ctx.fillStyle = p.color; ctx.fillText(p.text, px, py);
+    ctx.globalAlpha = 1;
+  }
+
+  if (flatFlash > 0) {
+    ctx.fillStyle = 'rgba(170,225,255,' + (flatFlash * 0.35) + ')';
+    ctx.fillRect(0, 0, VW, VH);
+  }
+
+  // title screen
+  if (state === 'title') {
+    ctx.textAlign = 'center';
+    ctx.fillStyle = 'rgba(30,14,38,.28)'; ctx.fillRect(0, 0, VW, VH);
+    ctx.font = '900 44px ui-rounded,"Trebuchet MS",system-ui,sans-serif';
+    ctx.lineWidth = 8; ctx.strokeStyle = 'rgba(60,22,52,.8)';
+    const ty = VH * 0.24;
+    ctx.strokeText('SKIPPING STONE', VW / 2, ty);
+    const tg = ctx.createLinearGradient(0, ty - 36, 0, ty + 6);
+    tg.addColorStop(0, '#fff3c4'); tg.addColorStop(1, '#ffb347');
+    ctx.fillStyle = tg; ctx.fillText('SKIPPING STONE', VW / 2, ty);
+    ctx.font = '700 16px ui-rounded,"Trebuchet MS",system-ui,sans-serif';
+    ctx.fillStyle = '#ffe9c9';
+    ctx.fillText('tap the instant the stone kisses the water', VW / 2, ty + 30);
+    ctx.fillText('perfect rhythm can chase 100 skips', VW / 2, ty + 52);
+    if (best.skips > 0) {
+      ctx.font = '800 15px ui-rounded,"Trebuchet MS",system-ui,sans-serif';
+      ctx.fillStyle = '#ffd94d';
+      ctx.fillText('BEST  ' + best.skips + ' skips · ' + best.dist + ' m', VW / 2, ty + 84);
+    }
+    ctx.font = '900 19px ui-rounded,"Trebuchet MS",system-ui,sans-serif';
+    ctx.fillStyle = 'rgba(255,255,255,' + (0.65 + 0.35 * Math.sin(t * 4)) + ')';
+    ctx.fillText('TAP TO THROW', VW / 2, VH * 0.78);
+    ctx.font = '700 12.5px ui-rounded,"Trebuchet MS",system-ui,sans-serif';
+    ctx.fillStyle = 'rgba(255,240,220,.85)';
+    ctx.fillText('A / tap = bounce · B = flat spin (lily pads!) · stick ↑↓ = trim', VW / 2, VH * 0.78 + 24);
+  }
+
+  // end card
+  if (state === 'end') {
+    ctx.fillStyle = 'rgba(24,12,34,.5)'; ctx.fillRect(0, 0, VW, VH);
+    const cw = Math.min(322, VW - 36), chh = 308, cx = (VW - cw) / 2, cy = (VH - chh) / 2;
+    ctx.fillStyle = 'rgba(43,26,54,.94)';
+    ctx.strokeStyle = 'rgba(255,205,130,.65)'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.roundRect(cx, cy, cw, chh, 20); ctx.fill(); ctx.stroke();
+    ctx.textAlign = 'center';
+    const dist = Math.floor(Math.max(0, stone ? stone.x : 0));
+    ctx.font = '900 25px ui-rounded,"Trebuchet MS",system-ui,sans-serif';
+    ctx.fillStyle = '#ffb347';
+    ctx.fillText(skips >= 100 ? 'LEGENDARY!' : skips >= 50 ? 'WHAT A RUN!' : skips >= 25 ? 'IT SANK' : 'PLUNK.', VW / 2, cy + 44);
+    ctx.font = '900 64px ui-rounded,"Trebuchet MS",system-ui,sans-serif';
+    ctx.fillStyle = '#fff3c4';
+    ctx.fillText(skips, VW / 2, cy + 112);
+    ctx.font = '800 12px ui-rounded,"Trebuchet MS",system-ui,sans-serif';
+    ctx.fillStyle = 'rgba(255,233,201,.8)';
+    ctx.fillText('S K I P S', VW / 2, cy + 132);
+    ctx.font = '800 17px ui-rounded,"Trebuchet MS",system-ui,sans-serif';
+    ctx.fillStyle = '#ffe9c9';
+    ctx.fillText('distance  ' + dist + ' m', VW / 2, cy + 168);
+    ctx.fillText('best combo  ×' + bestCombo, VW / 2, cy + 196);
+    ctx.fillText('perfect streak  ' + bestStreak, VW / 2, cy + 224);
+    ctx.font = '800 14px ui-rounded,"Trebuchet MS",system-ui,sans-serif';
+    ctx.fillStyle = skips >= best.skips && skips > 0 ? '#ffd94d' : 'rgba(255,233,201,.75)';
+    ctx.fillText(skips >= best.skips && skips > 0 ? '★ NEW BEST ★' : 'best  ' + best.skips + ' skips · ' + best.dist + ' m', VW / 2, cy + 254);
+    if (endT > 0.6) {
+      ctx.font = '900 16px ui-rounded,"Trebuchet MS",system-ui,sans-serif';
+      ctx.fillStyle = 'rgba(255,255,255,' + (0.6 + 0.4 * Math.sin(t * 4)) + ')';
+      ctx.fillText('TAP TO THROW AGAIN', VW / 2, cy + 286);
+    }
+  }
+}
+
+// ---------- main loop ----------
+let lastNow = performance.now();
+function frame(now){
+  let dt = (now - lastNow) / 1000; lastNow = now;
+  dt = Math.min(dt, 0.033);
+  if (dt > 0) { update(dt); draw(); }
+  requestAnimationFrame(frame);
+}
+updateHUD();
+requestAnimationFrame(frame);
+
+// QA / debug handle
+window.__skip = {
+  get state(){ return state; },
+  get skips(){ return skips; },
+  get combo(){ return combo; },
+  get stone(){ return stone ? { x: stone.x, y: stone.y, vx: stone.vx, vy: stone.vy, flat: stone.flat } : null; },
+  get ttc(){ return predictContact(); },
+  get pending(){ return pendingQ; },
+  get flat(){ return stone ? stone.flat : false; },
+  get flatUsed(){ return stone ? stone.flatUsed : true; },
+  get padXs(){ return pads.map(p => p.x); },
+  get contactX(){ const t = predictContact(); return isFinite(t) && stone ? stone.x + stone.vx * t : -1; },
+  get best(){ return best; },
+};
+</script>
+</body>
+</html>
