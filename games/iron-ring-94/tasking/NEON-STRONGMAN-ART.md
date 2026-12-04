@@ -51,3 +51,41 @@ clearly-labeled extra.
 In this file: the palette row, the pose list delivered, file names in
 `assets/new-roster/`, and anything Opus needs to know about anchors
 (especially the overhead-hold anchor point).
+
+---
+
+## DONE — 2026-12-03
+
+### Files Delivered (in `games/iron-ring-94/assets/new-roster/`)
+1. `games/iron-ring-94/assets/new-roster/strongman-design.png` (2224×928, 8× crisp 16-bit side profile) — 4-panel sheet: Idle Stance, **THE PRESS** Overhead Hold (with glowing anchor crosshair), Flex Taunt (double biceps + meter sparks), and Win Pose (raised championship belt) + exact 22×22 HUD/select portrait + full hex palette swatches.
+2. `games/iron-ring-94/assets/new-roster/strongman-spec.md` — 1:1 `OPPONENTS` config row, `outfit: 'strongman'` + `hairStyle: 'bald_handlebar'` draw notes, `drawPortrait` code snippet, and all 5 pose/frame sets.
+3. `games/iron-ring-94/assets/new-roster/arena-carnival-sheet.png` (1280×752, 8× crisp 16-bit extra) + `arena-carnival-spec.md` — Optional 5th stage **MIDNIGHT BIG-TOP (`carnival`)** with striped tent walls, draped string lights, and center "TEST YOUR STRENGTH" high-striker bell tower (`ARENAS.carnival` block ready to paste; falls back cleanly to `harbor` if unused).
+
+### Palette Row (Paste-Ready for `OPPONENTS`)
+```js
+id: 'strongman', name: 'OTTO BRANDT', nick: '"THE LIFTER"', weight: '318 LBS', record: '54-1 (47 KO)',
+venue: 'MIDNIGHT BIG-TOP', arena: 'carnival', height: 1.04, build: 1.38,
+outfit: 'strongman', hairStyle: 'bald_handlebar', headband: null, prop: null,
+skin: ['#f4c4a4', '#d49772', '#996040'], hair: '#241b17',
+trunks: ['#b81d2e', '#730f1b', '#f2e8cf'],   // deep red + dark shade + cream horizontal singlet stripes
+gloves: ['#f4c4a4', '#996040', '#f2e8cf'],   // bare massive fists + cream wrist wraps
+boots:  ['#4a2d1b', '#d9b98c'],              // old-style brown leather lace-up boots + tan laces
+// Belt constants: leather '#2b1c14', round brass buckle '#f5c542' (hi '#fff2a6')
+```
+
+### Pose List Delivered (Sheet + Spec)
+1. **Idle + Heavy Walk Cycle:** Barrel chest (`torW = 16 * Wmod`), high traps, slow deliberate stomping gait, extra-wide ground shadow (`17 * s * build`).
+2. **Melee Kit:** Clubbin' Chop (`jab`), Forearm Smash (`cross`), Barbell Swing (`hook`), Belly Ram (`body`), Heavy Uppercut Lift (`uppercut`).
+3. **THE PRESS (Signature):** `press_grab` → `press_lift` → `press_hold` (arms locked straight vertical, Panel 2) → `press_slam` / **WORLD'S STRONGEST** super.
+4. **Flex Taunt (`flex`):** Double-biceps chest-out pose with pulsing `#ffd54a` meter-charge sparks (Panel 3, zero guard).
+5. **Hurt, Dizzy (orbiting `#ffe44d` stars), Knocked Down, Get-Up, and Win Pose** (one-arm flex with championship belt hoisted high, Panel 4) + **22×22 Select/HUD Portrait**.
+
+### Overhead-Hold Anchor Point for Opus
+- Relative to Otto's foot origin `(otto.x, otto.y = 0)`:
+  - **`anchorX = +2 * otto.facing`** (world X offset)
+  - **`anchorY = -62 * otto.cfg.height`** (screen Y offset `p.sy - 62 * Hmod * s`, or world altitude `y = +62 * Hmod`)
+  - **`oppRotation = -Math.PI / 2 * otto.facing`** (opponent rendered horizontal across Otto's two locked overhead fists at `backHand = (-5, -59*H)` and `frontHand = (+9, -59*H)`, oscillating `±2px` vertically while mashing to escape).
+
+### Verification
+- Generated both PNGs deterministically with Pillow at 8× nearest-neighbor scale matching `drawFighter()`/`drawPortrait()` in `index.html`, visually inspected both images (`strongman-design.png` 2224×928, `arena-carnival-sheet.png` 1280×752), adjusted Panel 4 portrait spacing and re-verified, and pushed byte-exact via native `git push origin main` without modifying `index.html`.
+
