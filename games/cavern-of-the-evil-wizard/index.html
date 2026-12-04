@@ -200,18 +200,45 @@ const AI_SCENES = {
   frozen: ['ice cavern, evil ice wizard on a tall ice pillar laughing, an adventurer in a magenta suit frozen inside a giant block of ice, jagged ice peaks', 1990]
 };
 const aiImg = document.getElementById('aiImg'), aiBadge = document.getElementById('aiBadge');
+// The free tier serves its "Free limit reached" card AS an image (HTTP 200),
+// so a loaded image is not proof of a real painting. Two guards, per owner:
+// (1) a client-side 45 s cooldown per channel — during it, the game keeps the
+// last good AI image (or the built-in canvas scene) and just states the wait;
+// (2) a pixel check that rejects the cream-coloured limit card if it ever
+// slips through anyway.
+const AI_WAIT_MS = 45000;
+let lastImgAt = 0, lastTxtAt = 0;
+function aiWaitLine() { print('(Wait 45 seconds for the next AI statement.)', 'sys'); }
+function looksLikeLimitCard(img) {
+  try {
+    const c = document.createElement('canvas'); c.width = 64; c.height = 48;
+    const g = c.getContext('2d'); g.drawImage(img, 0, 0, 64, 48);
+    const d = g.getImageData(0, 0, 64, 10).data; // top band: the card's cream header
+    let cream = 0, n = 0;
+    for (let i = 0; i < d.length; i += 16) { const r = d[i], gg = d[i+1], b = d[i+2];
+      if (r > 220 && gg > 195 && b > 160 && r >= gg && gg >= b) cream++; n++; }
+    return n > 0 && cream / n > 0.5;
+  } catch (e) { return false; } // CORS-tainted etc: the cooldown guard still applies
+}
 function setAiScene(kind) {
+  if (Date.now() - lastImgAt < AI_WAIT_MS) { aiWaitLine(); return; }
+  lastImgAt = Date.now();
   const [scene, seed] = AI_SCENES[kind];
   const url = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(AI_STYLE + scene) +
               '?width=640&height=480&seed=' + seed + '&nologo=true';
-  const probe = new Image();
-  probe.onload = () => { aiImg.src = url; aiImg.style.display = 'block'; aiBadge.style.display = 'block'; };
-  probe.onerror = () => { aiImg.style.display = 'none'; aiBadge.style.display = 'none'; };
+  const probe = new Image(); probe.crossOrigin = 'anonymous';
+  probe.onload = () => {
+    if (looksLikeLimitCard(probe)) { aiWaitLine(); return; } // keep last good image / canvas
+    aiImg.src = url; aiImg.style.display = 'block'; aiBadge.style.display = 'block';
+  };
+  probe.onerror = () => { /* keep last good image / canvas */ };
   probe.src = url;
 }
 let aiBusy = false;
 async function askAI(cmdText, fallback) {
   if (aiBusy) { print(fallback); return; }
+  if (Date.now() - lastTxtAt < AI_WAIT_MS) { print(fallback); aiWaitLine(); return; }
+  lastTxtAt = Date.now();
   aiBusy = true;
   const prompt = 'You are the parser of a 1988 text adventure game, "Cavern of the Evil Wizard". ' +
     'The player stands in an ice cavern facing an evil ice wizard on a pillar. Carcasses of slain ice dwarves lie around. ' +
@@ -223,8 +250,8 @@ async function askAI(cmdText, fallback) {
     const r = await fetch('https://text.pollinations.ai/' + encodeURIComponent(prompt), { signal: ctl.signal });
     clearTimeout(to);
     const t = (await r.text()).trim();
-    if (t && !t.startsWith('Free limit') && t.length < 600) print(t);
-    else print(fallback);
+    if (t && !/free limit/i.test(t) && t.length < 600) print(t);
+    else { print(fallback); aiWaitLine(); }
   } catch (e) { print(fallback); }
   aiBusy = false;
 }
