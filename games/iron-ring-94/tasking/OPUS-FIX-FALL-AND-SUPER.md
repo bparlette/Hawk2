@@ -216,3 +216,8 @@ looks wrong and she wants it out.
 - 0 console errors on both probes.
 
 **Follow-up tweak (next commit):** the limp lying pose had the gloves flung past the head, which added about 4 px of length. They now rest loose at head height. Measured down length: Rico 50–52 px vs 48–49 standing.
+
+**Live check of the tweak (served page, commit 1100398), 2026-12-04:**
+- Rico measured 51 px standing, 50 px mid-fall and 49 px down: the same length lying down as standing.
+- Blood droplet radii were 1.8–2.4.
+- 0 console errors.
