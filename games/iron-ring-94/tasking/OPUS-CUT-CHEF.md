@@ -83,3 +83,9 @@ He is cut. The roster goes from 16 to **15 fighters**.
 - **Not tested on a real phone.**
 
 **Live check:** see the next Iron Ring commit. Each brief's live-page result is recorded in the following commit, since the page can only be checked after pushing.
+
+**Live check** (after `aa9c869` deployed):
+- **Served file:** `grep -ciE "gaston|henri|dubois|flambe"` returns 0, and the ladder line reads `'rico', 'chuckles', 'bruno', …`.
+- **Live run** in headless Chromium at 390×844: the circuit reported 15 bouts. The test script won bouts 1–9 one after another with real keys and stopped at bout 10 (Kenji) when its loop limit ran out. On the slower live page, its shortcut to the final bout didn't trigger.
+- **Gordie:** a real-key bout against him on the live page.
+- **Errors:** 0 page or console errors.

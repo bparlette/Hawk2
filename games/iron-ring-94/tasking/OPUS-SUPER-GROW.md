@@ -48,3 +48,34 @@ block (search for that comment) that draws the yellow `strokeRect` when
   the super is used.
 - DONE entry in this file: what you changed, measurements, screenshot
   locations, live-check result, and anything not tested on a real phone.
+
+## DONE — 2026-12-04
+
+**Changed in `index.html`:**
+- **Box removed:** the `// ---- Super Ready Aura ----` block, the flashing yellow `strokeRect`, is gone. There is no glow and no other marker.
+- **`f.grow` (0..1) on every fighter:**
+  - Eased in `updateFighter`: toward 1 while `f.sp >= 100`, back toward 0 otherwise, at a rate of 4/s, so about 0.25 s each way.
+  - It's a linear ramp drawn through a smoothstep, so the size never pops.
+- **Draw scale only:** `drawFighter` scales the body by `1 + 0.25·smoothstep(grow)`.
+  - The scale is applied at the existing transform origin, `project(...).sy`, which sits at the feet. He grows up from the canvas and doesn't sink into it.
+  - The ground shadow is drawn before that transform and is unchanged.
+- **Applies to both fighters** in every mode, since it lives in `updateFighter` / `drawFighter`.
+- **Untouched:** hitboxes, ranges, speed and damage. Hit tests use world-unit `rangeX` / `rangeZ` (`resolveHit` line ~1599 and the active-frame check) and never read `grow`. Draw scale and hitboxes shared no constant, so nothing needed separating. The HUD super bar is unchanged.
+- **Test hook:** `window.__IR` now also exposes `drawFighter`, `startMove` and `project`.
+
+**Measurements** (headless Chromium, 390×844; `__IR.game.p1.sp = 100` used to fill the meter):
+
+| | Meter < 100 | Meter full | Ratio |
+|---|---|---|---|
+| Drawn body height, foot anchor → top of head, mean of 24 idle frames | 54.2 px (54–55) | 68.5 px (67–70) | **1.26×** (target 1.25×; pixel rounding plus idle bob) |
+| Jab hit/miss by distance; opponent held in place, 3 tries each | 36 hit, 40 miss | 36 hit, 40 miss | identical |
+
+- **Foot position:** identical in both, at y = 396.0.
+- **Ease in:** reached full size 245 ms after the meter filled.
+- **Shrink:** after the super is thrown, `sp` drops to 0 and `grow` reaches 0 in about 0.4–0.6 s. That includes the super's own startup, during which the meter is still being spent.
+
+**Screenshots:** `tasking/verify/super-grow-390x844.png` shows real play against Rico with real keys: normal, then grown at full meter, then shrunk back after the super (L key).
+
+**Errors:** 0 console errors in the title → bout run, the super throw and the measurement runs. **Not tested on a real phone.**
+
+**Live check:** recorded in the next Iron Ring commit.

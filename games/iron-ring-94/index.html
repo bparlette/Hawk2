@@ -1193,6 +1193,7 @@ function createFighter(cfg, isPlayer) {
     armed: !isPlayer && !!cfg.weapon,
     glovesOff: false,
     pieTimer: 0,
+    grow: 0, // 0..1 eased super-ready growth (visual only — drawn at 1 + 0.25*grow)
     turnT: 0,
     beepT: 0,
     aiSpecialCd: 3 + Math.random() * 2,
@@ -2302,6 +2303,9 @@ function updateFighter(f, opp, dt) {
   if (f.parryWindow > 0) f.parryWindow -= dt;
   if (f.counterBuff > 0) f.counterBuff -= dt;
   if (f.pieTimer > 0) f.pieTimer -= dt;
+  // Super-ready growth: ease toward 1 while the meter is full, back to 0 when spent (~0.25 s each way)
+  const growTo = f.sp >= 100 ? 1 : 0;
+  if (f.grow !== growTo) f.grow = growTo > f.grow ? Math.min(1, f.grow + dt * 4) : Math.max(0, f.grow - dt * 4);
 
   // Smooth trailing HP bar
   if (f.displayHp > f.hp) {
@@ -4045,7 +4049,9 @@ function drawFighter(f, camX) {
 
   ctx.save();
   ctx.translate(Math.round(p.sx), Math.round(p.sy));
-  ctx.scale(f.facing * s, s);
+  // Super ready: the fighter himself grows up to 25%, anchored at the feet (draw only; hitboxes untouched)
+  const gs = s * (1 + 0.25 * (f.grow * f.grow * (3 - 2 * f.grow)));
+  ctx.scale(f.facing * gs, gs);
   LIGHT_FLIP = f.facing < 0;
   // Squash on impact (springier for the clown)
   if (f.state === 'hit' && f.flashTimer > 0) {
@@ -4420,13 +4426,6 @@ function drawFighter(f, camX) {
       pxRect(sx - 1, sy - 1, 3, 3, '#ffe44d');
       pxRect(sx, sy, 1, 1, '#ffffff');
     }
-  }
-
-  // ---- Super Ready Aura ----
-  if (f.sp >= 100 && Math.floor(t * 12) % 2 === 0) {
-    ctx.strokeStyle = 'rgba(255, 218, 68, 0.55)';
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(-12, -52 * Hmod, 24, 52 * Hmod);
   }
 
   ctx.restore();
@@ -5136,7 +5135,7 @@ function loop(now) {
 }
 
 // Test / probe hook (read-only use by tools; harmless in play)
-window.__IR = { game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
+window.__IR = { drawFighter, startMove, project, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
 
 // Auto-focus canvas on load
 canvas.focus();
