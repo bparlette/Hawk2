@@ -60,3 +60,8 @@ generation and how you covered it, and any line you had to re-word
 - LINE FLAG 1: do NOT record Neon's "LOOK AT HIM SWELL UP!" super line — the grow effect was removed by owner order; the super signal is now a subtle gold glow + 1-second twinkle. Record the replacement super_charged line from the book's alternates, or a glow-appropriate line in the same voice.
 - LINE FLAG 2: do NOT record the rope-crawl knockdown line — the crawl was removed from the game entirely (owner order). The wobble / tunnel-vision / loom lines still stand.
 - Everything else in the book stands: two-man booth, ref calls (BREAK! / BOX! / STOP THE FIGHT!), chants, grunts for the current 16-fighter roster (chef is CUT, strongman Otto Brandt is IN).
+
+## OWNER DIRECTION (Dec 3, late — supersedes the book's booth tone)
+- Commentary is switched OFF in game code (COMMENTARY_OFF) until the re-cut lands: the landed booth lines are too repetitive, too soft, too corny.
+- ALL booth lines (pbp + colorA + colorB), including the 33 already recorded, get REWRITTEN and RE-RECORDED: aggressive, mean, adult-rated — insults, menace, money, blood; no corny hype-man softness. More variety per event (repetition was half the complaint): at least 3 variants for the high-frequency events (heavy_hit, knockdown, start).
+- Ref, crowd, corner and grunt lines keep the book's tone — this direction is booth-only.
