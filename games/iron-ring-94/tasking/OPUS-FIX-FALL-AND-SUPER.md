@@ -53,6 +53,32 @@ box. Owner's final word: no growth at all.
   is now wrong — flag it in the DONE entry so the line gets re-cut by
   the sound lane; do not edit the line book yourself.
 
+## Fix 3 — lens blood: kill the giant blob, keep the dripping drops
+
+Owner, same play session:
+
+> "There is also some giant blob that covers the screen I don't like.
+> I like the blood drop that follows though."
+
+The lens-blood splats (`splatBlood` / the BLOOD pool draw in
+`drawScreenFX`) render as one big blobby mass per splat — the two large
+overlapping rects at r up to 8 (FILL_VIEW) plus satellite flecks read as
+a giant blob smeared on the screen, and a knockdown fires 5 at once.
+
+- **Remove the blob:** no large central mass. A splat becomes a few
+  SMALL droplets only (r ≈ 1–2.5, never the current 3–8), scattered,
+  mostly edges/corners as now. If a droplet grouping reads as a blob at
+  phone size, it's still too big.
+- **Keep and feature the drip:** the drip streak that runs down from a
+  droplet (`b.drip`) is the part she LIKES — keep it exactly, maybe let
+  slightly more droplets earn a drip. The trail is the effect; the
+  droplet is just its source.
+- **Fewer at once:** knockdown burst drops from 5 splats to ~2–3 small
+  ones; heavy-hit/super amounts scale down to match. The 4-second fade
+  stays.
+- Nothing else about the FX pass changes (hurt vision, double vision,
+  flashbulbs, etc. untouched).
+
 ## Verify (push then verify, per house rule)
 
 - Push to `main` first, then check the SERVED page.
@@ -61,7 +87,10 @@ box. Owner's final word: no growth at all.
      constant body proportions;
   b. the strongman slam knockdown, same check;
   c. meter-full frame showing the subtle glow, and the twinkle frame
-     right at the fill.
+     right at the fill;
+  d. a knockdown blood frame: small droplets + at least one visible drip
+     trail, and NO blob — compare against a pre-fix frame if you can
+     capture one.
 - Report a measurement for (a): fighter height in px standing vs
   mid-fall (should match, rotation aside).
 - Zero console errors through a full bout incl. a KO.
