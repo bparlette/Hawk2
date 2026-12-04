@@ -27,7 +27,6 @@ REF = Orus · CORNER = Achird · CROWD = Umbriel (layered fx) · GRUNT = per-fig
 | Line | Source | Event in lines.py | Notes |
 |---|---|---|---|
 | "YOU GOT KNOCKED THE FUCK OUT!" | *Friday* (Smokey over Deebo) | `knockdown` | The signature Friday line; Color A's delivery sells it. |
-| "YOU WIN SOME, YOU LOSE SOME — BUT YOU LIVE TO FIGHT ANOTHER DAY!" | *Friday* | `decision` | Post-fight wisdom, Color A style. |
 | "BYE, FELICIA!" | *Friday* (Craig) | `walkoff` | Dismissal line as the loser is led out. |
 
 ## COLOR B (Enceladus — the menace)
@@ -35,7 +34,6 @@ REF = Orus · CORNER = Achird · CROWD = Umbriel (layered fx) · GRUNT = per-fig
 | Line | Source | Event in lines.py | Notes |
 |---|---|---|---|
 | "EVERYONE HAS A PLAN — UNTIL THEY GET PUNCHED IN THE MOUTH." | Mike Tyson | `big_hit` | Quiet-truth delivery; pure Color B. |
-| "THE WORLD AIN'T ALL SUNSHINE AND RAINBOWS." | *Rocky Balboa* | `start` | Filed verbatim as a pre-fight truth. |
 | "IF HE DIES... HE DIES." | Ivan Drago, *Rocky IV* | `knockdown` | The coldest line in boxing movies; Color B menace spot. |
 | "REST. IN. PEACE." | The Undertaker (WWE) | `ko` | **RARE** post-KO roll — keep it scarce. |
 
@@ -71,7 +69,6 @@ REF = Orus · CORNER = Achird · CROWD = Umbriel (layered fx) · GRUNT = per-fig
 | Line | Source | Fighter / event in lines.py | Notes |
 |---|---|---|---|
 | "YO, ADRIAN!" | *Rocky* | danny · `callout` | Victory callout wink for the roster's Rocky. Rename the name if the owner prefers an in-world girl. |
-| "YOU NEVER GOT ME DOWN. YOU NEVER GOT ME DOWN." | *Raging Bull* (LaMotta) | bruno · `defiance` | Adapted: "Ray" dropped — there is no Ray in this roster. Bruno is the roster's bull. |
 | "I MUST BREAK YOU." | Ivan Drago, *Rocky IV* | viktor · `intro` | Viktor is the roster's Drago (filed at his 0.88 pitch). |
 | "I AM THE GREATEST!" | Muhammad Ali | cometa · `greatest` | The showboat gets the Ali boasts. |
 | "FLOAT LIKE A BUTTERFLY, STING LIKE A BEE!" | Muhammad Ali | cometa · `float` | Same fighter, style boast. |
@@ -96,7 +93,6 @@ REF = Orus · CORNER = Achird · CROWD = Umbriel (layered fx) · GRUNT = per-fig
 | Flat annoyed "Ouch. Ouch. Ouch." | `rare_flat_ouch` | Deadpan, zero drama. Kenji's voice (Iapetus). |
 | Grunting in words: "PAIN! PAIN! DISCOMFORT!" | `rare_pain_words` | Narrated pain, dead serious delivery. |
 | The over-polite fighter | `rare_polite` | "OH — PARDON ME — OW — SO SORRY — OW!" Apologises between hits. |
-| Opera-sung grunt | `rare_opera` | Every grunt a sung note; this is the held high note. Sung delivery is the note for the session. |
 
 ### Standard rotation (generic pack, fid `any` — any fighter can roll these)
 
@@ -141,3 +137,13 @@ in lines.py only. They need a sound-effects pass, not the voice session:
 5. "The first rule of Fight Club is: you do not talk about Fight Club." — too quiet/literary for ring audio. **CUT**
 6. "Wax on, wax off." — training-room calm, no fight-night energy. **CUT**
 7. "Hello. My name is Inigo Montoya. You killed my father. Prepare to die." — one character's backstory, sounds borrowed in a booth. **CUT**
+
+## CUT — owner review, Dec 4, 2026 (round 2) (removed from the book, do NOT record)
+
+Filed in round 1, then cut after the owner reviewed the 20-candidate cut list — exactly
+these 4 confirmed; all other candidates STAY. Entries removed from lines.py Dec 4, 2026.
+
+8. "YOU WIN SOME, YOU LOSE SOME — BUT YOU LIVE TO FIGHT ANOTHER DAY!" (*Friday*, was Color A `decision`) — fortune-cookie soft, against the mean booth direction. **CUT per owner review Dec 4, 2026 (round 2)**
+9. "THE WORLD AIN'T ALL SUNSHINE AND RAINBOWS." (*Rocky Balboa*, was Color B `start`) — a speech, not a call; no in-fight slot holds it. **CUT per owner review Dec 4, 2026 (round 2)**
+10. "YOU NEVER GOT ME DOWN. YOU NEVER GOT ME DOWN." (*Raging Bull* LaMotta defiance, was bruno grunt `defiance`) — needs context most players don't have, too quiet. **CUT per owner review Dec 4, 2026 (round 2)**
+11. The opera fighter (grunt `rare_opera`, sung "AHHHH-AHHH-AHHHHH!" aria sting) — heavy production for one bit, fights the music direction. **CUT per owner review Dec 4, 2026 (round 2)**
