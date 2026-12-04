@@ -49,6 +49,23 @@ is why the new-roster art worked — she wants your line book first.
 5. **Music direction** (short): 3–4 bullet takes on the bout loop, menu
    theme, per-arena flavor, and the low-HP tension shift — what should it
    FEEL like, in reference points a composer/synth builder understands.
+6. **Referee calls** (~10, owner addition Dec 3): the third voice in the
+   booth mix is the ref himself. Real boxing ref language, arcade-sized:
+   - **"BREAK!"** — the instant a clinch ties up, and the variants
+     ("Break it up!", "Step back!") for repeat clinchers.
+   - **"BOX!"** — the resume call after every break, count, and knockdown
+     rise. This one will be heard constantly; give it 2–3 reads so it
+     doesn't grate.
+   - Count calls with rising dread (late counts especially), a final
+     warning before a stoppage ("You gotta show me something!"), and the
+     stoppage call itself.
+7. **"STOP THE FIGHT!"** (owner addition Dec 3): when a TKO is looming —
+   one fighter helpless, eating unanswered shots — the CROWD and the
+   losing CORNER start chanting/yelling "STOP THE FIGHT!" and the booth
+   picks it up ("They're gonna stop this one…"). Write: 3–4 crowd/corner
+   variants with the exact trigger you'd use (unanswered-hit count? HP
+   gap + no guard?), 2 booth lines for the moment, and 1 line for if the
+   ref actually waves it off vs the fighter surviving the storm.
 
 ## Format
 
