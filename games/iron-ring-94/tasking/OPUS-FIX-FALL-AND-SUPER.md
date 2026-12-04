@@ -111,3 +111,48 @@ a giant blob smeared on the screen, and a knockdown fires 5 at once.
 - DONE entry in this file: what caused the stretch and what you changed,
   confirmation the grow code is fully out, the line-book flag, live-check
   result, anything not tested on a real phone.
+
+## DONE — 2026-12-04 (Opus)
+
+**Fix 1 — the stretch.**
+- **Cause:** a knocked-down man was never drawn with the fighter rig. The fall and lying states switched to a separate, simplified figure: three smooth boxes (hips, body, head) rotated flat. That is the "long smooth character". My knockdown-drama pass then made it worse by adding legs to that figure, and the looming camera added a 12% vertical stretch during the player's knockdowns.
+- **What I changed:**
+  - A falling or lying fighter is now drawn with his normal standing rig (same head, face, arms, legs, gloves, proportions), rotated rigidly about his feet. The angles and lift are exactly the original ones: −0.95 rad in flight, −1.48 rad lying.
+  - Arms are flung back limp; the shadow sits under the whole body.
+  - The trajectory is untouched (`triggerKnockdown` still launches him across the ring at 135 px/s), and so is the landing and settle. Applies to every knockdown source (punches, supers, dives, the press slam, KO/TKO), since all go through the same fall/down states.
+  - The looming camera's vertical stretch is removed. It keeps the low framing and zoom.
+  - The knockdown drama is intact. One addition: the crawl figure is now sized to the standing rig's length, so crawling doesn't make him long either.
+- **Measured** (major-axis length of the fighter's own pixels, drawn alone; rotation-invariant):
+
+  | Fighter | Standing | Mid-fall | Down | Before the fix (fall / down) |
+  |---|---|---|---|---|
+  | Rico | 50 px | 52 px | 52 px | 65 / 70 px |
+  | Player after Otto's slam | 53–55 px | 55 px | 56 px | 65 / 68 px |
+
+  Lying vs standing for the same man: 55 vs 55 px. The crawl reads 62 px only with a glove reaching past his head.
+  - The flight is unchanged: 57 px from the attacker mid-fall and 151 px at landing, vs 56 / 146 px before (same launch; the AI's crawl moves him slightly after).
+
+**Fix 2 — super signal.**
+- **The growth is fully gone.** No `grow` field, no easing, no draw scale. Fighters always draw at their normal size; nothing else was keyed off it.
+- **New signal:**
+  - While the meter is full: a soft gold pool of light at his feet plus a faint warm rim behind him, slow 2.6 rad/s pulse, low alpha (peak about 0.34 at the feet pool, 0.16 rim).
+  - At the instant the meter fills: a one-second twinkle of six small four-point stars flashing in sequence around him (each about 0.32 s), then only the glow.
+  - The yellow rectangle stays gone; the HUD bar is unchanged.
+- The booth's "super charged" trigger now keys on the meter filling.
+- **Line-book flag:** Neon's play-by-play #10 ("OH NO — LOOK AT HIM SWELL UP! THE SUPER METER IS BOILING OVER!") and color A #4 ("…he's growing bigger than my tax bracket!") now describe growth that no longer happens. The sound lane should re-cut them. I didn't edit the line book.
+
+**Fix 3 — lens blood.**
+- No central mass: each splat is one small pixel droplet (r 1.5–2.5 canvas px) with a 1-px highlight.
+- 80% of droplets now earn a drip, up to 30 px on phone, running slightly faster, with a bead at the tip. The trail is the effect.
+- Counts: knockdown 5 → 2–3; super 3 → 2; heavy hit under 50% HP 1–2 → 1; suplex 2 → 1. The 4 s fade is kept.
+- Nothing else in the FX pass changed.
+
+**Evidence** (390×844, `verify/`). Real crosses and the AI's real press, with debug hooks to set the opponent to 2 HP, stage the press, and set the meter to 99 → 100 for the twinkle.
+- a: `fix-a1-hit-after.png`, `fix-a2-midfall-after.png`, `fix-a3-landed-after.png`; before: the `-before` trio.
+- b: `fix-b1-slam-fall-after.png`, `fix-b2-slam-down-after.png`
+- c: `fix-c1-glow.png` + `fix-c1-glow-close.png`; `fix-c2-twinkle.png` + `fix-c2-twinkle-close.png`
+- d: `fix-d-blood-full.png` + `fix-d-drip-closeups.png` (four droplets, each dripping); pre-fix blob in `fix-d-blood-before.png` and `camfx-live-knockdown.png`
+
+**Checks:** soak of all 16 opponents and the full phone flow (16 bouts won by knockdown/KO, champion, exhibition bout), both with 0 console errors.
+
+**Not tested on a real phone:** whether the glow reads as "a little" on her screen brightness, and how the rotated fall reads at full speed in hand.

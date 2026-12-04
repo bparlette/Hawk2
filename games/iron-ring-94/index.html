@@ -1607,7 +1607,7 @@ function createFighter(cfg, isPlayer) {
     armed: !isPlayer && !!cfg.weapon,
     glovesOff: false,
     pieTimer: 0,
-    grow: 0, // 0..1 eased super-ready growth (visual only — drawn at 1 + 0.25*grow)
+    spFull: false, twinkle: 0, // super-ready signal: soft glow while full, 1 s twinkle at the fill
     turnT: 0,
     beepT: 0,
     aiSpecialCd: 3 + Math.random() * 2,
@@ -1667,8 +1667,8 @@ function splatBlood(n) {
     const edge = Math.random();
     if (edge < 0.7) { b.x = Math.random() < 0.5 ? Math.random() * W * 0.22 : W - Math.random() * W * 0.22; b.y = 20 + Math.random() * (H - 40); }
     else { b.x = Math.random() * W; b.y = Math.random() < 0.5 ? 10 + Math.random() * H * 0.12 : H - 10 - Math.random() * H * 0.14; }
-    b.r = FILL_VIEW ? 3 + Math.random() * 5 : 1.5 + Math.random() * 2.5;
-    b.life = 4; b.drip = 0; b.dripMax = Math.random() < 0.6 ? 4 + Math.random() * 14 : 0;
+    b.r = 1.5 + Math.random();
+    b.life = 4; b.drip = 0; b.dripMax = Math.random() < 0.8 ? (FILL_VIEW ? 8 : 5) + Math.random() * (FILL_VIEW ? 22 : 12) : 0;
     b.s1 = Math.random() * 6.28; b.s2 = 0.5 + Math.random(); b.on = true;
   }
 }
@@ -2200,7 +2200,7 @@ function triggerKnockdown(victim, attacker, dir) {
   // Camera & damage FX: flashbulb storm, punch-zoom, lens blood, (player) double vision
   FX.storm = 1.0;
   punchZoom(0.3);
-  splatBlood(5);
+  splatBlood(2 + (Math.random() < 0.5 ? 1 : 0));
   if (victim.isPlayer) FX.dv = 0.5;
   voiceKnockdown(victim, attacker, crowdWasBehindVictim);
   game.bannerText = 'DOWN!';
@@ -2310,8 +2310,8 @@ function resolveHit(atk, def) {
   // Damage FX: double vision on the player after a haymaker-class hit; blood
   // on the lens when either man is beaten bad (big hits, low-HP exchanges)
   if (def.isPlayer && (m.kind === 'super' || dmg >= 15)) FX.dv = 0.5;
-  if (m.kind === 'super') splatBlood(3);
-  else if (m.kind === 'heavy' && def.hp < def.maxHp * 0.5) splatBlood(1 + (dmg >= 15 ? 1 : 0));
+  if (m.kind === 'super') splatBlood(2);
+  else if (m.kind === 'heavy' && def.hp < def.maxHp * 0.5) splatBlood(1);
   else if (def.hp < def.maxHp * 0.25) splatBlood(1);
 
   game.hitstop = m.hitstop + (isCounter ? 0.04 : 0);
@@ -3018,10 +3018,14 @@ function updateFighter(f, opp, dt) {
     f.stumbleK -= dt;
     if (f.state === 'idle' || f.state === 'walk' || f.state === 'guard') f.x += f.stumbleV * dt * (0.4 + f.stumbleK / 0.26);
   }
-  // Super-ready growth: ease toward 1 while the meter is full, back to 0 when spent (~0.25 s each way)
-  const growTo = f.sp >= 100 ? 1 : 0;
-  if (growTo === 1 && f.grow === 0 && game.screen === 'fight' && game.phase === 'active') BOOTH.call('supercharged', { cd: 15 });
-  if (f.grow !== growTo) f.grow = growTo > f.grow ? Math.min(1, f.grow + dt * 4) : Math.max(0, f.grow - dt * 4);
+  // Super ready: the moment the meter fills, a one-second twinkle (then only the soft glow)
+  const full = f.sp >= 100;
+  if (full && !f.spFull) {
+    f.twinkle = 1;
+    if (game.screen === 'fight' && game.phase === 'active') BOOTH.call('supercharged', { cd: 15 });
+  }
+  f.spFull = full;
+  if (f.twinkle > 0) f.twinkle = Math.max(0, f.twinkle - dt);
 
   // Smooth trailing HP bar
   if (f.displayHp > f.hp) {
@@ -3388,7 +3392,7 @@ function clinchSuplex(att, def) {
   shiftCrowd(12, att.isPlayer);
   sfx.sfxHit('heavy');
   spawnPopup(att.x, att.z, 62, 'SUPLEX!', '#ff4757');
-  splatBlood(2);
+  splatBlood(1);
   if (def.hp <= 0) { triggerKnockdown(def, att, -dir); return; }
   def.state = 'hit';
   def.stateTimer = 0.8;
@@ -5231,12 +5235,12 @@ function drawFighter(f, camX) {
   // so a dive telegraphs where it lands; widens under a low football charge
   const alt = Math.max(0.55, 1 - f.y / 110);
   const charging = f.state === 'attack' && f.move && f.move.charge;
-  const shadW = (f.state === 'down' ? 24 : 16) * s * cfg.build * alt * (charging ? 1.2 : 1);
+  const shadW = (f.state === 'down' ? 28 : 16) * s * cfg.build * alt * (charging ? 1.2 : 1);
   const shadH = 5.5 * s * alt;
   const crawling = f.state === 'down' && (f.crawlT > 0 || Math.abs(f.vx) + Math.abs(f.vz) > 1);
   const riseK = f.state === 'getup' && f.riseDur > 0 ? 1 - Math.max(0, f.stateTimer) / f.riseDur : -1;
   const floorK = riseK >= 0 ? (f.riseRopes ? 0.15 : 0.35) : 0;
-  const shOff = f.state === 'down' ? (crawling ? 15 : -15) * s * f.facing : (riseK >= 0 && riseK < floorK ? -2 * s * f.facing : 0);
+  const shOff = f.state === 'down' ? (crawling ? 15 : -26) * s * f.facing : (f.state === 'fall' ? -18 * s * f.facing : (riseK >= 0 && riseK < floorK ? -2 * s * f.facing : 0));
   const shW2 = riseK >= 0 && riseK < floorK ? shadW * 1.4 : shadW;
   ctx.save();
   ctx.fillStyle = 'rgba(8, 6, 18, 0.48)';
@@ -5244,6 +5248,8 @@ function drawFighter(f, camX) {
   ctx.ellipse(p.sx + shOff, p.groundY + 1, shW2, shadH, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
+  // Super ready: a soft gold glow pooled at the feet + a faint rim, slow pulse
+  if (f.spFull && f.state !== 'down' && f.state !== 'fall') drawSuperGlow(f, p, s);
 
   // Afterimages (dash / super)
   for (const img of f.afterimages) {
@@ -5257,9 +5263,7 @@ function drawFighter(f, camX) {
 
   ctx.save();
   ctx.translate(Math.round(p.sx), Math.round(p.sy));
-  // Super ready: the fighter himself grows up to 25%, anchored at the feet (draw only; hitboxes untouched)
-  const gs = s * (1 + 0.25 * (f.grow * f.grow * (3 - 2 * f.grow)));
-  ctx.scale(f.facing * gs, gs);
+  ctx.scale(f.facing * s, s);
   LIGHT_FLIP = f.facing < 0;
   // Squash on impact (springier for the clown)
   if (f.state === 'hit' && f.flashTimer > 0) {
@@ -5313,14 +5317,18 @@ function drawFighter(f, camX) {
     return;
   }
 
-  // Special Down / Falling pose (and held overhead in the strongman's press)
-  if (f.state === 'down' || f.state === 'fall' || f.state === 'held') {
+  // Held overhead in the strongman's press, or crawling: the lying figure.
+  // (A plain fall / lying man is drawn below with the full standing rig,
+  // rotated rigidly — the owner's fix: his shape never changes.)
+  if (f.state === 'held' || (f.state === 'down' && crawling)) {
     const held = f.state === 'held';
     // Crawling: face-down, head leading toward where he's dragging himself
     const cyc = f.crawlT * 7.5;
     const rot = held ? -Math.PI / 2 : (f.state === 'fall' ? -0.95 : (crawling ? 1.44 : -1.48));
     if (held) ctx.translate(22, -6); else ctx.translate(0, f.state === 'down' ? -6 - (crawling ? Math.abs(Math.sin(cyc)) * 1.5 : 0) : -14);
     ctx.rotate(rot);
+    // crawling: the lying figure is sized to the standing rig's length (no long body)
+    if (!held) ctx.scale(1, 0.76);
     if (!held) {
       // Legs (lying: limp; crawling: dragging, knees working in turn)
       const DLl = lookOf(cfg);
@@ -5379,6 +5387,9 @@ function drawFighter(f, camX) {
   let backHand = { x: 4 * Wmod, y: -33 * Hmod };
   let trailType = null;
   let kneel = null;   // back knee on the canvas (staged rise)
+  // Knocked down: the same rig, same proportions, rotated about his feet —
+  // the original flight angle (fall) and the original lie (down)
+  const layRot = f.state === 'fall' ? -0.95 : (f.state === 'down' ? -1.48 : 0);
 
   if (f.state === 'walk') {
     bob = Math.abs(Math.sin(t * 11)) * -2.2;
@@ -5424,6 +5435,11 @@ function drawFighter(f, camX) {
     bob = 2;
     frontHand = { x: 6, y: -26 * Hmod };
     backHand = { x: -4, y: -26 * Hmod };
+  } else if (layRot) {
+    // limp: gloves flung back past the head, chin up
+    lean = -3; headX = -1; headY = -1; bob = 0;
+    frontHand = { x: 4, y: -50 * Hmod };
+    backHand = { x: -7, y: -46 * Hmod };
   } else if (f.state === 'getup' && riseK >= 0) {
     // Stage 2: one knee (front foot planted, glove on the knee) → stage 3: standing
     const q = (riseK - floorK) / (1 - floorK);
@@ -5618,6 +5634,11 @@ function drawFighter(f, camX) {
   const gScale = O === 'clown' ? 1.85 : (O === 'gi' ? 0.86 : 1);
 
   ctx.save();
+  if (layRot) {
+    // lift so the back rests on the canvas, then rotate the whole rig
+    ctx.translate(0, f.state === 'down' ? -7 : -14);
+    ctx.rotate(layRot);
+  }
   if (airFly) {
     // Torpedo / flying elbow: the whole body lies out along the dive
     ctx.translate(0, -22 * Hmod);
@@ -6445,7 +6466,7 @@ function updateFX(dt) {
     const b = BLOOD[i];
     if (!b.on) continue;
     b.life -= dt;
-    if (b.drip < b.dripMax) b.drip += dt * 6 * b.s2;
+    if (b.drip < b.dripMax) b.drip += dt * 9 * b.s2;
     if (b.life <= 0) b.on = false;
   }
   // Living camera: push in as they close, ease out as they part; both
@@ -6486,7 +6507,6 @@ function applyFightCamera() {
     const sep = Math.abs(pa.sx - pb.sx);
     const fitL = (FILL_VIEW ? W * 0.9 : W * 0.8) / (sep + 60);
     zoom += (Math.min(FILL_VIEW ? 2.7 : 1.7, Math.max(zoom, fitL)) - zoom) * L;
-    sy = 1 + 0.12 * L;
   }
   FX.camAx = ax; FX.camAy = ay; FX.camMx = midX; FX.camMy = midY; FX.camSy = sy; FX.camZ = zoom;
   let bx = 0, by = 0;
@@ -6504,6 +6524,46 @@ function applyFightCamera() {
 
 // Screen-space damage FX, drawn over the world but under the HUD
 let _vignette = null;
+// Super-ready signal (owner: "glow a little or twinkle for a second")
+function drawSuperGlow(f, p, s) {
+  const pulse = 0.75 + 0.25 * Math.sin(f.animTime * 2.6);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  // light pooled on the canvas at his feet
+  ctx.globalAlpha = 0.34 * pulse;
+  ctx.fillStyle = '#ffcf5a';
+  ctx.beginPath(); ctx.ellipse(p.sx, p.groundY + 1, 20 * s, 6 * s, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.globalAlpha = 0.22 * pulse;
+  ctx.beginPath(); ctx.ellipse(p.sx, p.groundY + 1, 12 * s, 3.5 * s, 0, 0, Math.PI * 2); ctx.fill();
+  // faint rim: a low column of warm light behind the body
+  const g = ctx.createRadialGradient(p.sx, p.sy - 28 * s, 4 * s, p.sx, p.sy - 28 * s, 34 * s);
+  g.addColorStop(0, 'rgba(255,214,110,0)');
+  g.addColorStop(0.55, 'rgba(255,214,110,' + (0.16 * pulse).toFixed(3) + ')');
+  g.addColorStop(1, 'rgba(255,214,110,0)');
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = g;
+  ctx.fillRect(p.sx - 34 * s, p.sy - 62 * s, 68 * s, 68 * s);
+  ctx.restore();
+}
+// the one-second twinkle at the fill: small 4-point stars flash and fade around him
+const TWINKLE_PTS = [[-14, -52, 0], [13, -44, 0.12], [-9, -24, 0.26], [16, -18, 0.38], [2, -62, 0.5], [-17, -38, 0.6]];
+function drawTwinkle(f, camX) {
+  if (!(f.twinkle > 0)) return;
+  const p = project(f.x, f.z, f.y, camX), s = p.scale, k = 1 - f.twinkle;
+  ctx.save();
+  for (const [ox, oy, at] of TWINKLE_PTS) {
+    const q = (k - at) / 0.32;              // each star: flash in, fade out over ~0.32 s
+    if (q <= 0 || q >= 1) continue;
+    const a = Math.sin(q * Math.PI), r = Math.max(1, Math.round((1.5 + 2 * a) * s));
+    const x = Math.round(p.sx + ox * s * f.facing), y = Math.round(p.sy + oy * s);
+    ctx.globalAlpha = a;
+    pxRect(x - r, y, r * 2 + 1, 1, '#fff6c8');
+    pxRect(x, y - r, 1, r * 2 + 1, '#fff6c8');
+    pxRect(x, y, 1, 1, '#ffffff');
+  }
+  ctx.restore();
+}
+
 // world point → screen (mirrors applyFightCamera; shake ignored)
 function worldToScreen(sx, sy) {
   let x = (sx - FX.camMx) * FX.camZ, y = (sy - FX.camMy) * FX.camZ * FX.camSy;
@@ -6516,7 +6576,7 @@ function drawScreenFX() {
     const p = game.p1, q = project(p.x, p.z, 0, game.camX);
     // centred on his body (a lying man's torso is ~15 px off his feet anchor)
     const crawlingP = p.state === 'down' && (p.crawlT > 0 || Math.abs(p.vx) > 1);
-    const bodyOff = p.state === 'down' ? (crawlingP ? 15 : -15) * q.scale * p.facing : 0;
+    const bodyOff = p.state === 'down' ? (crawlingP ? 15 : -26) * q.scale * p.facing : 0;
     const c = worldToScreen(q.sx + bodyOff, q.sy - 10 * q.scale);
     const r = Math.max(0.5, FX.tunR);
     const g = ctx.createRadialGradient(c.x, c.y, r * 0.72, c.x, c.y, r);
@@ -6560,14 +6620,15 @@ function drawScreenFX() {
     const b = BLOOD[i];
     if (!b.on) continue;
     ctx.globalAlpha = Math.min(1, b.life / 1.5) * 0.9;
-    const r = b.r, x = b.x, y = b.y;
-    pxRect(x - r, y - r * 0.8, r * 2, r * 1.6, '#7a0f1c');
-    pxRect(x - r * 0.6, y - r, r * 1.2, r * 2, '#7a0f1c');
-    pxRect(x - r * 0.6, y - r * 0.6, r * 1.1, r, '#b3152b');
-    pxRect(x - r * 0.4, y - r * 0.6, Math.max(1, r * 0.4), Math.max(1, r * 0.4), '#ff6b7a');
-    pxRect(x + Math.cos(b.s1) * r * 2.2, y + Math.sin(b.s1) * r * 1.8, Math.max(1, r * 0.5), Math.max(1, r * 0.5), '#8c1222');
-    pxRect(x + Math.cos(b.s1 + 2) * r * 2.6, y + Math.sin(b.s1 + 2) * r * 2, Math.max(1, r * 0.4), Math.max(1, r * 0.4), '#8c1222');
-    if (b.drip > 0) pxRect(x - Math.max(1, r * 0.25), y + r * 0.6, Math.max(1, r * 0.5), b.drip, '#7a0f1c');
+    // a small droplet (no blob) — the drip running down from it is the effect
+    const r = Math.round(b.r), x = Math.round(b.x), y = Math.round(b.y);
+    pxRect(x - r, y - r + 1, r * 2, r * 2 - 1, '#8c1222');
+    pxRect(x - r + 1, y - r, r * 2 - 2 || 1, 1, '#8c1222');
+    pxRect(x - r + 1, y - r + 1, 1, 1, '#ff6b7a');
+    if (b.drip > 0) {
+      pxRect(x - (r > 1 ? 1 : 0), y + r - 1, r > 1 ? 2 : 1, b.drip, '#7a0f1c');
+      pxRect(x - 1, y + r - 1 + b.drip, r > 1 ? 3 : 2, 2, '#8c1222'); // bead at the end of the trail
+    }
   }
   ctx.globalAlpha = 1;
   // Desaturate a notch with hurt (CSS filter on the canvas: GPU-composited,
@@ -6638,6 +6699,7 @@ function render() {
   ];
   actors.sort((a, b) => a.z - b.z);
   for (const act of actors) act.draw();
+  drawTwinkle(game.p1, game.camX); drawTwinkle(game.p2, game.camX);
 
   drawParticlesAndPopups(game.camX);
   drawRingForegroundRopes(game.camX);

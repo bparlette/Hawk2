@@ -214,3 +214,14 @@ Levels: peaks −3.6 to −14.7 dBFS, no clipping.
 - iOS unlock and resume behaviour (including the ringer switch with `audioSession`).
 - How everything sounds and balances on a phone speaker.
 - Whether Ogg/Opus clips decode on her iOS version once they land. A decode failure is counted in `__dbg.audio.decodeFailed` and that clip stays silent.
+
+**Live check (served page, commit 7f97d8c), 2026-12-04:**
+- I re-ran the booth probe (fake 34-clip manifest via Playwright routing) against https://bparlette.github.io/Hawk2/games/iron-ring-94/:
+  - All clips decoded; context 'running'.
+  - Ref BOX! + opener at the bell; no-repeat rotation; ref cut the play-by-play and the color line queued.
+  - Clinch: break → fight on.
+  - Stop-the-fight: chant → corner → ref warning → PBP + menace.
+  - Tension mode at under 25% HP; every channel fired.
+- The real served manifest loads as `silent (no clips in manifest)`.
+- A touchscreen tap unlocks audio, and the toggle mutes and unmutes the master.
+- 0 console errors.
