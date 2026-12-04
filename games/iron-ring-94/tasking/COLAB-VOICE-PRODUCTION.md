@@ -54,3 +54,9 @@ In this file: voice/tool used per channel, clip count per channel, total
 MB, the loudness target, manifest location, anything that failed
 generation and how you covered it, and any line you had to re-word
 (should be none — flag it loudly if so).
+
+## RACE NOTE + LINE FLAGS (Moth, Dec 3, 2026 — owner order: "Do both")
+- A second lane (Gemini multi-speaker TTS, run by Moth) is recording this same book IN PARALLEL. First complete clip set to land in `assets/sound/` with a full manifest wins; the other lane stands down. Do not wait for anyone — record.
+- LINE FLAG 1: do NOT record Neon's "LOOK AT HIM SWELL UP!" super line — the grow effect was removed by owner order; the super signal is now a subtle gold glow + 1-second twinkle. Record the replacement super_charged line from the book's alternates, or a glow-appropriate line in the same voice.
+- LINE FLAG 2: do NOT record the rope-crawl knockdown line — the crawl was removed from the game entirely (owner order). The wobble / tunnel-vision / loom lines still stand.
+- Everything else in the book stands: two-man booth, ref calls (BREAK! / BOX! / STOP THE FIGHT!), chants, grunts for the current 16-fighter roster (chef is CUT, strongman Otto Brandt is IN).
