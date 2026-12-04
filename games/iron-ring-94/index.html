@@ -396,22 +396,28 @@ class SoundEngine {
   // knockdown-drama and sound passes extend the same states):
   //   normal → hurt (player under 35% HP: world muffles + ducks, heartbeat
   //   races, faint ear ring) → back to normal as he recovers / round resets.
-  updateWorldAudio(dt, hurt) {
+  updateWorldAudio(dt, hurt, downC = -1) {
+    if (this.raceT > 0) this.raceT -= dt;
     if (!this.ctx || !this.worldIn) return;
     const now = this.ctx.currentTime;
-    const k = this.enabled ? hurt : 0;
+    const down = downC >= 0;
+    const k = this.enabled ? (down ? Math.max(hurt, 0.9) : hurt) : 0;
     const lp = 18000 * Math.pow(650 / 18000, k);
     const duck = 1 - 0.55 * k;
     if (Math.abs((this._lpSet || 18000) - lp) > 40) { this.worldLP.frequency.setTargetAtTime(lp, now, 0.12); this._lpSet = lp; }
     if (Math.abs((this._duckSet === undefined ? 1 : this._duckSet) - duck) > 0.01) { this.worldDuck.gain.setTargetAtTime(duck, now, 0.12); this._duckSet = duck; }
-    this.worldState = k > 0.05 ? 'hurt' : 'normal';
-    // Heartbeat: lub-dub, racing faster the worse he is
-    if (k > 0.05) {
+    const race = !down && this.raceT > 0 ? this.raceT / 2.5 : 0;
+    this.worldState = down ? 'down' : (race > 0 ? 'rising' : (k > 0.05 ? 'hurt' : 'normal'));
+    // Heartbeat: lub-dub. Hurt: racing faster the worse he is. Down: slowing
+    // beat by beat with the count. Rising: races back up, then settles.
+    this.hbBpm = down ? Math.max(20, 66 - 5 * downC) : (race > 0 ? 74 + 44 * hurt + 70 * race : 74 + 44 * k);
+    if (this.enabled && (k > 0.05 || race > 0)) {
       this.hbT -= dt;
       if (this.hbT <= 0) {
-        this.hbT = 60 / (74 + 44 * k);
-        this.tone(58, 0.11, 'sine', 0.42 * k, 42);
-        this.tone(50, 0.12, 'sine', 0.32 * k, 38, 0.17);
+        this.hbT = 60 / this.hbBpm;
+        const v = down ? 0.5 : Math.max(0.42 * k, 0.4 * race);
+        this.tone(58, 0.11, 'sine', v, 42);
+        this.tone(50, 0.12, 'sine', v * 0.76, 38, 0.17);
       }
     } else {
       this.hbT = 0;
@@ -1278,6 +1284,10 @@ function createFighter(cfg, isPlayer) {
     roundScore: 0,
     getupProgress: 0,
     getupTarget: 100,
+    // Knockdown drama: crawl, staged rise, wobble, the once-a-fight save
+    crawlT: 0, atRopes: 0, riseDur: 0, riseRopes: false, saving: false,
+    wobble: 0, wobbleMax: 0, stumbleT: 0, stumbleK: 0, stumbleV: 0, guardLateT: 0,
+    saveUsed: false,
     afterimages: [],
     // Clinch game state
     clinchAnim: 0,
@@ -1338,6 +1348,9 @@ const FX = {
   hurtK: 0,            // player hurt vision 0..1
   storm: 0,            // flashbulb storm timer (s)
   bumpT: -1, bumpDir: 0, // rope-cam jolt
+  loom: 0,             // player-down low camera 0..1
+  tunR: 999, hope: 0,  // tunnel vision radius (canvas px), crawl-for-the-ropes widening
+  camAx: 0, camAy: 0, camMx: 0, camMy: 0, camRot: 0, camSy: 1, // last world→screen transform
   ropeTL: 9, ropeTR: 9,  // rope ripple clocks
   sat: '',             // last CSS saturate() applied (only rewritten on change)
   t: 0
@@ -1361,7 +1374,8 @@ function splatBlood(n) {
 function punchZoom(amp) { FX.pz = 0; FX.pzAmp = Math.max(amp, FX.pz >= 0 && FX.pz < 0.35 ? FX.pzAmp : 0); }
 function resetFX() {
   FX.pz = -1; FX.pzAmp = 0; FX.tilt = 0; FX.dv = 0; FX.hurtK = 0; FX.storm = 0; FX.bumpT = -1;
-  FX.ropeTL = FX.ropeTR = 9;
+  FX.ropeTL = FX.ropeTR = 9; FX.loom = 0; FX.tunR = 999; FX.hope = 0;
+  if (typeof sfx !== 'undefined') sfx.raceT = 0;
   for (let i = 0; i < BLOOD.length; i++) BLOOD[i].on = false;
 }
 // Things on the canvas: a dropped weapon (street fighter), discarded hockey gloves
@@ -1587,6 +1601,7 @@ function beginRound() {
     f.move = null;
     f.stam = f.maxStam;
     f.knockdownsRound = 0;
+    f.wobble = 0; f.riseDur = 0; f.atRopes = 0; f.crawlT = 0; f.stumbleK = 0; f.saving = false;
     f.afterimages = [];
     f.pieTimer = 0;
     f.turnT = 0;
@@ -1699,6 +1714,24 @@ function startDash(f, dx, dz) {
   spawnDust(f.x, f.z, 5);
 }
 
+// ---- Knockdown drama tuning (OPUS-KNOCKDOWN-DRAMA.md) ----
+const KD = {
+  crawl: 22,        // crawl speed px/s on the first knockdown (walk is 88)
+  crawlKd: 0.35,    // each extra knockdown this round: crawl / (1 + 0.35 n)
+  ropesMash: 1.5,   // at the ropes every press (or AI second) counts 1.5×
+  rise: 1.2,        // staged rise mid-ring: all fours → one knee → standing
+  riseRopes: 0.7,   // pulling up on the ropes skips most of the floor stage
+  riseSave: 0.6,    // the miracle springs up
+  wobble: 2.0,      // unsteady seconds after rising mid-ring
+  wobbleRopes: 1.0, // ... after a rope pull-up
+  kdScale: 0.5,     // each extra knockdown this round: mash target, wobble × (1 + 0.5 n)
+  wobDmg: 0.6,      // wobbly punches land at 60%
+  wobSpeed: 0.6,    // ... and he moves at 60%
+  guardLate: 0.18,  // player's guard comes up 0.18 s late while wobbly
+  loomDist: 46      // the standing man waits this far off the downed player
+};
+function kdFactor(f) { return 1 + KD.kdScale * Math.max(0, f.knockdownsRound - 1); }
+
 function triggerKnockdown(victim, attacker, dir) {
   victim.hp = 0;
   victim.state = 'fall';
@@ -1728,14 +1761,16 @@ function triggerKnockdown(victim, attacker, dir) {
     sfx.tone(300, 0.5, 'sawtooth', 0.05, 110);
   }
   victim.getupProgress = 0;
-  victim.getupTarget = 72 + victim.knockdownsTotal * 32;
+  // Second knockdown is worse: the same-round count scales the mash target
+  victim.getupTarget = Math.round((72 + victim.knockdownsTotal * 32) * kdFactor(victim));
+  victim.atRopes = 0; victim.crawlT = 0; victim.wobble = 0; victim.riseDur = 0; victim.saving = false;
   // Camera & damage FX: flashbulb storm, punch-zoom, lens blood, (player) double vision
   FX.storm = 1.0;
   punchZoom(0.3);
   splatBlood(5);
   if (victim.isPlayer) FX.dv = 0.5;
   game.bannerText = 'DOWN!';
-  game.bannerSub = victim.knockdownsRound >= 3 ? '3RD KNOCKDOWN — TKO!' : (victim.isPlayer ? 'MASH PUNCH TO GET UP!' : 'REFEREE COUNTING...');
+  game.bannerSub = victim.knockdownsRound >= 3 ? '3RD KNOCKDOWN — TKO!' : (victim.isPlayer ? 'MASH PUNCH TO RISE · STICK TO CRAWL' : 'REFEREE COUNTING...');
   game.bannerTimer = 1.6;
   sfx.sfxKnockdown();
   spawnPopup(victim.x, victim.z, 56, 'KNOCKDOWN!', '#ff4757');
@@ -1822,6 +1857,7 @@ function resolveHit(atk, def) {
   const guardCrushed = guarded && (m.guardBreak || m.height === 'low');
   let mult = atk.isPlayer ? 1.0 : atk.cfg.ai.powerMult;
   if (isCounter) mult *= 1.4;
+  if (atk.wobble > 0) mult *= KD.wobDmg;
   if (m.height === 'low' && guarded) mult *= 0.85;
   const dmg = Math.max(2, Math.round(m.dmg * mult));
 
@@ -1945,14 +1981,44 @@ function disarm(f, dir) {
   shiftCrowd(6, !f.isPlayer);
 }
 
+// A downed man drags himself along the canvas (both fighters use this).
+function crawlDowned(f, cx, cz, dt) {
+  if (f.y > 0) return;
+  if (cx !== 0 || cz !== 0) {
+    const sp = KD.crawl / (1 + KD.crawlKd * Math.max(0, f.knockdownsRound - 1));
+    const len = Math.hypot(cx, cz);
+    f.vx = cx / len * sp;
+    f.vz = cz / len * sp * 0.6;
+    if (cx !== 0) f.facing = cx > 0 ? 1 : -1;
+    f.crawlT += dt;
+  } else {
+    f.vx = 0; f.vz = 0;
+  }
+  const side = f.x <= RING_LEFT + 3 ? -1 : (f.x >= RING_RIGHT - 3 ? 1 : 0);
+  if (side && !f.atRopes) {
+    // Got a hand on the ropes: the rope gives, the camera feels it
+    f.atRopes = side;
+    if (side < 0) { game.ropeBendLeft = 6; FX.ropeTL = 0; } else { game.ropeBendRight = 6; FX.ropeTR = 0; }
+    FX.bumpT = 0; FX.bumpDir = side;
+    sfx.noise(0.14, 0.07, 200, 1600);
+    spawnPopup(f.x, f.z, 40, 'ON THE ROPES!', '#54f0ff');
+  } else if (!side && f.atRopes && Math.abs(f.x - (f.atRopes < 0 ? RING_LEFT : RING_RIGHT)) > 10) {
+    f.atRopes = 0;
+  }
+}
+
 function updatePlayerInput(f, opp, dt) {
   // Knockdown mash recovery
   if (f.state === 'down') {
     if (wasPressed(BIND.jab) || wasPressed(BIND.heavy) || wasPressed(BIND.upper) || wasPressed(BIND.guard)) {
-      f.getupProgress += 12;
+      f.getupProgress += 12 * (f.atRopes ? KD.ropesMash : 1);
       f.animTime += 0.3;
       sfx.tone(360 + f.getupProgress * 2, 0.04, 'triangle', 0.08);
     }
+    // Crawl for the ropes: stick = crawl direction
+    const cx = (isDown(BIND.right) ? 1 : 0) - (isDown(BIND.left) ? 1 : 0);
+    const cz = (isDown(BIND.down) ? 1 : 0) - (isDown(BIND.up) ? 1 : 0);
+    crawlDowned(f, cx, cz, dt);
     return;
   }
 
@@ -1991,7 +2057,12 @@ function updatePlayerInput(f, opp, dt) {
     return;
   }
 
-  // Guard & Parry
+  // Guard & Parry (a wobbly man's guard comes up late)
+  if (isDown(BIND.guard)) f.guardLateT += dt; else f.guardLateT = 0;
+  if (isDown(BIND.guard) && f.wobble > 0 && f.state !== 'guard' && f.guardLateT < KD.guardLate) {
+    f.vx *= 0.72; f.vz *= 0.72;
+    return;
+  }
   if (isDown(BIND.guard)) {
     if (f.state !== 'guard') {
       f.state = 'guard';
@@ -2030,8 +2101,9 @@ function updatePlayerInput(f, opp, dt) {
   }
 
   // 2.5D Footwork
-  const spdX = 88;
-  const spdZ = 66;
+  const wob = f.wobble > 0 ? KD.wobSpeed : 1;
+  const spdX = 88 * wob;
+  const spdZ = 66 * wob;
   if (moveX !== 0 || moveZ !== 0) {
     const len = Math.hypot(moveX, moveZ);
     f.vx = (moveX / len) * spdX;
@@ -2274,7 +2346,7 @@ const AI_PATTERNS = {
 // A skater (hockey) glides: a quick first push, soft steering at speed and
 // a long coast to a stop.
 function applyAIMove(f, mx, mz, dt, mult) {
-  const spd = f.cfg.speed * (mult || 1);
+  const spd = f.cfg.speed * (mult || 1) * (f.wobble > 0 ? KD.wobSpeed : 1);
   const moving = mx !== 0 || mz !== 0;
   if (f.cfg.skate) {
     let tvx = 0, tvz = 0;
@@ -2307,10 +2379,16 @@ function updateAI(f, opp, dt) {
   const ai = f.cfg.ai;
   if (f.state === 'down') {
     // Opponent recovery effort during 10-count
+    // (the same-round escalation lives in getupTarget, so a second
+    // knockdown takes the AI longer exactly as it takes the player more presses)
     if (f.knockdownsRound < 3) {
       const rate = Math.max(12, 34 - f.knockdownsTotal * 6 + (f.cfg.stats.chin * 1.4));
-      f.getupProgress += rate * dt;
+      f.getupProgress += rate * dt * (f.atRopes ? KD.ropesMash : 1);
     }
+    // Crawl for the ropes when they're close (within 90 px)
+    const dl = f.x - RING_LEFT, dr = RING_RIGHT - f.x;
+    const near = Math.min(dl, dr);
+    crawlDowned(f, !f.atRopes && f.y <= 0 && near < 90 && f.getupProgress < f.getupTarget * 0.85 ? (dl < dr ? -1 : 1) : 0, 0, dt);
     return;
   }
   if (f.aiRetreatT > 0) f.aiRetreatT -= dt;
@@ -2345,7 +2423,7 @@ function updateAI(f, opp, dt) {
 
   // React to player attacking
   if (opp.state === 'attack' && absX < 58 && absZ < 24 && f.aiGuardTimer <= 0) {
-    if (Math.random() < ai.guardChance * dt * 8) {
+    if (Math.random() < ai.guardChance * dt * 8 * (f.wobble > 0 ? 0.35 : 1)) {
       if (Math.random() < ai.zCircle * 0.45 && f.stam > 25) {
         // 2.5D Z-axis sidestep dodge!
         const dodgeDir = f.z > 50 ? -1 : 1;
@@ -2484,6 +2562,22 @@ function updateFighter(f, opp, dt) {
   if (f.parryWindow > 0) f.parryWindow -= dt;
   if (f.counterBuff > 0) f.counterBuff -= dt;
   if (f.pieTimer > 0) f.pieTimer -= dt;
+  // Wobbly legs after a knockdown: a stumble step every ~0.5–0.9 s
+  if (f.wobble > 0) {
+    f.wobble -= dt;
+    f.stumbleT -= dt;
+    if (f.stumbleT <= 0 && (f.state === 'idle' || f.state === 'walk' || f.state === 'guard')) {
+      f.stumbleT = 0.5 + Math.random() * 0.4;
+      f.stumbleK = 0.26;
+      f.stumbleV = (Math.random() < 0.5 ? -1 : 1) * (34 + Math.random() * 16);
+      sfx.noise(0.05, 0.04, 300, 1400);
+    }
+    if (f.wobble <= 0) f.wobble = 0;
+  }
+  if (f.stumbleK > 0) {
+    f.stumbleK -= dt;
+    if (f.state === 'idle' || f.state === 'walk' || f.state === 'guard') f.x += f.stumbleV * dt * (0.4 + f.stumbleK / 0.26);
+  }
   // Super-ready growth: ease toward 1 while the meter is full, back to 0 when spent (~0.25 s each way)
   const growTo = f.sp >= 100 ? 1 : 0;
   if (f.grow !== growTo) f.grow = growTo > f.grow ? Math.min(1, f.grow + dt * 4) : Math.max(0, f.grow - dt * 4);
@@ -2652,8 +2746,18 @@ function updateFighter(f, opp, dt) {
       f.vx *= Math.pow(0.03, dt);
       f.vz *= Math.pow(0.03, dt);
     }
+    if (f.state === 'getup' && f.riseDur > 0 && f.riseRopes) {
+      // pulling up on the ropes: they give toward him
+      if (f.atRopes < 0) game.ropeBendLeft = Math.min(game.ropeBendLeft, -5); else game.ropeBendRight = Math.min(game.ropeBendRight, -5);
+    }
     if (f.stateTimer <= 0) {
       if (f.state === 'dizzy') f.stam = Math.max(f.stam, 35);
+      if (f.state === 'getup' && f.riseDur > 0) {
+        // Surviving costs something: unsteady legs, scaled by knockdowns this round
+        f.wobble = f.wobbleMax = (f.riseRopes ? KD.wobbleRopes : KD.wobble) * kdFactor(f) * (f.saving ? 0.5 : 1);
+        f.stumbleT = 0.25;
+        f.riseDur = 0; f.saving = false; f.atRopes = 0;
+      }
       f.state = 'idle';
     }
   } else if (f.state === 'fall') {
@@ -3298,8 +3402,10 @@ function update(dt) {
     const down = game.downFighter;
     const stand = down === p1 ? p2 : p1;
 
-    // Standing boxer backs away to neutral corner
-    const neutralX = down.x < RING_CENTER ? RING_RIGHT - 55 : RING_LEFT + 55;
+    // Standing boxer backs away to neutral corner — unless the PLAYER is the
+    // one down: then he looms over him and waits (theatre, no cheap shots)
+    const side = down.x < RING_CENTER ? 1 : -1;
+    const neutralX = down.isPlayer ? down.x + side * KD.loomDist : (down.x < RING_CENTER ? RING_RIGHT - 55 : RING_LEFT + 55);
     const dxN = neutralX - stand.x;
     if (Math.abs(dxN) > 8) {
       stand.vx = Math.sign(dxN) * 68;
@@ -3308,7 +3414,7 @@ function update(dt) {
       stand.vx = 0;
       stand.state = 'idle';
     }
-    stand.vz = (50 - stand.z) * 1.6;
+    stand.vz = ((down.isPlayer ? Math.min(RING_Z_MAX - 4, down.z + 8) : 50) - stand.z) * 1.6;
     stand.facing = down.x >= stand.x ? 1 : -1;
     updateFighter(stand, down, dt);
 
@@ -3332,7 +3438,13 @@ function update(dt) {
     // Beat the count!
     if (down.state === 'down' && down.getupProgress >= down.getupTarget && game.countValue < 10) {
       down.state = 'getup';
-      down.stateTimer = 0.65;
+      // Staged rise: all fours → one knee → standing (faster off the ropes)
+      down.riseRopes = !!down.atRopes && !down.saving;
+      down.riseDur = down.saving ? KD.riseSave : (down.riseRopes ? KD.riseRopes : KD.rise);
+      down.stateTimer = down.riseDur;
+      down.vx = 0; down.vz = 0;
+      if (down.riseRopes) down.facing = down.atRopes; else down.facing = stand.x >= down.x ? 1 : -1;
+      if (down.isPlayer) { sfx.raceT = 2.5; stand.aiRetreatT = 0.9; }
       down.hp = Math.round(down.maxHp * Math.max(0.28, 0.56 - down.knockdownsTotal * 0.08));
       down.displayHp = down.hp;
       down.stam = 70;
@@ -3342,6 +3454,19 @@ function update(dt) {
       game.bannerTimer = 1.1;
       sfx.sfxBell(1);
       sfx.sfxCrowd(0.5);
+      if (down.saving) {
+        // ONE DRAMATIC SAVE: up at nine, the building comes apart
+        down.sp = 100;
+        FX.storm = 1.4;
+        crowdExcitement = 1;
+        shiftCrowd(28, down.isPlayer);
+        sfx.sfxCrowd(1.4);
+        sfx.tone(523, 0.18, 'square', 0.06); sfx.tone(784, 0.3, 'square', 0.06, null, 0.12);
+        game.bannerText = 'UP AT NINE!';
+        game.bannerSub = 'THE MIRACLE IS SPENT';
+        game.bannerTimer = 1.8;
+        spawnPopup(down.x, down.z, 66, 'MIRACLE SAVE!', '#ffe44d');
+      }
       return;
     }
 
@@ -3352,8 +3477,16 @@ function update(dt) {
       game.countTimer = 0.92;
       sfx.sfxCount(game.countValue);
       game.ref.countNum = game.countValue;
+      // The save: once per FIGHT, a man who would stay down at nine rises
+      // (the player must have been fighting it: a third of the mash in)
+      if (game.countValue === 9 && down.state === 'down' && !down.saveUsed && down.knockdownsRound < 3 &&
+          down.getupProgress < down.getupTarget && down.getupProgress >= down.getupTarget * 0.3) {
+        down.saveUsed = true;
+        down.saving = true;
+        down.getupProgress = down.getupTarget;
+      }
       game.bannerText = game.countValue >= 10 ? 'TEN! K.O.!' : String(game.countValue);
-      game.bannerSub = down.isPlayer ? 'MASH PUNCH TO RISE!' : '';
+      game.bannerSub = down.isPlayer ? (down.atRopes ? 'MASH PUNCH — PULL UP ON THE ROPES!' : 'MASH PUNCH TO RISE · STICK TO CRAWL') : '';
       game.bannerTimer = 0.95;
       if (game.countValue >= 10) {
         finishMatch(stand, 'K.O.');
@@ -4641,10 +4774,15 @@ function drawFighter(f, camX) {
   const charging = f.state === 'attack' && f.move && f.move.charge;
   const shadW = (f.state === 'down' ? 24 : 16) * s * cfg.build * alt * (charging ? 1.2 : 1);
   const shadH = 5.5 * s * alt;
+  const crawling = f.state === 'down' && (f.crawlT > 0 || Math.abs(f.vx) + Math.abs(f.vz) > 1);
+  const riseK = f.state === 'getup' && f.riseDur > 0 ? 1 - Math.max(0, f.stateTimer) / f.riseDur : -1;
+  const floorK = riseK >= 0 ? (f.riseRopes ? 0.15 : 0.35) : 0;
+  const shOff = f.state === 'down' ? (crawling ? 15 : -15) * s * f.facing : (riseK >= 0 && riseK < floorK ? -2 * s * f.facing : 0);
+  const shW2 = riseK >= 0 && riseK < floorK ? shadW * 1.4 : shadW;
   ctx.save();
   ctx.fillStyle = 'rgba(8, 6, 18, 0.48)';
   ctx.beginPath();
-  ctx.ellipse(p.sx, p.groundY + 1, shadW, shadH, 0, 0, Math.PI * 2);
+  ctx.ellipse(p.sx + shOff, p.groundY + 1, shW2, shadH, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 
@@ -4684,12 +4822,54 @@ function drawFighter(f, camX) {
   const Wmod = cfg.build;
   const gloves = (cfg.gloveDrop && f.glovesOff) ? cfg.skin : cfg.gloves;
 
+  // Staged rise, stage 1: on all fours, pushing up off the canvas
+  if (riseK >= 0 && riseK < floorK) {
+    const q = riseK / floorK;                 // 0 → 1 through the stage
+    const push = q * q * (3 - 2 * q);
+    const DLr = lookOf(cfg);
+    const legC = flash ? FLASH3 : DLr.leg, hipC = flash ? FLASH3 : DLr.hips;
+    const bodyC = flash ? FLASH3 : DLr.body || (DLr.bareChest || cfg.outfit === 'robot' || cfg.outfit === 'knight' ? [sk1, sk0, sk2] : DLr.arm);
+    const armC = flash ? FLASH3 : DLr.arm;
+    const hipX = -9, hipY = -12 - 3 * push;          // hips up over the knees
+    const shX = 7 - 3 * push, shY = -15 - 9 * push;   // shoulders push up and back
+    const shake = Math.sin(f.animTime * 38) * 0.6 * (1 - push);
+    // far leg (shin flat on the mat), far arm
+    drawLimbSegment(hipX + 1, hipY, -8, -2, 5 * Wmod, legC[0], legC[1], legC[2]);
+    drawLimbSegment(-8, -2, -19, -2, 4.4 * Wmod, legC[0], legC[1], legC[2]);
+    drawLimbSegment(shX - 2, shY + 1, 6 + shake, -4, 4.4 * Wmod, armC[0], armC[1], armC[2]);
+    drawGlove(6 + shake, -4, 4.3, gloves, flash, cfg.outfit === undefined || cfg.outfit === 'boxer');
+    // torso hips → shoulders, then trunks over the hips
+    drawLimbSegment(hipX, hipY, shX, shY, 12 * Wmod, bodyC[0], bodyC[1], bodyC[2]);
+    drawBox(hipX - 6, hipY - 5, 11, 10, hipC[0], '#120d1a', hipC[1], hipC[2]);
+    // head hangs, then comes up as he pushes
+    drawBox(shX + 2, shY - 8 + 5 * (1 - push), 10, 10, sk1, '#120d1a', sk0, sk2);
+    drawBox(shX + 2, shY - 10 + 5 * (1 - push), 10, 4, cfg.hair, '#120d1a');
+    // near leg + near arm (planted glove)
+    drawLimbSegment(hipX - 1, hipY + 1, -10, -2, 5.2 * Wmod, legC[0], legC[1], legC[2]);
+    drawLimbSegment(-10, -2, -21, -1, 4.6 * Wmod, legC[0], legC[1], legC[2]);
+    drawLimbSegment(shX, shY + 2, 10 - shake, -3, 4.6 * Wmod, armC[0], armC[1], armC[2]);
+    drawGlove(10 - shake, -3, 4.6, gloves, flash, cfg.outfit === undefined || cfg.outfit === 'boxer');
+    ctx.restore();
+    LIGHT_FLIP = false;
+    return;
+  }
+
   // Special Down / Falling pose (and held overhead in the strongman's press)
   if (f.state === 'down' || f.state === 'fall' || f.state === 'held') {
     const held = f.state === 'held';
-    const rot = held ? -Math.PI / 2 : (f.state === 'fall' ? -0.95 : -1.48);
-    if (held) ctx.translate(22, -6); else ctx.translate(0, f.state === 'down' ? -6 : -14);
+    // Crawling: face-down, head leading toward where he's dragging himself
+    const cyc = f.crawlT * 7.5;
+    const rot = held ? -Math.PI / 2 : (f.state === 'fall' ? -0.95 : (crawling ? 1.44 : -1.48));
+    if (held) ctx.translate(22, -6); else ctx.translate(0, f.state === 'down' ? -6 - (crawling ? Math.abs(Math.sin(cyc)) * 1.5 : 0) : -14);
     ctx.rotate(rot);
+    if (!held) {
+      // Legs (lying: limp; crawling: dragging, knees working in turn)
+      const DLl = lookOf(cfg);
+      const lc = flash ? FLASH3 : DLl.leg;
+      const kA = crawling ? Math.sin(cyc) * 3 : 0;
+      drawLimbSegment(-2, -2, -3 + kA, 15, 5 * Wmod, lc[0], lc[1], lc[2]);
+      drawLimbSegment(3, -2, 4 - kA, 15, 5.2 * Wmod, lc[0], lc[1], lc[2]);
+    }
     if (held) {
       // Kicking legs (horizontal man, face down over the lifter's fists)
       const kk = Math.sin(f.animTime * 22) * 3;
@@ -4706,8 +4886,18 @@ function drawFighter(f, camX) {
     drawBox(-7 * Wmod, -32, 14 * Wmod, 18, bodyC[0], '#120d1a', bodyC[1], bodyC[2]);
     drawBox(-5, -43, 10, 10, sk1, '#120d1a', sk0, sk2);
     drawBox(-5, -45, 10, 4, cfg.hair, '#120d1a');
-    drawGlove(6, -24, 4.5, gloves, flash, cfg.outfit === undefined || cfg.outfit === 'boxer');
-    drawGlove(-8, -22, 4.5, gloves, flash, cfg.outfit === undefined || cfg.outfit === 'boxer');
+    if (crawling) {
+      // Hand over hand: one glove reaches past the head, the other drags back
+      const r1 = -38 - 11 * Math.sin(cyc), r2 = -38 + 11 * Math.sin(cyc);
+      const DLa = lookOf(cfg), ac = flash ? FLASH3 : DLa.arm;
+      drawLimbSegment(6, -30, 8, r1, 4.2 * Wmod, ac[0], ac[1], ac[2]);
+      drawGlove(8, r1, 4.5, gloves, flash, cfg.outfit === undefined || cfg.outfit === 'boxer');
+      drawLimbSegment(-6, -30, -8, r2, 4.2 * Wmod, ac[0], ac[1], ac[2]);
+      drawGlove(-8, r2, 4.5, gloves, flash, cfg.outfit === undefined || cfg.outfit === 'boxer');
+    } else {
+      drawGlove(6, -24, 4.5, gloves, flash, cfg.outfit === undefined || cfg.outfit === 'boxer');
+      drawGlove(-8, -22, 4.5, gloves, flash, cfg.outfit === undefined || cfg.outfit === 'boxer');
+    }
     ctx.restore();
     LIGHT_FLIP = false;
 
@@ -4729,6 +4919,7 @@ function drawFighter(f, camX) {
   let frontHand = { x: 11 * Wmod, y: -35 * Hmod };
   let backHand = { x: 4 * Wmod, y: -33 * Hmod };
   let trailType = null;
+  let kneel = null;   // back knee on the canvas (staged rise)
 
   if (f.state === 'walk') {
     bob = Math.abs(Math.sin(t * 11)) * -2.2;
@@ -4774,6 +4965,25 @@ function drawFighter(f, camX) {
     bob = 2;
     frontHand = { x: 6, y: -26 * Hmod };
     backHand = { x: -4, y: -26 * Hmod };
+  } else if (f.state === 'getup' && riseK >= 0) {
+    // Stage 2: one knee (front foot planted, glove on the knee) → stage 3: standing
+    const q = (riseK - floorK) / (1 - floorK);
+    if (q < 0.5) {
+      const k2 = q / 0.5;
+      bob = 10 - 2 * k2; lean = 4; headY = 2; stride = 3;
+      kneel = { x: -13, y: -1 };
+      frontHand = { x: 10 * Wmod, y: -18 * Hmod };
+      backHand = { x: -1, y: -24 * Hmod };
+    } else {
+      const k3 = (q - 0.5) / 0.5, e = k3 * k3 * (3 - 2 * k3);
+      bob = 8 * (1 - e); lean = 4 * (1 - e) + Math.sin(t * 9) * 1.5 * e;
+      frontHand = { x: (10 + e) * Wmod, y: (-18 - 16 * e) * Hmod };
+      backHand = { x: (-1 + 5 * e) * Wmod, y: (-24 - 8 * e) * Hmod };
+    }
+    if (f.riseRopes) {
+      // hauling himself up the ropes: both gloves high on the top rope
+      frontHand = { x: 14, y: -44 * Hmod + bob * 0.4 }; backHand = { x: 10, y: -40 * Hmod + bob * 0.4 };
+    }
   } else if (f.state === 'getup') {
     bob = 8;
     lean = 3;
@@ -4836,6 +5046,17 @@ function drawFighter(f, camX) {
       frontHand = { x: 15, y: -35 * Hmod };
       backHand = { x: 6, y: -32 * Hmod };
     }
+  }
+
+  // Wobbly legs after surviving a knockdown: the body sways over the feet,
+  // the guard sags, a knee dips on each stumble step
+  if (f.wobble > 0 && (f.state === 'idle' || f.state === 'walk' || f.state === 'guard')) {
+    const w = Math.min(1, f.wobble / 0.4);
+    lean += Math.sin(t * 5.3) * 4 * w;
+    headX += Math.round(Math.sin(t * 5.3 + 0.6) * 2 * w);
+    bob += (1.5 + (f.stumbleK > 0 ? 2.5 : 0)) * w;
+    if (f.stumbleK > 0) stride = Math.sign(f.stumbleV) * f.facing * 4;
+    if (f.state !== 'guard') { frontHand = { x: frontHand.x - 2, y: frontHand.y + 6 * w }; backHand = { x: backHand.x - 1, y: backHand.y + 6 * w }; }
   }
 
   // ---- Signature poses (newcomers; from Neon's design sheets) ----
@@ -4946,9 +5167,15 @@ function drawFighter(f, camX) {
   }
 
   // ---- Back Leg & Foot ----
-  const bFootX = -7 - stride * 0.7;
-  drawLimbSegment(-3 + lean * 0.2, hipY + 3, bFootX, -5, 5 * Wmod, legB[0], legB[1], legB[2]);
-  drawFoot(O, bFootX, -1, cfg, flash, true);
+  const bFootX = kneel ? kneel.x : -7 - stride * 0.7;
+  if (kneel) {
+    // knee down: thigh to the knee on the canvas, shin + foot trailing behind
+    drawLimbSegment(-3 + lean * 0.2, hipY + 3, -6, -2, 5 * Wmod, legB[0], legB[1], legB[2]);
+    drawLimbSegment(-6, -2, bFootX, -2, 4.6 * Wmod, legB[0], legB[1], legB[2]);
+  } else {
+    drawLimbSegment(-3 + lean * 0.2, hipY + 3, bFootX, -5, 5 * Wmod, legB[0], legB[1], legB[2]);
+    drawFoot(O, bFootX, -1, cfg, flash, true);
+  }
 
   // ---- Back Arm & Glove (behind torso unless a rear-hand shot is active) ----
   const poseKey = f.move ? (f.move.anim || f.moveKey) : '';
@@ -5284,6 +5511,8 @@ function drawHUD() {
   for (let i = 0; i < 3; i++) {
     pxRect(130 + i * 7, 18, 5, 5, i < p1.knockdownsRound ? '#ff3b5c' : '#2b2442');
   }
+  // The once-a-fight save: a gold pip until it's spent
+  pxRect(152, 18, 5, 5, p1.saveUsed ? '#2b2442' : '#ffe44d');
 
   // Opponent Bars (Right, right-aligned)
   pxRect(W - 33 - barW, 6, barW + 2, 9, '#0a0712');
@@ -5307,6 +5536,7 @@ function drawHUD() {
   for (let i = 0; i < 3; i++) {
     pxRect(W - 135 - i * 7, 18, 5, 5, i < p2.knockdownsRound ? '#ff3b5c' : '#2b2442');
   }
+  pxRect(W - 157, 18, 5, 5, p2.saveUsed ? '#2b2442' : '#ffe44d');
 
   // Center Clock & Round Box
   pxRect(W / 2 - 22, 4, 44, 29, '#120e21');
@@ -5351,9 +5581,11 @@ function drawHUD() {
   pxRect(p2Rx, radY + 1, 3, 3, '#ff4757');
 
   // Center Dramatic Banner (ROUND 1, FIGHT!, DOWN!, 1..10, KO!) — anchored
-  // just above the back of the mat, wherever the tall stage puts it.
+  // just above the back of the mat, wherever the tall stage puts it. In
+  // portrait the fight camera frames the boxers there, so the banner rides
+  // in the crowd band above them instead (never over a downed man).
   if (game.bannerTimer > 0 && game.bannerText) {
-    const BY = MAT_Y_BACK - 54;
+    const BY = FILL_VIEW && game.screen === 'fight' ? Math.round(H * 0.2) : MAT_Y_BACK - 54;
     ctx.save();
     ctx.fillStyle = 'rgba(10, 7, 20, 0.72)';
     ctx.fillRect(-100, BY, W + 200, game.bannerSub ? 44 : 30);
@@ -5717,9 +5949,33 @@ function updateFX(dt) {
   const hurtT = live && pct < 0.35 ? 0.35 + 0.65 * (0.35 - pct) / 0.35 : 0;
   FX.hurtK += (hurtT - FX.hurtK) * Math.min(1, dt * 1.6);
   if (FX.hurtK < 0.002) FX.hurtK = 0;
-  sfx.updateWorldAudio(dt, FX.hurtK);
+  // Player down: looming camera, tunnel vision, heartbeat slowing with the count
+  const pDown = fight && (game.phase === 'knockdown' || game.phase === 'ko') && game.downFighter === game.p1 &&
+    (game.p1.state === 'down' || game.p1.state === 'fall');
+  FX.loom += ((pDown && game.phase === 'knockdown' ? 1 : 0) - FX.loom) * Math.min(1, dt * 2.5);
+  if (FX.loom < 0.002) FX.loom = 0;
+  let downC = -1;
+  if (pDown) {
+    downC = game.countValue + (game.phase === 'ko' ? 1 : Math.max(0, Math.min(1, 1 - game.countTimer / 0.92)));
+    const p = game.p1;
+    // hope has a picture: crawling toward the nearer rope widens the circle
+    const nearSide = p.x - RING_LEFT < RING_RIGHT - p.x ? -1 : 1;
+    const hopeT = p.state === 'down' && Math.abs(p.vx) > 1 && Math.sign(p.vx) === nearSide ? 1 : (p.atRopes ? 0.6 : 0);
+    FX.hope += (hopeT - FX.hope) * Math.min(1, dt * 3);
+    const maxR = Math.hypot(W, H) * 0.55;
+    const tgt = game.phase === 'ko' ? 0 : maxR * Math.pow(Math.max(0, 1 - downC / 10), 1.15) * (1 + 0.12 * FX.hope);
+    FX.tunR += (tgt - FX.tunR) * Math.min(1, dt * (game.phase === 'ko' ? 6 : 4));
+    // flashbulbs keep popping behind the man standing over him
+    if (FX.loom > 0.5 && crowdFlashes.length < 30 && Math.random() < 0.5) {
+      crowdFlashes.push({ x: game.camX * 0.5 + Math.random() * W, y: 40 + Math.random() * Math.max(10, MAT_Y_BACK - 60), life: 0.1 });
+    }
+  } else {
+    FX.tunR += (Math.hypot(W, H) * 0.6 - FX.tunR) * Math.min(1, dt * 5);
+    FX.hope = 0;
+  }
+  sfx.updateWorldAudio(dt, FX.hurtK, downC);
   // Dazed tilt: whichever man is dizzy (stars out)
-  const tiltT = fight && (game.p1.state === 'dizzy' || game.p2.state === 'dizzy') ? 1 : 0;
+  const tiltT = fight && (game.p1.state === 'dizzy' || game.p2.state === 'dizzy') ? 1 : (fight && game.p1.wobble > 0 ? 0.7 : 0);
   FX.tilt += (tiltT - FX.tilt) * Math.min(1, dt * (tiltT ? 3 : 2));
   if (FX.dv > 0) FX.dv -= dt;
   if (FX.storm > 0) FX.storm -= dt;
@@ -5757,9 +6013,23 @@ function updateFX(dt) {
 // The fight camera transform (world only; HUD + screen FX stay screen-fixed)
 function applyFightCamera() {
   const pa = project(game.p1.x, game.p1.z, 0, game.camX), pb = project(game.p2.x, game.p2.z, 0, game.camX);
-  const midX = (pa.sx + pb.sx) / 2, midY = (pa.groundY + pb.groundY) / 2;
-  const ax = FILL_VIEW ? W / 2 : midX;
-  const ay = FILL_VIEW ? Math.round(H * 0.56) : midY;
+  let midX = (pa.sx + pb.sx) / 2, midY = (pa.groundY + pb.groundY) / 2;
+  let ax = FILL_VIEW ? W / 2 : midX;
+  let ay = FILL_VIEW ? Math.round(H * 0.56) : midY;
+  let zoom = FX.zoomR, sy = 1;
+  if (FX.loom > 0) {
+    // The opponent looms: camera low on the canvas, framed on the standing
+    // man over the downed player (the floor line drops, everything is taller)
+    const L = FX.loom * FX.loom * (3 - 2 * FX.loom);
+    midX += ((pb.sx * 0.62 + pa.sx * 0.38) - midX) * L;
+    ay += ((FILL_VIEW ? H * 0.7 : H * 0.8) - ay) * L;
+    ax += (W / 2 - ax) * L;
+    const sep = Math.abs(pa.sx - pb.sx);
+    const fitL = (FILL_VIEW ? W * 0.9 : W * 0.8) / (sep + 60);
+    zoom += (Math.min(FILL_VIEW ? 2.7 : 1.7, Math.max(zoom, fitL)) - zoom) * L;
+    sy = 1 + 0.12 * L;
+  }
+  FX.camAx = ax; FX.camAy = ay; FX.camMx = midX; FX.camMy = midY; FX.camSy = sy; FX.camZ = zoom;
   let bx = 0, by = 0;
   if (FX.bumpT >= 0 && FX.bumpT < 0.24) {
     // rope cam: one jostle toward the ropes he hit, not a shake package
@@ -5767,14 +6037,35 @@ function applyFightCamera() {
     bx = FX.bumpDir * 5 * e; by = 2 * e;
   }
   ctx.translate(ax + bx, ay + by);
-  if (FX.tilt > 0.01) ctx.rotate(FX.tilt * (Math.sin(FX.t * 1.7) * 0.05 + 0.012));
-  ctx.scale(FX.zoomR, FX.zoomR);
+  FX.camRot = FX.tilt > 0.01 ? FX.tilt * (Math.sin(FX.t * 1.7) * 0.05 + 0.012) : 0;
+  if (FX.camRot) ctx.rotate(FX.camRot);
+  ctx.scale(zoom, zoom * sy);
   ctx.translate(-midX, -midY);
 }
 
 // Screen-space damage FX, drawn over the world but under the HUD
 let _vignette = null;
+// world point → screen (mirrors applyFightCamera; shake ignored)
+function worldToScreen(sx, sy) {
+  let x = (sx - FX.camMx) * FX.camZ, y = (sy - FX.camMy) * FX.camZ * FX.camSy;
+  if (FX.camRot) { const c = Math.cos(FX.camRot), s2 = Math.sin(FX.camRot); const x2 = x * c - y * s2; y = x * s2 + y * c; x = x2; }
+  return { x: FX.camAx + x, y: FX.camAy + y };
+}
 function drawScreenFX() {
+  // Tunnel vision: the player's own dread while he's down
+  if (FX.tunR < Math.hypot(W, H) * 0.56 && game.p1) {
+    const p = game.p1, q = project(p.x, p.z, 0, game.camX);
+    // centred on his body (a lying man's torso is ~15 px off his feet anchor)
+    const crawlingP = p.state === 'down' && (p.crawlT > 0 || Math.abs(p.vx) > 1);
+    const bodyOff = p.state === 'down' ? (crawlingP ? 15 : -15) * q.scale * p.facing : 0;
+    const c = worldToScreen(q.sx + bodyOff, q.sy - 10 * q.scale);
+    const r = Math.max(0.5, FX.tunR);
+    const g = ctx.createRadialGradient(c.x, c.y, r * 0.72, c.x, c.y, r);
+    g.addColorStop(0, 'rgba(0,0,0,0)');
+    g.addColorStop(1, 'rgba(0,0,0,1)');
+    ctx.fillStyle = r < 2 ? '#000' : g;
+    ctx.fillRect(0, 0, W, H);
+  }
   // Double vision: a ghost of the scene a few px off, ~0.5 s. The canvas
   // is low-res (384 wide), so this self-copy is cheap — and only while active.
   if (FX.dv > 0) {
@@ -5862,6 +6153,23 @@ function render() {
     ctx.fillRect(-100, -100, W + 200, H + 200);
   }
 
+  // Looming opponent is backlit: a hot halo behind him
+  if (FX.loom > 0.05) {
+    const st = game.downFighter === game.p1 ? game.p2 : game.p1;
+    const q = project(st.x, st.z, 0, game.camX);
+    const cy = q.sy - 40 * q.scale;
+    const g = ctx.createRadialGradient(q.sx, cy, 4, q.sx, cy, 70 * q.scale);
+    g.addColorStop(0, 'rgba(255,244,214,0.75)');
+    g.addColorStop(0.35, 'rgba(255,214,150,0.3)');
+    g.addColorStop(1, 'rgba(255,200,120,0)');
+    ctx.save();
+    ctx.globalAlpha = FX.loom;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = g;
+    ctx.fillRect(q.sx - 80 * q.scale, cy - 80 * q.scale, 160 * q.scale, 160 * q.scale);
+    ctx.restore();
+  }
+
   // Depth-sort 2.5D actors (Ref, Player, Opponent) by Z coordinate!
   const actors = [
     { z: game.ref.z, draw: () => drawReferee(game.ref, game.camX) },
@@ -5944,7 +6252,7 @@ function loop(now) {
 }
 
 // Test / probe hook (read-only use by tools; harmless in play)
-window.__IR = { FX, BLOOD, splatBlood, drawScreenFX, updateFX, sfx, triggerKnockdown, drawRingsideForeground, drawFighter, startMove, project, PRESS, startPress, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
+window.__IR = { KD, FX, BLOOD, splatBlood, drawScreenFX, updateFX, sfx, triggerKnockdown, drawRingsideForeground, drawFighter, startMove, project, PRESS, startPress, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
 
 // Auto-focus canvas on load
 canvas.focus();

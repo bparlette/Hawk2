@@ -158,3 +158,13 @@ State lives in one `FX` object. `updateFX(dt)` runs every frame.
 - How the audio sounds: muffle depth, heartbeat level, ear ring. The owner's phone is the audio gate.
 - Real-GPU frame cost.
 - Whether the tilt or the double vision feels nauseating in hand.
+
+**Live check (served page, commit 4e64c31), 2026-12-04:**
+- I re-ran the FX probe against https://bparlette.github.io/Hawk2/games/iron-ring-94/ at 390×844, with the same results as local:
+  - zoom 1.29× far and 2.26× close
+  - hurt vision: hurtK 0.72, `saturate(0.65)`, world lowpass at 1.78 kHz, state 'hurt'
+  - tilt 0.94
+  - knockdown by real cross: storm, punch-zoom 2.38×, 6 blood drops, all cleared by 4.7 s
+  - rope bounce: bend 11, jolt fired
+- 0 console errors.
+- Frame: `verify/camfx-live-knockdown.png`.
