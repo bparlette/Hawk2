@@ -23,11 +23,16 @@ Owner clarification (Dec 3, later the same night):
 > "Just keep the original way they got knocked down across the ring.
 > Without changing their shape."
 
-- **Keep the ORIGINAL knockdown motion**: the way the game did it before
-  tonight's passes — a fighter hit hard is knocked ACROSS the ring, body
-  traveling, then down. Do not replace it with a tip-over-in-place fall.
-  If tonight's camera/drama work changed the trajectory, restore the
-  original travel.
+- **Keep the ORIGINAL knockdown motion**: the way the game did it HOURS
+  AGO — this afternoon's build (as of commit `a50b018`, the super-grow
+  build, BEFORE the camera FX pass `4e64c31` and the knockdown drama
+  pass `0c65f01` landed). Owner confirmed the reference when asked:
+  "Original from hours ago." A fighter hit hard is knocked ACROSS the
+  ring, body traveling, then down — exactly that motion. Do not replace
+  it with a tip-over-in-place fall. If the FX/drama passes changed the
+  trajectory or the fall, restore the `a50b018` behavior for the fall
+  itself (the drama pass's count/crawl/wobble systems stay — they start
+  AFTER he's down).
 - The one and only change: **his shape never changes while it happens.**
   Normal proportions at every frame — no vertical stretch, no
   elongation, no smooth smear. The original flight, the original
