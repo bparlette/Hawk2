@@ -3441,6 +3441,234 @@ function drawBackdrop(a, camX, t) {
   }
 }
 
+// ============================================================
+// RINGSIDE FOREGROUND — the crowd between us and the ring, seen from
+// behind (backs of heads), plus the broadcast table. Screen-space strip
+// along the bottom edge: it never zooms with the fight camera, it shakes
+// with it, and it parallaxes faster than the ring (it's nearer). Lit from
+// the ring ahead of them: dark backs, a warm rim light on top (the arena's
+// rim colour), so the depth reads near-dark → lit ring → far bowl.
+// Seats are generated once (deterministic); no per-frame allocations.
+// ============================================================
+function mixHex(hex, to, k) {
+  const a = parseInt(hex.slice(1), 16), b = parseInt(to.slice(1), 16);
+  const ch = (sh) => Math.round(((a >> sh) & 255) * (1 - k) + ((b >> sh) & 255) * k);
+  return '#' + ((1 << 24) | (ch(16) << 16) | (ch(8) << 8) | ch(0)).toString(16).slice(1);
+}
+const FG_SKIN = ['#f0c29f', '#9e6342', '#f5cfb0', '#dea178', '#f7ccb0', '#d8a682', '#e4ab84', '#6b4029', '#c98b5e', '#f5cfb8'];
+const FG_HAIR = ['#1d1826', '#4a3220', '#d9a648', '#221d2b', '#7a4a2a', '#c8cfde', '#0f0c14', '#8c2a1e'];
+const FG_CLOTH = ['#243a73', '#e8902e', '#382859', '#2d6e4e', '#b82850', '#1c2233', '#2e2e36', '#7a3be0', '#5c6b7a', '#e62e3d', '#29a3c0'];
+const FG_SPAN = W + 120;
+const FG_SEATS = [];
+(function buildForegroundSeats() {
+  let seed = 94117;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const pick = (arr) => arr[Math.floor(rnd() * arr.length)];
+  for (let row = 0; row < 2; row++) {
+    const step = (row ? 27 : 22) * (FILL_VIEW ? 1.95 : 1.25); // spaced to the head size
+    for (let x = 0; x < FG_SPAN; x += step) {
+      const dk = row ? 0.62 : 0.5;              // nearest row darkest
+      const skin = pick(FG_SKIN), hair = pick(FG_HAIR), cloth = pick(FG_CLOTH), hat = pick(FG_CLOTH);
+      FG_SEATS.push({
+        row, x: x + rnd() * 9, style: Math.floor(rnd() * 9), phase: rnd() * 6.283, dy: rnd() * 3,
+        size: 0.92 + rnd() * 0.18, cam: rnd() < 0.14, react: rnd(),
+        skin: mixHex(skin, '#0a0812', dk), skinD: mixHex(skin, '#0a0812', dk + 0.18),
+        hair: mixHex(hair, '#0a0812', dk), hairD: mixHex(hair, '#0a0812', dk + 0.18),
+        cloth: mixHex(cloth, '#0a0812', dk), clothD: mixHex(cloth, '#0a0812', dk + 0.2),
+        hat: mixHex(hat, '#0a0812', dk - 0.08)
+      });
+    }
+  }
+})();
+
+// One spectator from behind: shoulders, neck, back of the head + hair/hat,
+// rim light from the ring on the top edges. (hx, top) = head top-left.
+function drawFanBack(st, hx, top, u, rim, cheer, t) {
+  const hw = 8 * u, hh = 9 * u;
+  const cx = hx + hw / 2;
+  // Raised arms (pop pose) go behind the head, so draw them first
+  if (cheer > 0) {
+    const wave = Math.sin(t * 12 + st.phase) * 1.5 * u;
+    const ay = top - 2 * u - cheer * 3 * u;
+    const lx = hx - 4 * u + wave * 0.4, rx = hx + hw + 0.5 * u - wave * 0.4;
+    // sleeves up from the shoulders, fists at the top (lit from the ring)
+    pxRect(lx + 0.5 * u, ay + 3 * u, 3 * u, 9 * u, st.clothD);
+    pxRect(rx + 0.5 * u, ay + 3 * u, 3 * u, 9 * u, st.clothD);
+    pxRect(lx, ay, 4 * u, 3.5 * u, st.skinD);
+    pxRect(rx, ay, 4 * u, 3.5 * u, st.skinD);
+    pxRect(lx, ay, 4 * u, 1, rim);
+    pxRect(rx, ay, 4 * u, 1, rim);
+  }
+  // Shoulders / shirt (rounded: lit top band, shadowed lower sides)
+  const sw = 20 * u;
+  pxRect(cx - sw / 2 + 2 * u, top + hh, sw - 4 * u, 2 * u, st.cloth);   // rounded shoulder line
+  pxRect(cx - sw / 2, top + hh + 1.5 * u, sw, 14 * u, st.cloth);
+  pxRect(cx - sw / 2 + 2 * u, top + hh, sw - 4 * u, 1, rim);
+  pxRect(cx - sw / 2, top + hh + 5 * u, 2 * u, 10 * u, st.clothD);
+  pxRect(cx + sw / 2 - 2 * u, top + hh + 5 * u, 2 * u, 10 * u, st.clothD);
+  // Neck + ears (no face: we only ever see the back)
+  pxRect(cx - 2.5 * u, top + hh - 2 * u, 5 * u, 4 * u, st.skinD);
+  pxRect(hx - 1 * u, top + 4 * u, 1.5 * u, 3 * u, st.skin);
+  pxRect(hx + hw - 0.5 * u, top + 4 * u, 1.5 * u, 3 * u, st.skin);
+  // Head
+  const sty = st.style;
+  if (sty === 1) {                    // bald: skin dome with a ring-light shine
+    pxRect(hx + 1 * u, top - 1 * u, hw - 2 * u, 2 * u, st.skin);
+    pxRect(hx, top + 1 * u, hw, hh - 1 * u, st.skin);
+    pxRect(hx + 1 * u, top - 1 * u, hw - 2 * u, 1, rim);
+    pxRect(hx + 2 * u, top + 1 * u, 2 * u, 1, rim);
+    pxRect(hx, top + hh - 3 * u, hw, 3 * u, st.skinD);
+    return;
+  }
+  // back of the head = hair: rounded (narrower crown), shadowed nape
+  pxRect(hx + 1 * u, top - 1 * u, hw - 2 * u, 2 * u, st.hair);
+  pxRect(hx, top + 1 * u, hw, hh - 1 * u, st.hair);
+  pxRect(hx, top + hh - 3 * u, hw, 3 * u, st.hairD);
+  pxRect(hx + hw - 1.5 * u, top + 1 * u, 1.5 * u, hh - 4 * u, st.hairD);
+  if (sty === 2) {                    // cap from behind: crown + strap gap
+    pxRect(hx - 0.5 * u, top - 1 * u, hw + u, 5 * u, st.hat);
+    pxRect(hx + 2.5 * u, top + 3 * u, 3 * u, 1.5 * u, st.hair);
+    pxRect(hx - 0.5 * u, top - 1 * u, hw + u, 1, rim);
+  } else if (sty === 3) {             // afro
+    pxRect(hx - 2 * u, top - 3 * u, hw + 4 * u, hh, st.hair);
+    pxRect(hx - 1 * u, top - 3 * u, hw + 2 * u, 1, rim);
+  } else if (sty === 4) {             // ponytail
+    pxRect(cx - 1.5 * u, top + 5 * u, 3 * u, 9 * u, st.hairD);
+    pxRect(hx + 1 * u, top, hw - 2 * u, 1, rim);
+  } else if (sty === 5) {             // fedora
+    pxRect(hx - 3 * u, top + 2 * u, hw + 6 * u, 2 * u, st.hat);
+    pxRect(hx, top - 3 * u, hw, 5 * u, st.hat);
+    pxRect(hx, top - 3 * u, hw, 1, rim);
+  } else if (sty === 6) {             // beanie with cuff
+    pxRect(hx - 0.5 * u, top - 2 * u, hw + u, 6 * u, st.hat);
+    pxRect(hx - 0.5 * u, top + 3 * u, hw + u, 1.5 * u, st.hairD);
+    pxRect(hx, top - 2 * u, hw, 1, rim);
+  } else if (sty === 7) {             // mohawk
+    pxRect(hx, top + 2 * u, hw, hh - 2 * u, st.skin);
+    pxRect(cx - 1.5 * u, top - 3 * u, 3 * u, hh, st.hat);
+    pxRect(cx - 1.5 * u, top - 3 * u, 3 * u, 1, rim);
+  } else if (sty === 8) {             // grey bun
+    pxRect(cx - 2 * u, top - 3 * u, 4 * u, 3 * u, st.hair);
+    pxRect(cx - 2 * u, top - 3 * u, 4 * u, 1, rim);
+  } else {                            // short hair
+    pxRect(hx + 1 * u, top - 1 * u, hw - 2 * u, 1, rim);
+  }
+}
+
+// The broadcast table: two booth men from behind with headsets, monitors
+// facing them (so the live feed faces us), mugs, papers, a mic.
+function drawAnnouncerTable(x0, y0, u, rim, t, hype) {
+  const tw = 92 * u;
+  // Table top + skirt (lit front edge from the ring above)
+  pxRect(x0, y0, tw, 4 * u, '#2a2236');
+  pxRect(x0, y0, tw, 1, rim);
+  pxRect(x0, y0 + 4 * u, tw, 9 * u, '#141024');
+  pxRect(x0 + 2 * u, y0 + 6 * u, tw - 4 * u, 2 * u, game.arena.accent1);
+  // Monitors (screens face the booth → face us): live feed glow
+  for (let i = 0; i < 2; i++) {
+    const mx = x0 + (14 + i * 42) * u, my = y0 - 15 * u;
+    pxRect(mx, my, 20 * u, 14 * u, '#0c0a14');
+    pxRect(mx + 1.5 * u, my + 1.5 * u, 17 * u, 10 * u, '#16304a');
+    // feed: the ring band + the two fighters as blips, mirroring the fight
+    pxRect(mx + 2 * u, my + 7 * u, 16 * u, 3 * u, game.arena.matMain);
+    const f1 = (game.p1.x - RING_LEFT) / (RING_RIGHT - RING_LEFT), f2 = (game.p2.x - RING_LEFT) / (RING_RIGHT - RING_LEFT);
+    pxRect(mx + 2 * u + f1 * 14 * u, my + 4 * u, 2 * u, 4 * u, '#ff4757');
+    pxRect(mx + 2 * u + f2 * 14 * u, my + 4 * u, 2 * u, 4 * u, '#29e3f0');
+    if (Math.floor(t * 8 + i * 3) % 7 === 0) pxRect(mx + 2 * u, my + 2 * u, 16 * u, 1, 'rgba(255,255,255,0.35)');
+    pxRect(mx + 8 * u, my + 14 * u, 4 * u, 2 * u, '#0c0a14');
+  }
+  // Mugs, papers, the table mic
+  pxRect(x0 + 4 * u, y0 - 4 * u, 4 * u, 4 * u, '#e8e2d0'); pxRect(x0 + 8 * u, y0 - 3 * u, 1.5 * u, 2 * u, '#e8e2d0');
+  pxRect(x0 + tw - 10 * u, y0 - 4 * u, 4 * u, 4 * u, '#c23b3b');
+  pxRect(x0 + 36 * u, y0 - 1.5 * u, 9 * u, 1.5 * u, '#f2f2ea'); pxRect(x0 + 38 * u, y0 - 2.5 * u, 8 * u, 1, '#dcdcd0');
+  pxRect(x0 + 47 * u, y0 - 9 * u, 1, 9 * u, '#3a3a48'); pxRect(x0 + 46 * u, y0 - 11 * u, 3 * u, 3 * u, '#1c1a24');
+  // The booth men, backs to us, headsets on. A (hype) leans in and points
+  // at the ring on big moments; B (menace) sits still, turns his head.
+  for (let i = 0; i < 2; i++) {
+    const lean = i === 0 ? hype : 0;
+    const bx = x0 + (18 + i * 42) * u + lean * 4 * u, by = y0 - 4 * u - lean * 3 * u;
+    const suit = i === 0 ? '#3a1e4a' : '#1a1f2e', suitD = i === 0 ? '#24112f' : '#0f121b';
+    if (i === 0 && hype > 0.3) {     // pointing arm at the fight
+      drawLimbSegment(bx + 16 * u, by + 12 * u, bx + 26 * u, by - 8 * u - Math.sin(t * 10) * 2 * u, 3.2 * u, suit, suitD, suitD);
+      pxRect(bx + 25 * u, by - 10 * u - Math.sin(t * 10) * 2 * u, 3 * u, 3 * u, '#c98b5e');
+    }
+    pxRect(bx - 2 * u, by + 10 * u, 24 * u, 18 * u, suit);      // jacket back
+    pxRect(bx - 2 * u, by + 10 * u, 24 * u, 1, rim);
+    pxRect(bx - 2 * u, by + 14 * u, 3 * u, 14 * u, suitD);
+    pxRect(bx + 19 * u, by + 14 * u, 3 * u, 14 * u, suitD);
+    pxRect(bx + 8 * u, by + 10 * u, 4 * u, 6 * u, '#0c0a14');   // collar seam
+    const turn = i === 1 ? Math.round(Math.sin(t * 0.7) * 1.5) : 0;
+    pxRect(bx + 6 * u, by + 7 * u, 8 * u, 4 * u, '#8a5a3e');     // neck
+    pxRect(bx + 4 * u + turn, by - 2 * u, 12 * u, 11 * u, i === 0 ? '#2a1a12' : '#9aa0ae'); // hair: dark / silver
+    pxRect(bx + 4 * u + turn, by + 6 * u, 12 * u, 3 * u, i === 0 ? '#1a100a' : '#6a7080');
+    pxRect(bx + 5 * u + turn, by - 2 * u, 10 * u, 1, rim);
+    // Headset: band over the crown, cups both sides, boom mic forward
+    pxRect(bx + 3 * u + turn, by - 3 * u, 14 * u, 1.5 * u, '#2c2c38');
+    pxRect(bx + 2 * u + turn, by + 1 * u, 3 * u, 5 * u, '#1c1c26');
+    pxRect(bx + 15 * u + turn, by + 1 * u, 3 * u, 5 * u, '#1c1c26');
+    pxRect(bx + 17 * u + turn, by + 4 * u, 3 * u, 1, '#3a3a48');
+    // Monitor glow spilling on the shoulders (cool light from ahead)
+    pxRect(bx, by + 11 * u, 20 * u, 1, 'rgba(120,200,255,0.35)');
+  }
+}
+
+function drawRingsideForeground(camX) {
+  const t = performance.now() * 0.001;
+  const F = FILL_VIEW;
+  const u0 = F ? 3.0 : 1.4;            // nearer and bigger on the tall phone stage
+  const rim = game.arena.rim || 'rgba(255,246,216,0.55)';
+  const ex = crowdExcitement;
+  const kd = game.phase === 'knockdown';
+  const mom = (game.crowdMomentum || 0) / 100;
+  // Booth (bottom-left on the phone, bottom-right on desktop)
+  const tu = F ? 2.2 : 0.95;
+  const tx0 = F ? 8 : W - 92 * tu - 4;
+  const ty0 = F ? H - 46 * u0 : H - 14;
+  const tX1 = tx0 + 92 * tu;
+  const hype = Math.min(1, kd ? 1 : Math.max(0, ex - 0.45) * 2);
+  // Rows: back row a little higher/smaller, front row big and cropped by the edge
+  for (let i = 0; i < FG_SEATS.length; i++) {
+    const st = FG_SEATS[i];
+    if (st.row === 1) continue;
+    drawSeat(st, camX, u0, rim, ex, kd, mom, t, tx0, tX1);
+  }
+  drawAnnouncerTable(tx0, ty0, tu, rim, t, hype);
+  for (let i = 0; i < FG_SEATS.length; i++) {
+    const st = FG_SEATS[i];
+    if (st.row === 0) continue;
+    drawSeat(st, camX, u0, rim, ex, kd, mom, t, tx0, tX1);
+  }
+}
+
+function drawSeat(st, camX, u0, rim, ex, kd, mom, t, tx0, tX1) {
+  const front = st.row === 1;
+  const par = front ? 1.45 : 1.2;
+  const u = u0 * st.size * (front ? 1.18 : 1);
+  const x = (((st.x - camX * par) % FG_SPAN) + FG_SPAN) % FG_SPAN - 60;
+  // Back row leaves a gap for the broadcast table
+  if (!front && x + 12 * u > tx0 && x - 6 * u < tX1) return;
+  const baseTop = H - (front ? (FILL_VIEW ? 15 : 7) : (FILL_VIEW ? 31 : 11)) * u0 + st.dy * u0 * 0.6;
+  // Reaction: their side of the momentum pops first; a knockdown pops everyone
+  const sideBias = (st.x < FG_SPAN / 2 ? 1 : -1) * mom;
+  const heat = kd ? 1 : ex * 1.25 + sideBias * 0.35 - 0.3;
+  const cheer = heat > st.react ? Math.min(1, (heat - st.react) * 3) : 0;
+  const bob = cheer > 0 ? -Math.abs(Math.sin(t * 9 + st.phase)) * (3 + cheer * 2) * u0 : Math.sin(t * 2.5 + st.phase) * 0.8 * u0;
+  const top = baseTop + bob;
+  drawFanBack(st, x, top, u, rim, cheer, t);
+  // Ringside phone/camera raised over the heads: flashes on the big moments
+  if (st.cam && cheer > 0.4) {
+    const cxp = x + 10 * u, cyp = top - 12 * u;
+    pxRect(cxp, cyp, 5 * u, 4 * u, '#14121c');
+    pxRect(cxp + 1, cyp + 1, 5 * u - 2, 4 * u - 2, '#2a3a5a');
+    pxRect(cxp + 1 * u, cyp + 4 * u, 1.5 * u, 8 * u, st.skinD);
+    if (Math.floor(t * 9 + st.phase * 3) % 9 === 0) {
+      pxRect(cxp - 2 * u, cyp + 1 * u, 9 * u, 2 * u, '#fff5b8');
+      pxRect(cxp + 1.5 * u, cyp - 2 * u, 2 * u, 8 * u, '#fff5b8');
+      pxRect(cxp + 1 * u, cyp + 0.5 * u, 3 * u, 3 * u, '#ffffff');
+    }
+  }
+}
+
 function drawArenaBackground(camX) {
   const a = game.arena;
   const t = performance.now() * 0.001;
@@ -5411,6 +5639,13 @@ function render() {
 
   ctx.restore();
 
+  // Ringside crowd (backs of heads) + broadcast table: screen-space, nearer
+  // than the ring — shakes with the camera, never zooms with it
+  ctx.save();
+  ctx.translate(sx, sy);
+  drawRingsideForeground(game.camX);
+  ctx.restore();
+
   // Pie in the face: the player's view is caked until it wipes off
   if (game.p1.pieTimer > 0) {
     const a = Math.min(1, game.p1.pieTimer / 1.2) * 0.82;
@@ -5470,7 +5705,7 @@ function loop(now) {
 }
 
 // Test / probe hook (read-only use by tools; harmless in play)
-window.__IR = { drawFighter, startMove, project, PRESS, startPress, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
+window.__IR = { drawRingsideForeground, drawFighter, startMove, project, PRESS, startPress, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
 
 // Auto-focus canvas on load
 canvas.focus();

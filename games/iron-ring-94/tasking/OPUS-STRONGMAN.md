@@ -178,3 +178,14 @@ What I did instead:
 - The press probes and the as-Otto bout: **0**.
 
 **Not tested on a real phone.** Live check: recorded in the next Iron Ring commit.
+
+**Live check** (after `c96215b` deployed):
+- **Served file:** contains the `strongman` row.
+- **Live run:** the full press probe (`otto.cjs`) was re-run against https://bparlette.github.io/Hawk2/games/iron-ring-94/. Results:
+  - Ladder 15/16, then Viktor.
+  - No mash: slam + knockdown for 20 damage.
+  - Real J-key mash: escaped, 7 HP lost.
+  - Flex: 29.7 meter/s.
+  - WORLD'S STRONGEST: 35 damage + knockdown.
+  - Walk speed: 54 vs Raiden's 46.
+  - **0 errors.**
