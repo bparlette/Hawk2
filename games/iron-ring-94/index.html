@@ -359,6 +359,76 @@ function project(wx, wz, wy, camX) {
 // ============================================================
 // 2. 16-BIT WEB AUDIO SYNTHESIZER (FM / PSG CHIPS)
 // ============================================================
+// ---- Music themes (OPUS-MUSIC-SPO): original material, 16th-note steps.
+// Tokens: semitones (melody from root+24, bass from the bar's chord root),
+// '.' rest, '-' hold, 'x' dead-note bass ghost. Bars 1-2 = mel; bars 3-4 =
+// mel's first 24 steps + cad. prog = [chord root, quality] per bar.
+const CHORD = { M: [0, 4, 7], m: [0, 3, 7], '7': [0, 4, 7, 10], m7: [0, 3, 7, 10], '5': [0, 7, 12] };
+const MUSIC_SRC = {
+  title:     { bpm: 140, root: 45, kit: 'rock',   lead: 'trumpet', prog: [[0,'M'],[-2,'M'],[5,'M'],[7,'7']],
+    bass: '0 . 0 12 . 0 7 . 0 . 0 12 . 10 7 x', stabs: '..X...X...X..X..',
+    mel: '0 - 4 - 7 - 12 - . 11 12 14 12 - 7 - 9 - 7 - 5 - 4 - 5 4 2 - 0 - - -', cad: '7 . 9 . 11 . 12 -' },
+  victory:   { bpm: 150, root: 48, kit: 'funk',   lead: 'trumpet', harm: -5, prog: [[0,'M'],[5,'M'],[7,'7'],[0,'M']],
+    bass: '0 . 12 . 7 . 12 . 0 . 12 . 7 . 10 .', stabs: 'X...X...X...X...',
+    mel: '0 . 4 . 7 . 12 - - . 7 . 12 - 14 - 16 - 14 12 - . 7 . 9 - 11 - 12 - - -', cad: '16 . 14 . 12 - - -' },
+  rico:      { bpm: 146, root: 40, kit: 'funk',   lead: 'brass', prog: [[0,'m7'],[5,'7'],[0,'m7'],[10,'7']],
+    bass: '0 . 12 x . 0 . 10 . 0 12 . 7 . 10 x', stabs: '...X..X....X..X.',
+    mel: '7 . 10 . 12 - . 10 . 7 . 5 7 - . . 3 . 5 . 7 - 5 3 . 0 - - . . . .', cad: '12 . 10 . 7 . 10 12' },
+  bruno:     { bpm: 140, root: 38, kit: 'rock',   lead: 'brass', mo: -12, prog: [[0,'m'],[0,'m'],[3,'M'],[5,'7']],
+    bass: '0 . . 0 . . 3 . 0 . . 0 . 5 3 x', stabs: 'X.....X.X.......',
+    mel: '0 - - - 3 - 5 - 6 - 5 - 3 - 0 - . . 0 . 3 . 5 - 3 - 0 - -2 - 0 -', cad: '7 - 6 - 5 - 3 -' },
+  kenji:     { bpm: 150, root: 45, kit: 'taiko',  lead: 'pluck', stabInst: 'pluck', prog: [[0,'m'],[8,'M'],[0,'m'],[7,'m']],
+    bass: '0 . 0 . 7 . 0 12 . 0 . 8 . 7 . 3', stabs: '....X.......X...',
+    mel: '12 . 14 15 . 19 . 15 14 . 12 . 7 - . . 8 . 7 . 3 . 2 0 . 2 3 - 7 - . .', cad: '12 15 14 12 7 8 7 -' },
+  viktor:    { bpm: 142, root: 36, kit: 'rock',   lead: 'brass', mo: -12, harm: 7, prog: [[0,'m'],[8,'M'],[5,'m'],[7,'7']],
+    bass: '0 0 . 0 . 0 12 . 0 0 . 0 . 1 . -1', stabs: 'X..X..X.........',
+    mel: '0 - - . 3 - 2 - 0 - -1 - 0 - . . 8 - 7 - 5 - 3 - 2 - 3 - 2 - -1 -', cad: '7 - 8 - 11 - 12 -' },
+  chuckles:  { bpm: 148, root: 41, kit: 'circus', lead: 'calliope', stabInst: 'calliope', stabVol: 0.016, prog: [[0,'M'],[7,'7'],[7,'7'],[0,'M']],
+    bass: '0 . . . 7 . . . 0 . . . 7 . . .', stabs: '..X...X...X...X.', bassHold: 2.5,
+    mel: '0 . 4 . 7 . 12 . 11 . 9 . 7 . . . 5 . 9 . 12 . 9 . 5 4 2 . 0 . . .', cad: '7 9 7 4 2 . 0 .' },
+  strongman: { bpm: 140, root: 43, kit: 'march',  lead: 'calliope', stabInst: 'brass', prog: [[0,'M'],[5,'M'],[7,'7'],[0,'M']],
+    bass: '0 . . . 7 . . . 0 . . . -5 . . .', stabs: '..X...X...X...X.', bassHold: 2.5,
+    mel: '7 - . 7 12 - . 11 9 - 7 - 4 - . . 5 - . 5 9 - . 7 5 - 4 - 2 - . .', cad: '11 - 12 - 14 - 12 -' },
+  snake:     { bpm: 144, root: 47, kit: 'funk',   lead: 'guitar', mo: -12, slap: true, prog: [[0,'m7'],[0,'m7'],[5,'7'],[7,'7']],
+    bass: '0 . . 0 x 0 . 3 . 5 . 6 7 . 10 x', stabs: '.......X......X.',
+    mel: '-2 . 0 . 3 - 0 . 5 6 5 3 0 - . . 10 - 7 . 5 . 3 . 5 - 3 0 -2 - 0 -', cad: '7 . 6 . 5 . 3 .' },
+  mori:      { bpm: 142, root: 40, kit: 'taiko',  lead: 'pluck', stabInst: 'brass', prog: [[0,'m'],[1,'M'],[0,'m'],[-2,'M']],
+    bass: '0 . . 0 . . 7 . 0 . . 1 . . 0 .', stabs: 'X.......X.......',
+    mel: '12 - - - 8 - 7 - 8 - 7 - 3 - 2 - 3 - . 7 - . 8 - 7 - 2 - 0 - - -', cad: '15 - 14 - 12 - - -' },
+  duke:      { bpm: 150, root: 46, kit: 'march',  lead: 'trumpet', harm: -5, prog: [[0,'M'],[0,'M'],[5,'M'],[7,'7']],
+    bass: '0 . 7 . 0 . 7 . 0 . 7 . 5 . 4 .', stabs: 'X...X...X...X...',
+    mel: '0 . 4 . 7 . 12 - . . 7 . 12 - . . 9 . 7 . 5 . 4 . 5 - 7 - . . . .', cad: '12 . 11 . 9 . 7 .' },
+  kowalchuk: { bpm: 146, root: 38, kit: 'rock',   lead: 'organ', stabInst: 'organ', prog: [[0,'M'],[5,'M'],[0,'M'],[7,'7']],
+    bass: '0 . 0 . 0 . 12 . 0 . 0 . 7 . 5 .', stabs: '..X...X...X...X.',
+    mel: '7 9 11 12 - . 12 - . . 7 . 12 - . . 14 12 11 9 - . 7 - 9 - 11 - 7 - . .', cad: '12 . 12 . 14 - 12 -' },
+  yamanaka:  { bpm: 140, root: 43, kit: 'taiko',  lead: 'brass', mo: -12, prog: [[0,'m'],[0,'m'],[-4,'M'],[-2,'M']],
+    bass: '0 . . . . . 0 . . . 0 . 12 . 10 .', stabs: 'X.........X.....',
+    mel: '0 - - - 3 - - - 5 - 7 - 5 - 3 - 0 - - - -2 - - - 0 - 3 - 2 - - -', cad: '7 - 5 - 3 - 0 -' },
+  cometa:    { bpm: 152, root: 45, kit: 'latin',  lead: 'trumpet', harm: -3, prog: [[0,'M'],[7,'7'],[7,'7'],[0,'M']],
+    bass: '0 . . 7 . . 0 . -5 . . 7 . . 0 .', stabs: '...X..X....X..X.',
+    mel: '7 . 9 . 11 . 12 . 11 . 9 . 7 - . . 5 . 7 . 9 . 11 . 9 - 7 - 5 - . .', cad: '4 . 7 . 12 - 11 -' },
+  buck:      { bpm: 144, root: 40, kit: 'rock',   lead: 'guitar', mo: -12, stabInst: 'guitar', prog: [[0,'5'],[3,'5'],[5,'5'],[3,'5']],
+    bass: '0 0 0 0 . 0 0 . 3 . 0 0 . 5 3 .', stabs: 'X.....X.X.......',
+    mel: '0 - 3 - 5 - 6 5 3 - 0 - . . . . 0 - 3 - 5 - 3 - 7 - 6 - 5 - 3 -', cad: '10 - 7 - 5 - 7 -' },
+  aldric:    { bpm: 140, root: 38, kit: 'march',  lead: 'trumpet', harm: -5, prog: [[0,'M'],[7,'M'],[5,'M'],[7,'7']],
+    bass: '0 . . 0 7 . . . 0 . . 0 7 . 5 .', stabs: 'X..X..X.........',
+    mel: '0 - - 0 7 - - . 5 4 2 4 0 - - - 4 - - 4 9 - - . 7 5 4 5 2 - - -', cad: '7 - 11 - 12 - - -' },
+  rx94:      { bpm: 152, root: 36, kit: 'robot',  lead: 'square', stabInst: 'square', stabVol: 0.012, leadVol: 0.022, prog: [[0,'m'],[0,'m'],[8,'M'],[10,'M']],
+    bass: '0 12 0 12 0 12 0 12 0 12 0 12 3 15 5 17', stabs: '....X.......X...', bassHold: 0.9,
+    mel: '0 3 7 12 7 3 0 3 7 10 7 3 0 - . . 12 15 19 24 19 15 12 15 19 22 19 15 12 - . .', cad: '24 . 22 . 19 . 15 .' },
+  nana:      { bpm: 146, root: 41, kit: 'swing',  lead: 'piano', stabInst: 'piano', prog: [[0,'M'],[9,'7'],[2,'7'],[7,'7']],
+    bass: '0 . 7 . 12 . 7 . 0 . 7 . 12 . 7 .', stabs: '..X...X...X...X.',
+    mel: '12 . 11 12 16 . 12 . 9 . 7 . 4 . 7 . 9 . 8 9 14 . 9 . 7 . 4 . 2 . . .', cad: '7 . 5 . 4 . 0 .' }
+};
+const MUSIC = {};
+for (const id in MUSIC_SRC) {
+  const m = Object.assign({ id }, MUSIC_SRC[id]);
+  const tok = str => str.trim().split(/\s+/).map(x => (x === '.' || x === '-' || x === 'x') ? x : +x);
+  m.bass = tok(m.bass); m.mel = tok(m.mel); m.cad = tok(m.cad);
+  m.stabs = m.stabs.split('').map(ch => ch === 'X');
+  MUSIC[id] = m;
+}
+
 class SoundEngine {
   constructor() {
     this.ctx = null;
@@ -666,73 +736,185 @@ class SoundEngine {
     this._bus = this.musicBus || this.worldIn;
     try { this._bgmTick(dt); } finally { this._bus = null; }
   }
-  // Procedural music (no files). Title 118 BPM, bout 132 BPM, tension
-  // 142 BPM (+8%) a semitone up with double-time hats + a heartbeat sub-kick.
-  // Same tunes everywhere; the arena swaps the timbre (Neon §5).
+  // ---- MUSIC (OPUS-MUSIC-SPO): per-fighter themes in a 16-bit funk style --
+  // A shared rhythm-section kit (picked/slap bass, kit drums, brass stabs)
+  // under a short original theme for each opponent; the lead voice carries
+  // the character (calliope, koto pluck, square arps, stride piano, organ,
+  // mariachi trumpet...). Scheduled on the audio clock with lookahead, so
+  // the groove is tight whatever the frame rate. Urgent: +1 semitone, +8 BPM,
+  // 16th hats, heartbeat sub-kick. Theme = this.theme (opponent id).
+  _note(t, freq, dur, vol, o) {
+    const c = this.ctx, bus = this.musicBus || this.worldIn;
+    const g = c.createGain(), f = c.createBiquadFilter();
+    f.type = 'lowpass'; f.Q.value = o.q || 0.7;
+    f.frequency.setValueAtTime(o.lp0 || 8000, t);
+    if (o.lp1) f.frequency.exponentialRampToValueAtTime(o.lp1, t + Math.max(0.02, dur * (o.lpT || 0.6)));
+    const att = o.att || 0.006;
+    g.gain.setValueAtTime(0.0001, t);
+    g.gain.linearRampToValueAtTime(vol, t + att);
+    g.gain.exponentialRampToValueAtTime(0.001, t + Math.max(att + 0.01, dur));
+    f.connect(g); g.connect(bus);
+    const types = o.types || ['square'], det = o.det || [];
+    for (let i = 0; i < types.length; i++) {
+      const os = c.createOscillator();
+      os.type = types[i];
+      if (o.slide) { os.frequency.setValueAtTime(freq * o.slide, t); os.frequency.exponentialRampToValueAtTime(freq, t + (o.slideT || 0.03)); }
+      else os.frequency.setValueAtTime(freq, t);
+      if (det[i]) os.detune.value = det[i];
+      os.connect(f); os.start(t); os.stop(t + dur + 0.05);
+    }
+  }
+  _inst(name, t, freq, dur, vol) {
+    const I = {
+      brass:    { types: ['sawtooth', 'sawtooth', 'sawtooth'], det: [-9, 0, 8], lp0: 600, lp1: 3200, lpT: 0.25, q: 1.2, att: 0.018, slide: 0.97 },
+      trumpet:  { types: ['sawtooth', 'square'], det: [0, 5], lp0: 1400, lp1: 4800, lpT: 0.2, q: 1.5, att: 0.012, slide: 0.95 },
+      pluck:    { types: ['triangle', 'square'], det: [0, 1200], lp0: 5200, lp1: 500, lpT: 0.5, att: 0.002 },
+      calliope: { types: ['sine', 'sine', 'triangle'], det: [0, 1200, 1902], lp0: 6000, att: 0.012 },
+      piano:    { types: ['triangle', 'square'], det: [0, 1200], lp0: 3800, lp1: 700, lpT: 0.7, att: 0.002 },
+      square:   { types: ['square'], lp0: 9000, att: 0.002 },
+      organ:    { types: ['square', 'sine', 'sine'], det: [0, 1200, -1200], lp0: 2400, att: 0.006 },
+      guitar:   { types: ['sawtooth', 'sawtooth', 'square'], det: [0, 702, -1200], lp0: 2600, lp1: 1100, lpT: 0.8, q: 5, att: 0.004 }
+    };
+    this._note(t, freq, dur, vol, I[name] || I.brass);
+  }
+  _bass(t, freq, dur, slap) {
+    this._note(t, freq, dur, 0.15, { types: ['square', 'triangle'], lp0: slap ? 2800 : 1500, lp1: 320, lpT: 0.5, q: 5, att: 0.003 });
+    if (slap) { this._note(t, freq * 2, 0.05, 0.05, { types: ['triangle'], lp0: 5000, att: 0.001 }); this.noise(0.012, 0.05, 2500, 7000, t - this.ctx.currentTime); }
+  }
+  _drums(kit, st, t, urgent) {
+    const d = t - this.ctx.currentTime;
+    const kick = v => this._note(t, 46, 0.16, v, { types: ['sine'], slide: 3.2, slideT: 0.07, att: 0.002 });
+    const snare = (v = 1) => { this.noise(0.1, 0.085 * v, 1300, 7000, d); this.tone(190, 0.05, 'triangle', 0.06 * v, 150, d); };
+    const hat = (v = 1, open) => this.noise(open ? 0.13 : 0.025, 0.026 * v, 7000, 13000, d);
+    const tom = (f0, v = 1) => this._note(t, f0, 0.3, 0.16 * v, { types: ['sine', 'triangle'], slide: 1.6, slideT: 0.12, att: 0.003 });
+    const block = () => this.tone(1650, 0.025, 'square', 0.03, 1500, d);
+    switch (kit) {
+      case 'funk':
+        if (st === 0 || st === 6 || st === 10) kick(0.16);
+        if (st === 4 || st === 12) snare(1); else if (st === 9 || st === 15) snare(0.3);
+        if (st === 14) hat(1, true); else hat(st % 2 ? 0.55 : 1);
+        break;
+      case 'rock':
+        if (st === 0 || st === 8 || st === 10) kick(0.17);
+        if (st === 4 || st === 12) snare(1.1);
+        if (st % 2 === 0 || urgent) hat(st % 4 === 0 ? 1 : 0.7);
+        break;
+      case 'march':
+        if (st === 0 || st === 8) kick(0.15);
+        if (st === 4 || st === 12) snare(1.1); else if (st >= 13 || st === 7) snare(0.4);
+        if (urgent) hat(0.6);
+        break;
+      case 'latin':
+        if (st === 0 || st === 7 || st === 8) kick(0.14);
+        if (st === 0 || st === 3 || st === 6 || st === 10 || st === 12) block();
+        if (st === 4 || st === 12) snare(0.6);
+        hat(st % 2 ? 0.5 : 0.9);
+        break;
+      case 'circus':
+        if (st === 0 || st === 8) kick(0.14);
+        if (st === 4 || st === 12) { snare(0.6); hat(1.2, true); }
+        if (urgent) hat(0.5);
+        break;
+      case 'taiko':
+        if (st === 0) tom(70, 1.1); if (st === 3 || st === 11) tom(95, 0.7); if (st === 8) tom(70, 0.9);
+        if (st === 12) snare(0.9);
+        if (st % 4 === 2 || urgent) hat(0.6);
+        break;
+      case 'robot':
+        if (st % 4 === 0) kick(0.15);
+        if (st === 4 || st === 12) { snare(0.8); this.tone(880, 0.03, 'square', 0.025, 220, d); }
+        this.tone(st % 2 ? 6000 : 9000, 0.012, 'square', 0.008, null, d);
+        break;
+      case 'swing':
+        if (st === 0 || st === 8) kick(0.13);
+        if (st === 4 || st === 12) snare(0.7);
+        if (st === 0 || st === 3 || st === 4 || st === 7 || st === 8 || st === 11 || st === 12 || st === 15) hat(st % 4 === 3 ? 0.5 : 0.9);
+        break;
+    }
+  }
+  _theme() {
+    if (this.bgmMode === 'title') return MUSIC.title;
+    if (this.bgmMode === 'victory') return MUSIC.victory;
+    return MUSIC[this.theme] || MUSIC.rico;
+  }
   _bgmTick(dt) {
-    if (!this.enabled || !this.ctx || this.bgmMode === 'none') return;
+    if (!this.enabled || !this.ctx || this.bgmMode === 'none') { this.mNext = 0; return; }
+    const th = this._theme();
     const urgent = this.bgmMode === 'urgent';
-    const stepDur = this.bgmMode === 'title' ? 60 / 118 / 4 : (urgent ? 60 / 142 / 4 : (this.bgmMode === 'victory' ? 0.13 : 60 / 132 / 4));
-    this.bgmTimer -= dt;
-    if (this.bgmTimer > 0) return;
-    this.bgmTimer += stepDur;
-    if (this.bgmTimer < 0) this.bgmTimer = stepDur;
-    const s = this.bgmStep++ % 32;
-
-    if (this.bgmMode === 'title') {
-      // FM-ish brass fanfare: saw + square stacked lead, slap bass
-      const bass = [110,0,110,0,130.8,0,146.8,0, 110,0,110,0,164.8,0,146.8,0,
-                    98,0,98,0,110,0,130.8,0, 146.8,0,146.8,164.8,130.8,0,110,0];
-      const lead = [440,0,523,0,659,0,587,523, 440,0,0,0,392,0,440,0,
-                    392,0,440,0,523,0,587,0, 659,0,587,0,523,440,392,0];
-      if (bass[s]) { this.tone(bass[s], 0.1, 'triangle', 0.09); this.noise(0.015, 0.03, 2000, 6000); }
-      if (lead[s]) { this.tone(lead[s], 0.11, 'sawtooth', 0.03); this.tone(lead[s] * 2.003, 0.08, 'square', 0.018); }
-      if (s % 4 === 0) this.tone(90, 0.07, 'sine', 0.09, 38);
-      if (s % 4 === 2) this.noise(0.04, 0.04, 1500, 5000);
-      return;
+    const key = th.id + (urgent ? '!' : '');
+    if (key !== this.mKey) {
+      // a new piece (or the urgent shift) starts on the bar; urgent keeps its place
+      if (!this.mKey || this.mKey.replace('!', '') !== th.id) this.bgmStep = 0;
+      this.mKey = key;
     }
-    if (this.bgmMode === 'fight' || urgent) {
-      const mul = urgent ? 1.0595 : 1.0; // +1 semitone
-      const bass = [110,110,0,110, 130.8,0,146.8,130.8, 110,110,0,110, 164.8,0,146.8,0,
-                    87.3,87.3,0,87.3, 98,0,110,0, 130.8,0,146.8,0, 164.8,146.8,130.8,98];
-      const riff = [0,0,440,0, 523,0,587,0, 659,0,587,523, 440,0,392,0,
-                    349,0,392,0, 440,0,523,0, 587,0,659,0, 784,659,587,523];
-      const A = this.arena || 'metro';
-      const b = bass[s] * mul, r = riff[s] * mul;
-      if (A === 'carnival') {
-        // minor calliope over an oom-pah tuba
-        if (s % 4 === 0 && bass[s]) this.tone(b / 2, 0.14, 'triangle', 0.11);
-        if (s % 4 === 2) { const rt = (bass[s - 2] || 110) * mul; this.tone(rt * 1.5, 0.06, 'square', 0.02); this.tone(rt * 1.19 * 2, 0.06, 'square', 0.015); }
-        if (r) { this.tone(r, 0.1, 'sine', 0.05); this.tone(r * 2.004, 0.09, 'sine', 0.02); this.tone(r / 2, 0.1, 'triangle', 0.02); }
-        if (s % 8 === 0) this.tone(80, 0.08, 'sine', 0.1, 40);
-        if (s % 8 === 4) this.noise(0.08, 0.03, 3000, 9000);
-      } else {
-        if (b) this.tone(b, 0.09, A === 'harbor' || A === 'tokyo' ? 'square' : (A === 'vegas' ? 'triangle' : 'sawtooth'), A === 'vegas' ? 0.075 : 0.055);
-        if (r) {
-          if (A === 'harbor') { this.tone(r, 0.09, 'sawtooth', 0.032); this.tone(r * 1.007, 0.09, 'sawtooth', 0.028); }
-          else if (A === 'tokyo') this.tone(r, 0.06, 'triangle', 0.055);
-          else if (A === 'vegas') { if (s % 2 === 0) { this.tone(r, 0.07, 'sawtooth', 0.03); this.tone(r, 0.07, 'square', 0.025); } }
-          else this.tone(r, 0.085, 'square', 0.04);
-        } else if (A === 'tokyo' && riff[s - 1]) {
-          this.tone(riff[s - 1] * mul * 2, 0.05, 'triangle', 0.035); // koto-ish arpeggio fill
-        }
-        if (A === 'metro' && s % 8 === 4) { const rt = 220 * mul; [1, 1.26, 1.5].forEach(q => this.tone(rt * q, 0.06, 'triangle', 0.018)); }
-        if (A === 'harbor' && s % 16 === 12) { this.tone(1760, 0.05, 'square', 0.03); this.noise(0.04, 0.04, 3000, 9000); }
-        // 16-bit drum groove
-        if (s % 4 === 0 || s === 10 || s === 26) this.tone(110, 0.065, 'sine', 0.11, 36);
-        if (s % 8 === 4) this.noise(0.06, 0.07, 900, 4200);
-        const hat = A === 'vegas' ? (s % 4 === 0 || s % 4 === 3) : (s % 2 === 1);
-        if (hat || urgent) this.noise(0.02, 0.025, 4500, 9000);
-      }
-      // tension: heartbeat sub-kick on the bar
-      if (urgent && s % 8 === 0) { this.tone(55, 0.12, 'sine', 0.16, 30); this.tone(50, 0.12, 'sine', 0.12, 28, stepDur * 1.4); }
-      return;
+    const c = this.ctx;
+    const bpm = th.bpm + (urgent ? 8 : 0);
+    const stepDur = 60 / bpm / 4;
+    if (!this.mNext || this.mNext < c.currentTime - 0.25) this.mNext = c.currentTime + 0.06;
+    while (this.mNext < c.currentTime + 0.14) {
+      this._mStep(th, this.bgmStep++, this.mNext, stepDur, urgent);
+      this.mNext += stepDur;
     }
-    if (this.bgmMode === 'victory') {
-      const fanfare = [523,0,659,0,784,0,1046,0, 0,0,784,0,1046,0,0,0,
-                       587,0,698,0,880,0,1174,0, 1046,0,987,0,1046,0,0,0];
-      if (fanfare[s]) this.tone(fanfare[s], 0.14, 'square', 0.06);
-      if (s % 4 === 0) this.tone(130.8, 0.12, 'triangle', 0.08);
+  }
+  _mStep(th, step, t, sd, urgent) {
+    const mul = urgent ? 1.0595 : 1;
+    const hz = m => 440 * Math.pow(2, (m - 69) / 12) * mul;
+    const st = step % 16, bar = Math.floor(step / 16) % 4;
+    const [cr, cq] = th.prog[bar];
+    // bass (+ dead-note ghosts)
+    const bt = th.bass[st];
+    if (bt === 'x') this.noise(0.03, 0.05, 300, 900, t - this.ctx.currentTime);
+    else if (typeof bt === 'number') this._bass(t, hz(th.root + cr + bt), sd * (th.bassHold || 1.6), bt >= 12 || th.slap);
+    // brass / chord stabs on the off-beats
+    if (th.stabs[st]) {
+      const iv = CHORD[cq] || CHORD.M;
+      for (const q of iv) this._inst(th.stabInst || 'brass', t, hz(th.root + 12 + cr + q), sd * 1.3, (th.stabVol || 0.02));
+    }
+    // lead: bars 1-2 the theme, bars 3-4 the theme with its cadence
+    const ms = (bar % 2) * 16 + st;
+    const line = bar < 2 || ms < 24 ? th.mel : null;
+    const tok = line ? line[ms] : th.cad[ms - 24];
+    if (typeof tok === 'number') {
+      let holds = 0;
+      const seq = bar < 2 || ms < 24 ? th.mel : th.cad, i0 = bar < 2 || ms < 24 ? ms : ms - 24;
+      for (let i = i0 + 1; i < seq.length && seq[i] === '-'; i++) holds++;
+      const f = hz(th.root + 24 + (th.mo || 0) + tok);
+      this._inst(th.lead, t, f, sd * (holds + 1) * 0.92, th.leadVol || 0.034);
+      if (th.harm) this._inst(th.lead, t, f * Math.pow(2, th.harm / 12), sd * (holds + 1) * 0.92, (th.leadVol || 0.034) * 0.5);
+    }
+    this._drums(th.kit, st, t, urgent);
+    if (urgent) {
+      if (st % 2 === 1) this.noise(0.02, 0.02, 7000, 13000, t - this.ctx.currentTime);
+      if (st === 0) { this._note(t, 55, 0.14, 0.15, { types: ['sine'], slide: 1.4, att: 0.002 }); this._note(t + sd * 1.4, 50, 0.14, 0.11, { types: ['sine'], slide: 1.4, att: 0.002 }); }
+    }
+  }
+  // Stingers, in the same brass-and-bass voice as the themes
+  stinger(kind) {
+    if (!this.enabled || !this.ctx) return;
+    const th = MUSIC[this.theme] || MUSIC.rico;
+    const t = this.ctx.currentTime + 0.02;
+    const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+    const r = th.root;
+    const crash = (d = 0) => this.noise(0.6, 0.04, 5000, 12000, d + 0.02);
+    if (kind === 'round') {
+      // two hard stabs, the second a fourth up
+      [0, 5].forEach((k, i) => {
+        for (const q of [0, 4, 7]) this._inst('brass', t + i * 0.13, hz(r + 24 + k + q), 0.12, 0.022);
+        this._bass(t + i * 0.13, hz(r + k), 0.12, true);
+      });
+      crash(0.13);
+    } else if (kind === 'kd') {
+      // a falling brass cluster over a low hit
+      [12, 11, 10].forEach((k, i) => this._inst('brass', t + i * 0.07, hz(r + 24 + k), 0.18, 0.025));
+      for (const q of [0, 1, 6]) this._inst('brass', t + 0.21, hz(r + 12 + q), 0.7, 0.018);
+      this._bass(t + 0.21, hz(r - 12 + 12), 0.6, false);
+      crash(0.21);
+    } else if (kind === 'ko') {
+      // up the triad, then the held chord
+      [0, 4, 7].forEach((k, i) => this._inst('trumpet', t + i * 0.09, hz(r + 24 + k), 0.1, 0.028));
+      for (const q of [0, 4, 7, 12]) this._inst('brass', t + 0.27, hz(r + 24 + q), 0.9, 0.018);
+      this._bass(t + 0.27, hz(r), 0.7, true);
+      crash(0.27);
     }
   }
 }
@@ -921,7 +1103,7 @@ window.__dbg = window.__dbg || {};
 Object.defineProperty(window.__dbg, 'audio', { enumerable: true, get: () => ({
   state: sfx.ctx ? sfx.ctx.state : 'no-context',
   enabled: sfx.enabled,
-  music: sfx.bgmMode, arena: sfx.arena || null,
+  music: sfx.bgmMode, theme: sfx.bgmMode === 'title' || sfx.bgmMode === 'victory' ? sfx.bgmMode : (sfx.theme || null), bpm: (sfx._theme ? sfx._theme().bpm : 0) + (sfx.bgmMode === 'urgent' ? 8 : 0), arena: sfx.arena || null,
   world: sfx.worldState || 'normal', heartbeatBpm: sfx.hbBpm ? Math.round(sfx.hbBpm) : 0,
   booth: BOOTH.state, clips: BOOTH.total, decoded: BOOTH.decoded, decodeFailed: BOOTH.failed,
   speaking: BOOTH.cur ? BOOTH.cur.chan : null, fired: Object.assign({}, BOOTH.fired), lastLines: BOOTH.log.slice(-10)
@@ -1738,7 +1920,7 @@ function crowdThrow(n) {
 }
 const THROW_G = FILL_VIEW ? 900 : 420;
 function updateCrowdFX(dt, fight) {
-  const live = fight && game.phase === 'active';
+  const live = fight && game.phase === 'active' && !game.paused;
   // stall clock: any swing resets it (startMove); boo swells after ~5 s
   CRWD.stall = live ? CRWD.stall + dt : 0;
   const booT = CRWD.stall > 5 ? Math.min(1, (CRWD.stall - 5) / 1.5) : 0;
@@ -1995,6 +2177,7 @@ function startBout(oppIdx, isCircuit) {
   const opp = OPPONENTS[oppIdx];
   game.arena = ARENAS[opp.arena];
   sfx.arena = opp.arena;
+  sfx.theme = opp.id;
   game.p1 = createFighter(PLAYER_CONFIG, true);
   game.p2 = createFighter(opp, false);
   game.ref = createRef();
@@ -2345,6 +2528,7 @@ function triggerKnockdown(victim, attacker, dir) {
   REPLAY.pendT = 0.5; REPLAY.kdOpp = !victim.isPlayer; REPLAY.atFinish = false;
   if (victim.isPlayer) FX.dv = 0.5;
   voiceKnockdown(victim, attacker, crowdWasBehindVictim);
+  sfx.stinger('kd');
   game.bannerText = 'DOWN!';
   game.bannerSub = victim.knockdownsRound >= 3 ? '3RD KNOCKDOWN — TKO!' : (victim.isPlayer ? 'MASH PUNCH TO GET UP!' : 'REFEREE COUNTING...');
   game.bannerTimer = 1.6;
@@ -3729,6 +3913,7 @@ function finishMatch(winner, method) {
   game.bannerTimer = 2.4;
   sfx.sfxBell(3);
   sfx.sfxRoar(2.2);
+  if (method !== 'DECISION') sfx.stinger('ko');
   sfx.bgmMode = winner.isPlayer ? 'victory' : 'none';
   voiceFinish(winner, method);
   // TV mode: the finish, again, in slow motion (the result banner holds for it)
@@ -3743,7 +3928,7 @@ function update(dt) {
   updateFX(dt);
   updateReplay(dt);
   BOOTH.update();
-  if (game.screen === 'fight' && game.p1) updateVoiceDirector(dt);
+  if (game.screen === 'fight' && game.p1 && !game.paused) updateVoiceDirector(dt);   // nothing to chant about while paused
   crowdExcitement = Math.max(0, crowdExcitement - dt * 0.45);
   game.ropeBendLeft *= Math.pow(0.008, dt);
   if (game.bellT > 0) game.bellT -= dt;
@@ -3888,6 +4073,7 @@ function update(dt) {
       game.bannerSub = '';
       game.bannerTimer = 0.65;
       sfx.sfxBell(2);
+      sfx.stinger('round');
     }
     if (game.phaseTimer <= 0) {
       game.phase = 'active';
