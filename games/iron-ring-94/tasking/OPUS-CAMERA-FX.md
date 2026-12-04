@@ -84,3 +84,77 @@ from a menu. Build EXACTLY these seven — nothing else from the menu
 - DONE entry in this file: what you built per item (1–7), the tech route
   for the screen effects, measured frame cost, screenshot locations,
   live-check result, and anything not tested on a real phone.
+
+## DONE — 2026-12-04 (Opus)
+
+All seven items are in `games/iron-ring-94/index.html`. There are two seams:
+- `applyFightCamera()` is the world transform. It replaces the old portrait-only zoom.
+- `drawScreenFX()` is a screen-space layer drawn after the foreground crowd and under the HUD.
+
+State lives in one `FX` object. `updateFX(dt)` runs every frame.
+
+1. **Hurt vision + double vision.**
+   - Hurt vision starts when the player is below 35% HP. `FX.hurtK` = 0.35 → 1.0 as HP goes from 35% → 0, eased.
+   - It brings a dark elliptical vignette that breathes faster the worse he is, and desaturates the canvas (CSS `saturate()` down to 0.5).
+   - Double vision is a 0.5 s ghost of the scene, offset 2–6 px at α ≤ 0.33. It fires on any hit to the player of 15+ damage, a super, or a knockdown.
+2. **Blood on the lens.**
+   - A pool of 28 preallocated pixel-art droplets: a body, a highlight, two spatter specks and an optional drip.
+   - Mostly at the screen edges and corners; each fades within 4 s.
+   - Spawns:
+     - 5 drops on every knockdown
+     - 3 on a super
+     - 1–2 on a heavy hit to a man under 50% HP
+     - 1 on any hit to a man under 25% HP
+     - 2 on a suplex
+3. **Living camera** (portrait and desktop).
+   - Portrait zoom target is 1.45–2.5× (desktop 1.0–1.28×). It pushes in as they close and eases out as they part (rate dt×2.2).
+   - It is always capped by a fit limit so both fighters and their shadows stay in frame. Measured: 1.29× at 220 px apart, 2.26× at 40 px.
+   - Punch-zoom: +20% on a super, +30% on a knockdown. Envelope is 0.1 s in, held to 0.35 s, eased out by 1.0 s.
+4. **Dazed tilt.** While either fighter is dizzy, the world camera rolls slowly (±0.05 rad at 1.7 rad/s) and adds 6% zoom. It eases back out when the dizzy ends. The HUD never tilts.
+5. **Muffled world.**
+   - The SoundEngine now has a world bus: music + crowd → lowpass → duck gain → out. Punches stay dry.
+   - Below 35% HP the lowpass slides 18 kHz → 650 Hz and the world ducks to 45%, both following hurtK (measured 1.4–1.8 kHz at 12% HP).
+   - Also on the dry path:
+     - A lub-dub heartbeat at 74→118 bpm.
+     - A faint 3.52 kHz ear ring at gain 0.008×hurtK, faded rather than re-created.
+   - `sfx.worldState` reads 'hurt' / 'normal'. The sound pass extends this same state machine.
+6. **Rope cam.**
+   - Any rope bounce (impact > 35) makes the three ropes ripple out of phase as the bend decays (cos 34 rad/s, 1.2 s).
+   - A hard bounce (impact > 70) also gives one 0.24 s camera jostle toward that side (5 px over, 2 px down) and a rope-creak noise.
+   - Measured: a 260 px/s bounce into the right ropes → bend 11, jolt fired.
+7. **Flashbulb storm.** For 1 s after a knockdown the crowd fires 3 flashes per frame, with the flash cap raised to 40 for the storm only (normal cap stays 12).
+
+**Off-ramps.**
+- `resetFX()` runs at bout start (including rematch) and at every round start. It clears blood, tilt, double vision, storm, punch-zoom and rope clocks.
+- Hurt vision only counts during the active and knockdown phases, so it fades out at round end and KO.
+- The CSS filter is cleared on every non-fight screen.
+
+**Tech route and cost.**
+- Vignette: a 64×128 offscreen gradient, built once and stretched.
+- Desaturation: a CSS filter on the canvas element, written only when its quantised value changes.
+- Blood: plain pixel rects.
+- Double vision: the one self-copy (`drawImage(canvas)`). It runs only for its 0.5 s, at the game's native 384-wide canvas (not device resolution).
+- Measured in headless Chromium (software raster, so a real phone's GPU should do better):
+  - `drawScreenFX` with everything maxed (full hurt vision, 28 drops) = 0.80 ms phone / 0.36 ms desktop.
+  - With the double-vision copy also running = 1.79 ms / 0.38 ms.
+  - `updateFX` = 0.001 ms.
+  - Frame interval held at 16.7 ms median and 16.8 ms p95.
+
+**Evidence** (390×844, in `verify/`). Debug hooks were used: `__IR.game.p1.hp` to set low HP, `FX.dv` re-armed for the double-vision frame, and the opponent set to dizzy for the tilt. Knockdowns come from a real cross keypress against an opponent left on 2 HP.
+- a: `camfx-a-hurt-doublevision.png`
+- b: `camfx-b-knockdown-storm-blood.png` (blood + flashbulb storm + punch-zoom)
+- c: `camfx-c-before-live-camera.png` (the live page before this push) vs `camfx-c-after-living-camera.png`, at the same 40 px separation
+- d: `camfx-d-dazed-tilt.png`
+- e: `camfx-e-rope.png`
+
+**Checks.**
+- Soak: all 16 opponents × 25 s of AI play, 0 errors.
+- FX probe run: 0 errors.
+- Full phone flow (title → bout 1 win → jump to the final bout → champion → exhibition select → a bout), real keys: 0 errors. Time-to-result per bout is the same as the pre-change build (15.2 s vs 15.1 s).
+
+**Foreground-crowd live check** (commit 5e6081e): `camfx-c-before-live-camera.png` was shot on the served page and shows the ringside backs of heads and the broadcast table live, with 0 errors.
+
+**Not tested on a real phone:**
+- How the audio sounds: muffle depth, heartbeat level, ear ring. The owner's phone is the audio gate.
+- Real-GPU frame cost.
+- Whether the tilt or the double vision feels nauseating in hand.

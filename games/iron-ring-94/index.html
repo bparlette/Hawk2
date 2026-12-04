@@ -370,8 +370,65 @@ class SoundEngine {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) this.ctx = new AC();
     }
+    this.ensureBus();
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
+    }
+  }
+  // World bus: music + crowd go through lowpass → duck gain; punches, the
+  // heartbeat and the ear ring stay dry (they are inside your head).
+  ensureBus() {
+    if (this.worldIn || !this.ctx) return;
+    const c = this.ctx;
+    this.worldIn = c.createGain();
+    this.worldLP = c.createBiquadFilter();
+    this.worldLP.type = 'lowpass';
+    this.worldLP.frequency.value = 18000;
+    this.worldLP.Q.value = 0.7;
+    this.worldDuck = c.createGain();
+    this.worldIn.connect(this.worldLP);
+    this.worldLP.connect(this.worldDuck);
+    this.worldDuck.connect(c.destination);
+    this.hbT = 0;
+    this.worldState = 'normal';
+  }
+  // ONE audio state machine for the fight (camera-FX pass seeds it; the
+  // knockdown-drama and sound passes extend the same states):
+  //   normal → hurt (player under 35% HP: world muffles + ducks, heartbeat
+  //   races, faint ear ring) → back to normal as he recovers / round resets.
+  updateWorldAudio(dt, hurt) {
+    if (!this.ctx || !this.worldIn) return;
+    const now = this.ctx.currentTime;
+    const k = this.enabled ? hurt : 0;
+    const lp = 18000 * Math.pow(650 / 18000, k);
+    const duck = 1 - 0.55 * k;
+    if (Math.abs((this._lpSet || 18000) - lp) > 40) { this.worldLP.frequency.setTargetAtTime(lp, now, 0.12); this._lpSet = lp; }
+    if (Math.abs((this._duckSet === undefined ? 1 : this._duckSet) - duck) > 0.01) { this.worldDuck.gain.setTargetAtTime(duck, now, 0.12); this._duckSet = duck; }
+    this.worldState = k > 0.05 ? 'hurt' : 'normal';
+    // Heartbeat: lub-dub, racing faster the worse he is
+    if (k > 0.05) {
+      this.hbT -= dt;
+      if (this.hbT <= 0) {
+        this.hbT = 60 / (74 + 44 * k);
+        this.tone(58, 0.11, 'sine', 0.42 * k, 42);
+        this.tone(50, 0.12, 'sine', 0.32 * k, 38, 0.17);
+      }
+    } else {
+      this.hbT = 0;
+    }
+    // Ear ring: one quiet sine, faded in and out (never re-created)
+    if (k > 0.05 && !this.ring) {
+      this.ring = this.ctx.createOscillator();
+      this.ringG = this.ctx.createGain();
+      this.ring.type = 'sine';
+      this.ring.frequency.value = 3520;
+      this.ringG.gain.value = 0;
+      this.ring.connect(this.ringG); this.ringG.connect(this.ctx.destination);
+      this.ring.start();
+    }
+    if (this.ring) {
+      const rv = k > 0.05 ? 0.008 * k : 0;
+      if (Math.abs((this._ringSet || 0) - rv) > 0.0005) { this.ringG.gain.setTargetAtTime(rv, now, 0.3); this._ringSet = rv; }
     }
   }
   toggle() {
@@ -390,7 +447,7 @@ class SoundEngine {
     gain.gain.setValueAtTime(vol, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
     osc.connect(gain);
-    gain.connect(this.ctx.destination);
+    gain.connect(this._bus || this.ctx.destination);
     osc.start(t);
     osc.stop(t + dur + 0.02);
   }
@@ -410,7 +467,7 @@ class SoundEngine {
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(vol, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    src.connect(f1); f1.connect(f2); f2.connect(gain); gain.connect(this.ctx.destination);
+    src.connect(f1); f1.connect(f2); f2.connect(gain); gain.connect(this._bus || this.ctx.destination);
     src.start(t);
   }
   sfxWhiff(heavy = false) {
@@ -464,7 +521,9 @@ class SoundEngine {
     this.sfxCrowd(0.75);
   }
   sfxCrowd(dur = 0.5) {
+    this._bus = this.worldIn;
     this.noise(dur, 0.11, 350, 1800);
+    this._bus = null;
   }
   sfxCount(n) {
     this.tone(n >= 10 ? 220 : 520 + n * 22, n >= 10 ? 0.45 : 0.11, 'square', 0.14);
@@ -478,6 +537,11 @@ class SoundEngine {
     this.tone(784, 0.14, 'square', 0.13, 784, 0.12);
   }
   updateBgm(dt) {
+    // Music rides the world bus (muffled with the crowd when he's hurt)
+    this._bus = this.worldIn;
+    try { this._bgmTick(dt); } finally { this._bus = null; }
+  }
+  _bgmTick(dt) {
     if (!this.enabled || !this.ctx || this.bgmMode === 'none') return;
     const stepDur = this.bgmMode === 'urgent' ? 0.105 : (this.bgmMode === 'title' ? 0.16 : 0.13);
     this.bgmTimer -= dt;
@@ -1264,6 +1328,42 @@ const particles = [];
 const popups = [];
 const crowdFlashes = [];
 let crowdExcitement = 0;
+
+// ---- Camera & damage FX state (screen-space layer + camera transform) ----
+const FX = {
+  zoom: 1, zoomR: 1,   // living camera (eased) and rendered (with punch-zoom)
+  pz: -1, pzAmp: 0,    // punch-zoom clock (s since trigger; <0 = idle)
+  tilt: 0,             // dazed tilt 0..1
+  dv: 0,               // double vision timer (s)
+  hurtK: 0,            // player hurt vision 0..1
+  storm: 0,            // flashbulb storm timer (s)
+  bumpT: -1, bumpDir: 0, // rope-cam jolt
+  ropeTL: 9, ropeTR: 9,  // rope ripple clocks
+  sat: '',             // last CSS saturate() applied (only rewritten on change)
+  t: 0
+};
+// Lens blood: a fixed pool, reused (no per-frame allocation)
+const BLOOD = [];
+for (let i = 0; i < 28; i++) BLOOD.push({ on: false, x: 0, y: 0, r: 0, life: 0, drip: 0, dripMax: 0, s1: 0, s2: 0 });
+let bloodNext = 0;
+function splatBlood(n) {
+  for (let k = 0; k < n; k++) {
+    const b = BLOOD[bloodNext]; bloodNext = (bloodNext + 1) % BLOOD.length;
+    // mostly the edges and corners of the lens
+    const edge = Math.random();
+    if (edge < 0.7) { b.x = Math.random() < 0.5 ? Math.random() * W * 0.22 : W - Math.random() * W * 0.22; b.y = 20 + Math.random() * (H - 40); }
+    else { b.x = Math.random() * W; b.y = Math.random() < 0.5 ? 10 + Math.random() * H * 0.12 : H - 10 - Math.random() * H * 0.14; }
+    b.r = FILL_VIEW ? 3 + Math.random() * 5 : 1.5 + Math.random() * 2.5;
+    b.life = 4; b.drip = 0; b.dripMax = Math.random() < 0.6 ? 4 + Math.random() * 14 : 0;
+    b.s1 = Math.random() * 6.28; b.s2 = 0.5 + Math.random(); b.on = true;
+  }
+}
+function punchZoom(amp) { FX.pz = 0; FX.pzAmp = Math.max(amp, FX.pz >= 0 && FX.pz < 0.35 ? FX.pzAmp : 0); }
+function resetFX() {
+  FX.pz = -1; FX.pzAmp = 0; FX.tilt = 0; FX.dv = 0; FX.hurtK = 0; FX.storm = 0; FX.bumpT = -1;
+  FX.ropeTL = FX.ropeTR = 9;
+  for (let i = 0; i < BLOOD.length; i++) BLOOD[i].on = false;
+}
 // Things on the canvas: a dropped weapon (street fighter), discarded hockey gloves
 const props = [];
 
@@ -1444,6 +1544,7 @@ function startBout(oppIdx, isCircuit) {
   game.winMethod = '';
   game.clinch = null;
   game.press = null;
+  resetFX();
   game.clinchPressure = 0;
   game.crowdMomentum = game.arena.crowdBias || 0;
   game.screen = 'tale';
@@ -1470,6 +1571,7 @@ function beginRound() {
   game.ropeBendRight = 0;
   game.clinch = null;
   game.press = null;
+  resetFX();
   game.clinchPressure = 0;
   // Each round the crowd resets to the venue's home bias
   game.crowdMomentum = game.arena.crowdBias || 0;
@@ -1565,6 +1667,7 @@ function startMove(f, moveKey) {
     game.superFlash = 0.28;
     game.hitstop = 0.14;
     sfx.sfxSuperFlash();
+    punchZoom(0.2);
     spawnPopup(f.x, f.z, 54, m.callout || (m.name + '!'), '#ffe047');
   } else {
     if (f.stam < Math.max(4, m.stamCost * 0.45)) return false;
@@ -1626,6 +1729,11 @@ function triggerKnockdown(victim, attacker, dir) {
   }
   victim.getupProgress = 0;
   victim.getupTarget = 72 + victim.knockdownsTotal * 32;
+  // Camera & damage FX: flashbulb storm, punch-zoom, lens blood, (player) double vision
+  FX.storm = 1.0;
+  punchZoom(0.3);
+  splatBlood(5);
+  if (victim.isPlayer) FX.dv = 0.5;
   game.bannerText = 'DOWN!';
   game.bannerSub = victim.knockdownsRound >= 3 ? '3RD KNOCKDOWN — TKO!' : (victim.isPlayer ? 'MASH PUNCH TO GET UP!' : 'REFEREE COUNTING...');
   game.bannerTimer = 1.6;
@@ -1728,6 +1836,13 @@ function resolveHit(atk, def) {
 
   atk.sp = Math.min(100, atk.sp + m.spGain + (isCounter ? 10 : 0));
   def.sp = Math.min(100, def.sp + Math.round(dmg * 0.7));
+
+  // Damage FX: double vision on the player after a haymaker-class hit; blood
+  // on the lens when either man is beaten bad (big hits, low-HP exchanges)
+  if (def.isPlayer && (m.kind === 'super' || dmg >= 15)) FX.dv = 0.5;
+  if (m.kind === 'super') splatBlood(3);
+  else if (m.kind === 'heavy' && def.hp < def.maxHp * 0.5) splatBlood(1 + (dmg >= 15 ? 1 : 0));
+  else if (def.hp < def.maxHp * 0.25) splatBlood(1);
 
   game.hitstop = m.hitstop + (isCounter ? 0.04 : 0);
   game.shakeTime = m.kind === 'super' ? 0.26 : (m.kind === 'heavy' || isCounter ? 0.14 : 0.06);
@@ -2577,6 +2692,8 @@ function updateFighter(f, opp, dt) {
     f.x = RING_LEFT;
     if (impact > 35) {
       game.ropeBendLeft = Math.min(14, impact * 0.09);
+      FX.ropeTL = 0;
+      if (impact > 70) { FX.bumpT = 0; FX.bumpDir = -1; sfx.noise(0.12, 0.08, 200, 1800); }
       f.vx = impact * 0.38;
       sfx.tone(90, 0.09, 'triangle', 0.1, 60);
     } else {
@@ -2588,6 +2705,8 @@ function updateFighter(f, opp, dt) {
     f.x = RING_RIGHT;
     if (impact > 35) {
       game.ropeBendRight = Math.min(14, impact * 0.09);
+      FX.ropeTR = 0;
+      if (impact > 70) { FX.bumpT = 0; FX.bumpDir = 1; sfx.noise(0.12, 0.08, 200, 1800); }
       f.vx = -impact * 0.38;
       sfx.tone(90, 0.09, 'triangle', 0.1, 60);
     } else {
@@ -2721,6 +2840,7 @@ function clinchSuplex(att, def) {
   shiftCrowd(12, att.isPlayer);
   sfx.sfxHit('heavy');
   spawnPopup(att.x, att.z, 62, 'SUPLEX!', '#ff4757');
+  splatBlood(2);
   if (def.hp <= 0) { triggerKnockdown(def, att, -dir); return; }
   def.state = 'hit';
   def.stateTimer = 0.8;
@@ -2946,6 +3066,7 @@ function finishMatch(winner, method) {
 // ============================================================
 function update(dt) {
   sfx.updateBgm(dt);
+  updateFX(dt);
   crowdExcitement = Math.max(0, crowdExcitement - dt * 0.45);
   game.ropeBendLeft *= Math.pow(0.008, dt);
   if (game.bellT > 0) game.bellT -= dt;
@@ -2954,6 +3075,12 @@ function update(dt) {
   // Arena camera flashbulbs: more of them the hotter the building, and they
   // cluster on the side of the bowl that is behind the momentum
   const momF = (game.crowdMomentum || 0) / 100;
+  if (FX.storm > 0) {
+    // Knockdown flashbulb storm (~1 s): the whole bowl pops
+    for (let k = 0; k < 3 && crowdFlashes.length < 40; k++) {
+      crowdFlashes.push({ x: game.camX * 0.5 + Math.random() * W, y: 40 + Math.random() * Math.max(10, MAT_Y_BACK - 60), life: 0.08 + Math.random() * 0.08 });
+    }
+  }
   if (crowdFlashes.length < 12 && Math.random() < (0.03 + crowdExcitement * 0.25 + Math.abs(momF) * 0.12)) {
     const biased = Math.random() < Math.abs(momF);
     const half = momF > 0 ? 0 : 1;
@@ -3978,7 +4105,7 @@ function drawRingBackAndMat(camX) {
     const col = a.ropeColors[i];
 
     // Left ropes
-    const midLX = (bl.sx + fl.sx) * 0.5 - game.ropeBendLeft;
+    const midLX = (bl.sx + fl.sx) * 0.5 - game.ropeBendLeft * (FX.ropeTL < 1.2 ? 0.6 + 0.4 * Math.cos(FX.ropeTL * 34 + i * 1.1) : 1);
     const midLY = (bl.groundY - hBack + fl.groundY - hFront) * 0.5;
     ctx.strokeStyle = '#110d1a'; ctx.lineWidth = 4;
     ctx.beginPath();
@@ -3992,7 +4119,7 @@ function drawRingBackAndMat(camX) {
     ctx.stroke();
 
     // Right ropes
-    const midRX = (br.sx + fr.sx) * 0.5 + game.ropeBendRight;
+    const midRX = (br.sx + fr.sx) * 0.5 + game.ropeBendRight * (FX.ropeTR < 1.2 ? 0.6 + 0.4 * Math.cos(FX.ropeTR * 34 + i * 1.1) : 1);
     const midRY = (br.groundY - hBack + fr.groundY - hFront) * 0.5;
     ctx.strokeStyle = '#110d1a'; ctx.lineWidth = 4;
     ctx.beginPath();
@@ -5580,9 +5707,129 @@ function drawChampionScreen() {
 // ============================================================
 // 15. MAIN RENDER PIPELINE
 // ============================================================
+// ---- Camera & damage FX update (state only; drawing is in render) ----
+function updateFX(dt) {
+  FX.t += dt;
+  const fight = game.screen === 'fight' && game.p1 && game.p2;
+  const live = fight && (game.phase === 'active' || game.phase === 'knockdown');
+  // Hurt vision + muffled world: the PLAYER under 35% HP, worse as it drops
+  const pct = fight ? game.p1.hp / game.p1.maxHp : 1;
+  const hurtT = live && pct < 0.35 ? 0.35 + 0.65 * (0.35 - pct) / 0.35 : 0;
+  FX.hurtK += (hurtT - FX.hurtK) * Math.min(1, dt * 1.6);
+  if (FX.hurtK < 0.002) FX.hurtK = 0;
+  sfx.updateWorldAudio(dt, FX.hurtK);
+  // Dazed tilt: whichever man is dizzy (stars out)
+  const tiltT = fight && (game.p1.state === 'dizzy' || game.p2.state === 'dizzy') ? 1 : 0;
+  FX.tilt += (tiltT - FX.tilt) * Math.min(1, dt * (tiltT ? 3 : 2));
+  if (FX.dv > 0) FX.dv -= dt;
+  if (FX.storm > 0) FX.storm -= dt;
+  if (FX.bumpT >= 0) { FX.bumpT += dt; if (FX.bumpT > 0.3) FX.bumpT = -1; }
+  FX.ropeTL += dt; FX.ropeTR += dt;
+  if (FX.pz >= 0) { FX.pz += dt; if (FX.pz > 1.0) FX.pz = -1; }
+  for (let i = 0; i < BLOOD.length; i++) {
+    const b = BLOOD[i];
+    if (!b.on) continue;
+    b.life -= dt;
+    if (b.drip < b.dripMax) b.drip += dt * 6 * b.s2;
+    if (b.life <= 0) b.on = false;
+  }
+  // Living camera: push in as they close, ease out as they part; both
+  // fighters + shadows always in frame; punch-zoom on supers / knockdowns
+  if (fight) {
+    const pa = project(game.p1.x, game.p1.z, 0, game.camX), pb = project(game.p2.x, game.p2.z, 0, game.camX);
+    const sep = Math.abs(pa.sx - pb.sx);
+    const fit = (FILL_VIEW ? W * 0.94 : W * 0.9) / (sep + 70);
+    const want = FILL_VIEW ? Math.max(1.45, Math.min(2.5, W * 0.8 / (sep + 96)))
+                           : Math.max(1, Math.min(1.28, W * 0.55 / (sep + 80)));
+    const tgt = Math.max(1, Math.min(want, fit));
+    FX.zoom += (tgt - FX.zoom) * Math.min(1, dt * 2.2);
+    let env = 0;
+    if (FX.pz >= 0) {
+      const q = FX.pz;
+      env = q < 0.1 ? 1 - (1 - q / 0.1) * (1 - q / 0.1) : (q < 0.35 ? 1 : Math.max(0, 1 - (q - 0.35) / 0.65));
+      env = env * env * (3 - 2 * env);
+    }
+    const zr = FX.zoom * (1 + FX.pzAmp * env) * (1 + 0.06 * FX.tilt);
+    FX.zoomR = Math.max(1, Math.min(zr, Math.max(FX.zoom, fit * (1 + 0.06 * FX.tilt))));
+  }
+}
+
+// The fight camera transform (world only; HUD + screen FX stay screen-fixed)
+function applyFightCamera() {
+  const pa = project(game.p1.x, game.p1.z, 0, game.camX), pb = project(game.p2.x, game.p2.z, 0, game.camX);
+  const midX = (pa.sx + pb.sx) / 2, midY = (pa.groundY + pb.groundY) / 2;
+  const ax = FILL_VIEW ? W / 2 : midX;
+  const ay = FILL_VIEW ? Math.round(H * 0.56) : midY;
+  let bx = 0, by = 0;
+  if (FX.bumpT >= 0 && FX.bumpT < 0.24) {
+    // rope cam: one jostle toward the ropes he hit, not a shake package
+    const e = Math.sin(Math.PI * FX.bumpT / 0.24);
+    bx = FX.bumpDir * 5 * e; by = 2 * e;
+  }
+  ctx.translate(ax + bx, ay + by);
+  if (FX.tilt > 0.01) ctx.rotate(FX.tilt * (Math.sin(FX.t * 1.7) * 0.05 + 0.012));
+  ctx.scale(FX.zoomR, FX.zoomR);
+  ctx.translate(-midX, -midY);
+}
+
+// Screen-space damage FX, drawn over the world but under the HUD
+let _vignette = null;
+function drawScreenFX() {
+  // Double vision: a ghost of the scene a few px off, ~0.5 s. The canvas
+  // is low-res (384 wide), so this self-copy is cheap — and only while active.
+  if (FX.dv > 0) {
+    const k = Math.min(1, FX.dv / 0.5);
+    const o = Math.round(2 + 4 * k);
+    ctx.save();
+    ctx.globalAlpha = 0.33 * k;
+    ctx.drawImage(canvas, o, Math.round(o * 0.4));
+    ctx.restore();
+  }
+  // Hurt vision: edges go soft and dark, breathing with his state
+  if (FX.hurtK > 0) {
+    if (!_vignette) {
+      // drawn once into a small offscreen canvas, then stretched (cheap blit)
+      _vignette = document.createElement('canvas');
+      _vignette.width = 64; _vignette.height = 128;
+      const vc = _vignette.getContext('2d');
+      vc.translate(32, 64); vc.scale(32, 64);
+      const gr = vc.createRadialGradient(0, 0, 0.5, 0, 0, 1.08);
+      gr.addColorStop(0, 'rgba(10,0,6,0)');
+      gr.addColorStop(0.55, 'rgba(10,0,6,0.55)');
+      gr.addColorStop(1, 'rgba(10,0,6,0.95)');
+      vc.fillStyle = gr; vc.fillRect(-1, -1, 2, 2);
+    }
+    ctx.save();
+    ctx.globalAlpha = Math.min(0.9, FX.hurtK * (0.72 + 0.14 * Math.sin(FX.t * (2.2 + FX.hurtK * 2))));
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(_vignette, 0, 0, W, H);
+    ctx.restore();
+  }
+  // Blood on the lens: pixel droplets, a few drip, all fade by ~4 s
+  for (let i = 0; i < BLOOD.length; i++) {
+    const b = BLOOD[i];
+    if (!b.on) continue;
+    ctx.globalAlpha = Math.min(1, b.life / 1.5) * 0.9;
+    const r = b.r, x = b.x, y = b.y;
+    pxRect(x - r, y - r * 0.8, r * 2, r * 1.6, '#7a0f1c');
+    pxRect(x - r * 0.6, y - r, r * 1.2, r * 2, '#7a0f1c');
+    pxRect(x - r * 0.6, y - r * 0.6, r * 1.1, r, '#b3152b');
+    pxRect(x - r * 0.4, y - r * 0.6, Math.max(1, r * 0.4), Math.max(1, r * 0.4), '#ff6b7a');
+    pxRect(x + Math.cos(b.s1) * r * 2.2, y + Math.sin(b.s1) * r * 1.8, Math.max(1, r * 0.5), Math.max(1, r * 0.5), '#8c1222');
+    pxRect(x + Math.cos(b.s1 + 2) * r * 2.6, y + Math.sin(b.s1 + 2) * r * 2, Math.max(1, r * 0.4), Math.max(1, r * 0.4), '#8c1222');
+    if (b.drip > 0) pxRect(x - Math.max(1, r * 0.25), y + r * 0.6, Math.max(1, r * 0.5), b.drip, '#7a0f1c');
+  }
+  ctx.globalAlpha = 1;
+  // Desaturate a notch with hurt (CSS filter on the canvas: GPU-composited,
+  // rewritten only when the quantised value changes)
+  const sat = FX.hurtK > 0 ? 'saturate(' + (1 - 0.5 * Math.round(FX.hurtK * 10) / 10).toFixed(2) + ')' : '';
+  if (sat !== FX.sat) { canvas.style.filter = sat; FX.sat = sat; }
+}
+
 function render() {
   ctx.clearRect(0, 0, W, H);
 
+  if (game.screen !== 'fight' && FX.sat) { canvas.style.filter = ''; FX.sat = ''; }
   if (game.screen === 'title') { drawTitleScreen(); return; }
   if (game.screen === 'select') { drawSelectScreen(); return; }
   if (game.screen === 'tale') { drawTaleScreen(); return; }
@@ -5600,19 +5847,10 @@ function render() {
   ctx.save();
   ctx.translate(sx, sy);
 
-  // Portrait fill mode: a fight camera that zooms toward the boxers so
-  // they fill the tall stage. The zoom eases out as the fighters separate,
-  // so both always stay in frame; the HUD is drawn unscaled afterwards.
-  if (FILL_VIEW) {
-    const pa = project(game.p1.x, game.p1.z, 0, game.camX);
-    const pb = project(game.p2.x, game.p2.z, 0, game.camX);
-    const sep = Math.abs(pa.sx - pb.sx);
-    const tz = Math.max(1, Math.min(1.75, W / (sep + 150)));
-    game._viewZoom = game._viewZoom ? game._viewZoom + (tz - game._viewZoom) * 0.1 : tz;
-    ctx.translate(W / 2, Math.round(H * 0.46));
-    ctx.scale(game._viewZoom, game._viewZoom);
-    ctx.translate(-((pa.sx + pb.sx) / 2), -((pa.groundY + pb.groundY) / 2));
-  }
+  // Living camera (camera-FX pass): push-in / ease-out, punch-zoom, dazed
+  // tilt, rope-cam jolt — portrait and desktop. Supersedes the old
+  // portrait-only zoom.
+  applyFightCamera();
 
   drawArenaBackground(game.camX);
   drawRingBackAndMat(game.camX);
@@ -5660,6 +5898,7 @@ function render() {
     ctx.restore();
   }
 
+  drawScreenFX();
   drawHUD();
 }
 
@@ -5705,7 +5944,7 @@ function loop(now) {
 }
 
 // Test / probe hook (read-only use by tools; harmless in play)
-window.__IR = { drawRingsideForeground, drawFighter, startMove, project, PRESS, startPress, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
+window.__IR = { FX, BLOOD, splatBlood, drawScreenFX, updateFX, sfx, triggerKnockdown, drawRingsideForeground, drawFighter, startMove, project, PRESS, startPress, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
 
 // Auto-focus canvas on load
 canvas.focus();
