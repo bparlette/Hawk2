@@ -50,3 +50,36 @@ He is cut. The roster goes from 16 to **15 fighters**.
 - DONE entry in this file: what was removed, the grep result, the live-check
   result, which chef asset files were left parked, and anything not tested
   on a real phone.
+
+## DONE — 2026-12-04
+
+**Removed from `index.html`:**
+- **Roster entry:** the `gaston` NEWCOMERS row, which held his whole move table (PAN TAP / PAN SMACK / BACKHAND PAN / GUT PAN / PAN FLIP / FLAMBE SMASH) and his AI block.
+- **Ladder:** `gaston` taken out of `LADDER`. The other 15 keep their order and the gap is closed: RICO → BOBO → BRUNO → DANTE → KENZO → TANK → GORDIE → RAIDEN → EL RELÁMPAGO → KENJI → BRICK → SIR ALDRIC → UNIT‑94 → ETHEL → **VIKTOR**.
+- **AI:** the `brawler` pattern in `AI_PATTERNS`. Only Henri used it.
+- **Chef-only draw code:**
+  - the `'chef'` outfit case in `lookOf`
+  - the chef torso (apron and buttons)
+  - the `toque_stache` hair style, in both the in-ring head and the portrait
+  - the `'pan'` prop in `drawFrontProp`
+  - the chef pan-swing signature pose
+  - the chef belt in the waist trim (Dante and Gordie keep theirs)
+  - the chef collar on the portrait
+
+**Kept:** the `clang` sfx (Dante's crowbar, Aldric's sword), the shared `MOVES` table, and every other AI pattern.
+
+**Roster counts:** no hard-coded counts existed. The circuit label (`CHAMPIONSHIP CIRCUIT (15 BOUTS)`), the select detail "BOUT n/15" and the tale-of-the-tape "OF 15" all read `OPPONENTS.length`.
+
+**Grep:** `grep -niE "gaston|henri|dubois|skillet|flambe|toque|chef|brawler"` finds one hit: the word "brawler" in a comment describing Dante's bare-handed moves. `\bpan\b` finds nothing.
+
+**Chef assets left parked** (unreferenced by the game): `assets/new-roster/chef-spec.md` and `assets/new-roster/chef-design.png`.
+
+**Verification** (headless Chromium, 390×844 touch emulation, local server):
+- **Flow:** title → circuit. Bout 1 is won with real keys and the ladder advances to BOBO. The test then jumps to bout 15, which is VIKTOR, then goes to the champion screen and on to the exhibition select.
+- **Select grid:** 15 fighters, no Henri, no empty card. Screenshot: `tasking/verify/cut-chef-select-390x844.png`.
+- **Gordie:** a 12 s bout against him with real keys (whose lane Henri overlapped).
+- **Soak:** AI-vs-AI, 3 s against each of the 15.
+- **Errors:** 0 page or console errors across the flow, the Gordie bout and the soak.
+- **Not tested on a real phone.**
+
+**Live check:** see the next Iron Ring commit. Each brief's live-page result is recorded in the following commit, since the page can only be checked after pushing.
