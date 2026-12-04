@@ -157,3 +157,13 @@ All seven items are built in `games/iron-ring-94/index.html`. Tuning lives in on
 - How the heartbeat and muffle sound.
 - How the crawl feels on the touch stick.
 - Whether the looming camera or the tunnel feels right in hand.
+
+**Live check (served page, commit 0c65f01), 2026-12-04:**
+- I re-ran the knockdown probe against https://bparlette.github.io/Hawk2/games/iron-ring-94/ at 390×844. Every number matched local:
+  - Knockdown 1: 9 presses mid-ring, 6 at the ropes.
+  - Knockdown 2: 17 presses.
+  - Crawl: 22 px/s, then 16.3 px/s on knockdown 2.
+  - Wobble: 1.0 s at the ropes; 2.0 s mid-ring on knockdown 1, 3.0 s on knockdown 2.
+  - Tunnel radius at count 5: 195 px.
+  - The save fired.
+- 0 console errors.

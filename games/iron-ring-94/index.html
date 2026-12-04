@@ -367,10 +367,21 @@ class SoundEngine {
   }
   init() {
     if (!this.ctx) {
+      // iOS: route as media playback (plays with the ringer switch on silent)
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) {}
       const AC = window.AudioContext || window.webkitAudioContext;
       if (AC) this.ctx = new AC();
     }
     this.ensureBus();
+    if (this.ctx && !this._unlocked) {
+      // Silent-buffer unlock inside the first user gesture (iOS WebAudio rule)
+      try {
+        const b = this.ctx.createBuffer(1, 1, 22050), src = this.ctx.createBufferSource();
+        src.buffer = b; src.connect(this.ctx.destination); src.start(0);
+        this._unlocked = true;
+      } catch (e) {}
+      BOOTH.load();
+    }
     if (this.ctx && this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
     }
@@ -386,9 +397,23 @@ class SoundEngine {
     this.worldLP.frequency.value = 18000;
     this.worldLP.Q.value = 0.7;
     this.worldDuck = c.createGain();
+    // master ← { dry SFX, heartbeat, booth voices, grunts } + world bus
+    // world bus (muffled/ducked by the player's state) ← { music, crowd, chants }
+    this.master = c.createGain();
+    this.master.gain.value = this.enabled ? 1 : 0;
+    this.master.connect(c.destination);
     this.worldIn.connect(this.worldLP);
     this.worldLP.connect(this.worldDuck);
-    this.worldDuck.connect(c.destination);
+    this.worldDuck.connect(this.master);
+    // Music: a 1–3 kHz dip (peaking −6 dB at 2 kHz) so voices sit on top,
+    // plus a duck gain that dips under every booth/ref line
+    this.musicBus = c.createGain();
+    this.musicEq = c.createBiquadFilter();
+    this.musicEq.type = 'peaking'; this.musicEq.frequency.value = 2000; this.musicEq.Q.value = 0.8; this.musicEq.gain.value = -6;
+    this.musicBus.connect(this.musicEq); this.musicEq.connect(this.worldIn);
+    this.crowdBus = c.createGain(); this.crowdBus.connect(this.worldIn);
+    this.chantBus = c.createGain(); this.chantBus.connect(this.worldIn);
+    this.voiceBus = c.createGain(); this.voiceBus.connect(this.master);
     this.hbT = 0;
     this.worldState = 'normal';
   }
@@ -429,7 +454,7 @@ class SoundEngine {
       this.ring.type = 'sine';
       this.ring.frequency.value = 3520;
       this.ringG.gain.value = 0;
-      this.ring.connect(this.ringG); this.ringG.connect(this.ctx.destination);
+      this.ring.connect(this.ringG); this.ringG.connect(this.master);
       this.ring.start();
     }
     if (this.ring) {
@@ -439,6 +464,8 @@ class SoundEngine {
   }
   toggle() {
     this.enabled = !this.enabled;
+    if (this.master) this.master.gain.setTargetAtTime(this.enabled ? 1 : 0, this.ctx.currentTime, 0.02);
+    if (!this.enabled) BOOTH.stopAll();
     btnSound.textContent = this.enabled ? 'SFX/BGM: ON' : 'SFX/BGM: OFF';
     btnSound.classList.toggle('active', this.enabled);
   }
@@ -453,7 +480,7 @@ class SoundEngine {
     gain.gain.setValueAtTime(vol, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
     osc.connect(gain);
-    gain.connect(this._bus || this.ctx.destination);
+    gain.connect(this._bus || this.master || this.ctx.destination);
     osc.start(t);
     osc.stop(t + dur + 0.02);
   }
@@ -473,7 +500,7 @@ class SoundEngine {
     const gain = this.ctx.createGain();
     gain.gain.setValueAtTime(vol, t);
     gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    src.connect(f1); f1.connect(f2); f2.connect(gain); gain.connect(this._bus || this.ctx.destination);
+    src.connect(f1); f1.connect(f2); f2.connect(gain); gain.connect(this._bus || this.master || this.ctx.destination);
     src.start(t);
   }
   sfxWhiff(heavy = false) {
@@ -497,9 +524,68 @@ class SoundEngine {
       this.noise(0.08, 0.15, 100, 900);
     }
   }
+  // Punch layers by weight (procedural; no files)
+  sfxPunch(m, key) {
+    const k = m.anim || key;
+    if (m.kind === 'super') { this.sfxHaymaker(); this.sfxHit('super'); return; }
+    if (k === 'body' || m.kind === 'body') {
+      // dull whump
+      this.tone(95, 0.16, 'sine', 0.38, 38); this.noise(0.1, 0.14, 60, 600);
+    } else if (m.kind === 'heavy' || k === 'hook' || k === 'uppercut') {
+      this.sfxHaymaker();
+    } else if (k === 'cross') {
+      // deep thock + knuckle click
+      this.tone(130, 0.11, 'sine', 0.34, 48); this.noise(0.05, 0.16, 300, 1800); this.tone(400, 0.025, 'square', 0.05, 200);
+    } else {
+      // jab: glove smack
+      this.noise(0.045, 0.2, 900, 4200); this.tone(220, 0.05, 'triangle', 0.14, 90);
+    }
+  }
+  sfxHaymaker() {
+    // whoosh lead-in, then the bass thud a beat later
+    this.noise(0.09, 0.1, 600, 2400);
+    this.tone(85, 0.22, 'sine', 0.42, 30, 0.035);
+    this.tone(160, 0.14, 'sawtooth', 0.16, 40, 0.035);
+    this.noise(0.14, 0.24, 80, 1200, 0.035);
+  }
   sfxBlock() {
-    this.tone(140, 0.07, 'square', 0.14, 70);
-    this.noise(0.05, 0.10, 200, 1200);
+    // flat thock: no pitch drop, short
+    this.tone(170, 0.05, 'triangle', 0.16);
+    this.noise(0.04, 0.10, 300, 1000);
+  }
+  sfxRope(k = 1) {
+    // rope rattle: three quick zips on the cable + the post's low creak
+    for (let i = 0; i < 3; i++) this.noise(0.05, 0.05 * k, 1500, 5000, i * 0.045);
+    this.tone(70, 0.18, 'triangle', 0.12 * k, 50);
+  }
+  noiseSweep(dur, vol, hp, lpFrom, lpTo, attack, bus) {
+    if (!this.enabled || !this.ctx) return;
+    const c = this.ctx, t = c.currentTime, len = Math.floor(c.sampleRate * dur);
+    const buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const src = c.createBufferSource(); src.buffer = buf;
+    const f1 = c.createBiquadFilter(); f1.type = 'highpass'; f1.frequency.value = hp;
+    const f2 = c.createBiquadFilter(); f2.type = 'lowpass'; f2.frequency.setValueAtTime(lpFrom, t); f2.frequency.exponentialRampToValueAtTime(lpTo, t + dur * 0.6);
+    const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+    src.connect(f1); f1.connect(f2); f2.connect(g); g.connect(bus || this.crowdBus || this.master);
+    src.start(t);
+  }
+  sfxGasp() { this.noiseSweep(0.7, 0.14, 700, 1200, 3200, 0.08); }
+  sfxRoar(len = 1.8) { this.noiseSweep(len, 0.16, 250, 700, 2600, 0.5); }
+  // Robot and clown "voices" are SFX (Neon §4) — synthesized here
+  sfxRobot(kind) {
+    if (kind === 'windup') this.tone(220, 0.3, 'sawtooth', 0.05, 880);
+    else if (kind === 'swing') { this.noise(0.06, 0.12, 3000, 8000); this.tone(180, 0.08, 'square', 0.1, 120, 0.05); }
+    else if (kind === 'hit') { for (let i = 0; i < 6; i++) this.tone(i % 2 ? 600 : 900, 0.03, 'square', 0.025, null, i * 0.035); }
+    else if (kind === 'knockdown') this.tone(440, 0.6, 'sawtooth', 0.06, 60);
+    else if (kind === 'signature') [1318, 1760, 2637].forEach((n, i) => this.tone(n, 0.06, 'square', 0.04, null, i * 0.07));
+  }
+  sfxClown(kind) {
+    if (kind === 'hit' || kind === 'signature') {
+      this.tone(330, 0.12, 'square', 0.07, 300); this.tone(247, 0.12, 'square', 0.05, 230);
+      if (kind === 'signature') { this.tone(330, 0.12, 'square', 0.07, 300, 0.18); this.tone(600, 0.4, 'sine', 0.05, 1500, 0.32); }
+    } else if (kind === 'swing') this.tone(180, 0.15, 'sine', 0.06, 420);
+    else if (kind === 'knockdown') this.tone(900, 0.5, 'sine', 0.05, 200);
   }
   sfxParry() {
     this.tone(880, 0.11, 'square', 0.14, 1320);
@@ -521,13 +607,16 @@ class SoundEngine {
     const notes = [440, 554, 659, 880];
     notes.forEach((n, i) => this.tone(n, 0.12, 'square', 0.13, n * 1.04, i * 0.04));
   }
-  sfxKnockdown() {
+  sfxKnockdown(gasp) {
     this.tone(220, 0.45, 'sawtooth', 0.22, 42);
     this.noise(0.35, 0.25, 120, 1400, 0.08);
-    this.sfxCrowd(0.75);
+    // canvas thump: the body hits the boards
+    this.tone(70, 0.35, 'sine', 0.5, 28, 0.06);
+    this.noise(0.2, 0.3, 40, 400, 0.06);
+    if (gasp) this.sfxGasp(); else this.sfxRoar();
   }
   sfxCrowd(dur = 0.5) {
-    this._bus = this.worldIn;
+    this._bus = this.crowdBus || this.worldIn;
     this.noise(dur, 0.11, 350, 1800);
     this._bus = null;
   }
@@ -544,40 +633,69 @@ class SoundEngine {
   }
   updateBgm(dt) {
     // Music rides the world bus (muffled with the crowd when he's hurt)
-    this._bus = this.worldIn;
+    this._bus = this.musicBus || this.worldIn;
     try { this._bgmTick(dt); } finally { this._bus = null; }
   }
+  // Procedural music (no files). Title 118 BPM, bout 132 BPM, tension
+  // 142 BPM (+8%) a semitone up with double-time hats + a heartbeat sub-kick.
+  // Same tunes everywhere; the arena swaps the timbre (Neon §5).
   _bgmTick(dt) {
     if (!this.enabled || !this.ctx || this.bgmMode === 'none') return;
-    const stepDur = this.bgmMode === 'urgent' ? 0.105 : (this.bgmMode === 'title' ? 0.16 : 0.13);
+    const urgent = this.bgmMode === 'urgent';
+    const stepDur = this.bgmMode === 'title' ? 60 / 118 / 4 : (urgent ? 60 / 142 / 4 : (this.bgmMode === 'victory' ? 0.13 : 60 / 132 / 4));
     this.bgmTimer -= dt;
     if (this.bgmTimer > 0) return;
-    this.bgmTimer = stepDur;
+    this.bgmTimer += stepDur;
+    if (this.bgmTimer < 0) this.bgmTimer = stepDur;
     const s = this.bgmStep++ % 32;
 
     if (this.bgmMode === 'title') {
+      // FM-ish brass fanfare: saw + square stacked lead, slap bass
       const bass = [110,0,110,0,130.8,0,146.8,0, 110,0,110,0,164.8,0,146.8,0,
                     98,0,98,0,110,0,130.8,0, 146.8,0,146.8,164.8,130.8,0,110,0];
       const lead = [440,0,523,0,659,0,587,523, 440,0,0,0,392,0,440,0,
                     392,0,440,0,523,0,587,0, 659,0,587,0,523,440,392,0];
-      if (bass[s]) this.tone(bass[s], 0.12, 'triangle', 0.08);
-      if (lead[s]) this.tone(lead[s], 0.11, 'square', 0.045);
+      if (bass[s]) { this.tone(bass[s], 0.1, 'triangle', 0.09); this.noise(0.015, 0.03, 2000, 6000); }
+      if (lead[s]) { this.tone(lead[s], 0.11, 'sawtooth', 0.03); this.tone(lead[s] * 2.003, 0.08, 'square', 0.018); }
       if (s % 4 === 0) this.tone(90, 0.07, 'sine', 0.09, 38);
       if (s % 4 === 2) this.noise(0.04, 0.04, 1500, 5000);
       return;
     }
-    if (this.bgmMode === 'fight' || this.bgmMode === 'urgent') {
-      const mul = this.bgmMode === 'urgent' ? 1.06 : 1.0;
+    if (this.bgmMode === 'fight' || urgent) {
+      const mul = urgent ? 1.0595 : 1.0; // +1 semitone
       const bass = [110,110,0,110, 130.8,0,146.8,130.8, 110,110,0,110, 164.8,0,146.8,0,
                     87.3,87.3,0,87.3, 98,0,110,0, 130.8,0,146.8,0, 164.8,146.8,130.8,98];
       const riff = [0,0,440,0, 523,0,587,0, 659,0,587,523, 440,0,392,0,
                     349,0,392,0, 440,0,523,0, 587,0,659,0, 784,659,587,523];
-      if (bass[s]) this.tone(bass[s] * mul, 0.09, 'sawtooth', 0.055);
-      if (riff[s]) this.tone(riff[s] * mul, 0.085, 'square', 0.04);
-      // 16-bit drum groove
-      if (s % 4 === 0 || s === 10 || s === 26) this.tone(110, 0.065, 'sine', 0.11, 36);
-      if (s % 8 === 4) this.noise(0.06, 0.07, 900, 4200);
-      if (s % 2 === 1) this.noise(0.02, 0.025, 4500, 9000);
+      const A = this.arena || 'metro';
+      const b = bass[s] * mul, r = riff[s] * mul;
+      if (A === 'carnival') {
+        // minor calliope over an oom-pah tuba
+        if (s % 4 === 0 && bass[s]) this.tone(b / 2, 0.14, 'triangle', 0.11);
+        if (s % 4 === 2) { const rt = (bass[s - 2] || 110) * mul; this.tone(rt * 1.5, 0.06, 'square', 0.02); this.tone(rt * 1.19 * 2, 0.06, 'square', 0.015); }
+        if (r) { this.tone(r, 0.1, 'sine', 0.05); this.tone(r * 2.004, 0.09, 'sine', 0.02); this.tone(r / 2, 0.1, 'triangle', 0.02); }
+        if (s % 8 === 0) this.tone(80, 0.08, 'sine', 0.1, 40);
+        if (s % 8 === 4) this.noise(0.08, 0.03, 3000, 9000);
+      } else {
+        if (b) this.tone(b, 0.09, A === 'harbor' || A === 'tokyo' ? 'square' : (A === 'vegas' ? 'triangle' : 'sawtooth'), A === 'vegas' ? 0.075 : 0.055);
+        if (r) {
+          if (A === 'harbor') { this.tone(r, 0.09, 'sawtooth', 0.032); this.tone(r * 1.007, 0.09, 'sawtooth', 0.028); }
+          else if (A === 'tokyo') this.tone(r, 0.06, 'triangle', 0.055);
+          else if (A === 'vegas') { if (s % 2 === 0) { this.tone(r, 0.07, 'sawtooth', 0.03); this.tone(r, 0.07, 'square', 0.025); } }
+          else this.tone(r, 0.085, 'square', 0.04);
+        } else if (A === 'tokyo' && riff[s - 1]) {
+          this.tone(riff[s - 1] * mul * 2, 0.05, 'triangle', 0.035); // koto-ish arpeggio fill
+        }
+        if (A === 'metro' && s % 8 === 4) { const rt = 220 * mul; [1, 1.26, 1.5].forEach(q => this.tone(rt * q, 0.06, 'triangle', 0.018)); }
+        if (A === 'harbor' && s % 16 === 12) { this.tone(1760, 0.05, 'square', 0.03); this.noise(0.04, 0.04, 3000, 9000); }
+        // 16-bit drum groove
+        if (s % 4 === 0 || s === 10 || s === 26) this.tone(110, 0.065, 'sine', 0.11, 36);
+        if (s % 8 === 4) this.noise(0.06, 0.07, 900, 4200);
+        const hat = A === 'vegas' ? (s % 4 === 0 || s % 4 === 3) : (s % 2 === 1);
+        if (hat || urgent) this.noise(0.02, 0.025, 4500, 9000);
+      }
+      // tension: heartbeat sub-kick on the bar
+      if (urgent && s % 8 === 0) { this.tone(55, 0.12, 'sine', 0.16, 30); this.tone(50, 0.12, 'sine', 0.12, 28, stepDur * 1.4); }
       return;
     }
     if (this.bgmMode === 'victory') {
@@ -588,7 +706,190 @@ class SoundEngine {
     }
   }
 }
+
+// ---- THE BOOTH: event-triggered voice clips fed by assets/sound/manifest.json ----
+// Channels: pbp, colora (hype), colorb (menace), ref, corner, crowd, grunt.
+// Rules: one voice line at a time (ref > corner = pbp > color: a higher
+// priority line cuts a lower one; commentary yields to the ref); never the
+// same clip twice in a row; per-event cooldowns; chants duck under voices;
+// the crowd count-along layers under the ref. No clip for an event =
+// silent fallback (the event is still logged in __dbg.audio).
+const VOICE_PRIO = { ref: 3, corner: 2, pbp: 2, colora: 1, colorb: 1 };
+// Flagged in the DONE entry: reads as a real wrestler's catchphrase. Off
+// until the owner rules on it (remove the key to enable).
+const VOICE_BLOCK = new Set(['grunt|signature|brick']);
+const BOOTH = {
+  clips: {}, total: 0, decoded: 0, failed: 0, state: 'idle',
+  cur: null, chant: null, grunts: {}, queue: [],
+  last: {}, cd: {}, lastLine: -99, log: [], fired: {},
+  norm(x) { return String(x || '').toLowerCase().replace(/[^a-z0-9]/g, ''); },
+  chan(x) {
+    const c = this.norm(x);
+    if (c === 'playbyplay' || c === 'pbp') return 'pbp';
+    if (c === 'colora' || c === 'hype' || c === 'colorahype') return 'colora';
+    if (c === 'colorb' || c === 'menace' || c === 'colorbmenace') return 'colorb';
+    if (c === 'chant' || c === 'chants' || c === 'crowd') return 'crowd';
+    if (c === 'grunt' || c === 'grunts') return 'grunt';
+    return c; // ref, corner
+  },
+  load() {
+    if (this.state !== 'idle') return;
+    this.state = 'loading';
+    fetch('assets/sound/manifest.json', { cache: 'no-cache' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(m => {
+        const list = !m ? [] : (Array.isArray(m) ? m : (m.clips || m.files || []));
+        for (const e of list) {
+          const file = e.file || e.path; if (!file) continue;
+          const parts = String(file).replace(/^.*\//, '').replace(/\.[a-z0-9]+$/i, '').split('_');
+          const chan = this.chan(e.channel || parts[0]);
+          let fighter = this.norm(e.fighter || e.fighterId || '');
+          let ev = this.norm(e.event || e.eventKey || e.key || '');
+          if (!ev) {
+            // <channel>_<event>_<nn> / grunt_<fighter>_<event>_<nn>
+            const mid = parts.slice(1).filter(x => !/^\d+$/.test(x));
+            if (chan === 'grunt' && !fighter) fighter = mid.shift() || '';
+            ev = this.norm(mid.join(''));
+          }
+          const key = chan + '|' + ev + '|' + fighter;
+          (this.clips[key] = this.clips[key] || []).push({ file: /\//.test(file) ? file : 'assets/sound/' + file, dur: +e.duration || +e.dur || 0, buf: null });
+          this.total++;
+        }
+        this.state = this.total ? 'decoding' : 'silent (no clips in manifest)';
+        this.decodeAll();
+      })
+      .catch(() => { this.state = 'silent (manifest unavailable)'; });
+  },
+  decodeAll() {
+    const all = [];
+    for (const k in this.clips) for (const c of this.clips[k]) all.push(c);
+    let i = 0;
+    const next = () => {
+      if (i >= all.length) { if (this.total) this.state = 'ready'; return; }
+      const c = all[i++];
+      fetch(c.file).then(r => r.arrayBuffer())
+        .then(ab => new Promise((res, rej) => sfx.ctx.decodeAudioData(ab, res, rej)))
+        .then(b => { c.buf = b; c.dur = c.dur || b.duration; this.decoded++; })
+        .catch(() => { this.failed++; })
+        .then(next);
+    };
+    for (let k = 0; k < 4; k++) next();
+  },
+  pick(chan, ev, fighter) {
+    const k1 = chan + '|' + ev + '|' + (fighter || ''), k0 = chan + '|' + ev + '|';
+    const list = ((this.clips[k1] && this.clips[k1].length) ? this.clips[k1] : this.clips[k0] || []).filter(c => c.buf);
+    if (!list.length) return null;
+    const lk = fighter ? k1 : k0;
+    let opts = list.length > 1 ? list.filter(c => c.file !== this.last[lk]) : list;
+    const c = opts[Math.floor(Math.random() * opts.length)];
+    this.last[lk] = c.file;
+    return c;
+  },
+  now() { return sfx.ctx ? sfx.ctx.currentTime : performance.now() / 1000; },
+  // say(): one line on one channel. opts: fighter, cd (s), layer (count-along)
+  say(chan, ev, opts = {}) {
+    chan = this.chan(chan); ev = this.norm(ev);
+    const fighter = this.norm(opts.fighter || '');
+    const key = chan + '|' + ev + '|' + fighter;
+    if (VOICE_BLOCK.has(key)) return false;
+    const t = this.now();
+    if (this.cd[key] && t < this.cd[key]) return false;
+    this.cd[key] = t + (opts.cd === undefined ? 6 : opts.cd);
+    this.fired[chan] = (this.fired[chan] || 0) + 1;
+    const clip = sfx.enabled && sfx.ctx ? this.pick(chan, ev, fighter) : null;
+    this.log.push({ t: +t.toFixed(2), chan, ev, fighter, played: !!clip });
+    if (this.log.length > 40) this.log.shift();
+    if (!clip) return 'silent';
+    const c = sfx.ctx;
+    if (chan === 'grunt') {
+      // exertion sounds: one per fighter at a time, dry
+      const g = this.grunts[fighter]; if (g) { try { g.stop(); } catch (e) {} }
+      const src = c.createBufferSource(); src.buffer = clip.buf; src.connect(sfx.master); src.start();
+      this.grunts[fighter] = src; return true;
+    }
+    if (chan === 'crowd') {
+      if (!opts.layer && this.chant) { try { this.chant.stop(); } catch (e) {} }
+      const src = c.createBufferSource(); src.buffer = clip.buf; src.connect(sfx.chantBus); src.start();
+      if (!opts.layer) { this.chant = src; src.onended = () => { if (this.chant === src) this.chant = null; }; }
+      return true;
+    }
+    const pr = VOICE_PRIO[chan] || 1;
+    if (this.cur) {
+      if (pr > this.cur.pr) { this.cut(); }
+      else { if (opts.queue !== false && this.queue.length < 2) this.queue.push({ chan, ev, opts, at: t }); return 'queued'; }
+    }
+    const src = c.createBufferSource(); src.buffer = clip.buf;
+    const g = c.createGain(); src.connect(g); g.connect(sfx.voiceBus); src.start();
+    this.cur = { chan, pr, src, g };
+    src.onended = () => { if (this.cur && this.cur.src === src) { this.cur = null; this.next(); } };
+    return true;
+  },
+  cut() {
+    if (!this.cur) return;
+    const cc = this.cur; this.cur = null;
+    try { cc.g.gain.setTargetAtTime(0, sfx.ctx.currentTime, 0.03); cc.src.stop(sfx.ctx.currentTime + 0.12); } catch (e) {}
+  },
+  next() {
+    const t = this.now();
+    while (this.queue.length) {
+      const q = this.queue.shift();
+      if (t - q.at < 3) { this.say(q.chan, q.ev, Object.assign({}, q.opts, { cd: 0 })); return; }
+    }
+  },
+  stopAll() {
+    this.cut(); this.queue.length = 0;
+    if (this.chant) { try { this.chant.stop(); } catch (e) {} this.chant = null; }
+  },
+  // The two-man booth: PBP calls it, then (often) a color man follows —
+  // the hype promoter by default, the menace on dark moments / Viktor bouts.
+  call(ev, opts = {}) {
+    ev = this.norm(ev);
+    const pbp = PBP_EVENTS.has(ev) ? this.say('pbp', ev, opts) : false;
+    if (pbp === false && PBP_EVENTS.has(ev)) return; // on cooldown
+    const cev = COLOR_MAP[ev] || ev;
+    if (!(COLOR_A.has(cev) || COLOR_B.has(cev))) return;
+    if (!opts.always && Math.random() > 0.6) return;
+    const viktor = game.p2 && game.p2.cfg.id === 'viktor';
+    let useB = opts.dark || (viktor && Math.random() < 0.7) || Math.random() < 0.15;
+    if (useB && !COLOR_B.has(cev)) useB = false;
+    if (!useB && !COLOR_A.has(cev)) useB = true;
+    this.say(useB ? 'colorb' : 'colora', cev, Object.assign({}, opts, { cd: opts.cd === undefined ? 6 : opts.cd }));
+  },
+  // ducking, run every frame: music dips under any voice line; chants dip under voices
+  update() {
+    if (!sfx.ctx || !sfx.musicBus) return;
+    const speaking = !!this.cur;
+    if (speaking !== this._spk) {
+      const t = sfx.ctx.currentTime;
+      sfx.musicBus.gain.setTargetAtTime(speaking ? 0.55 : 1, t, 0.08);
+      sfx.chantBus.gain.setTargetAtTime(speaking ? 0.35 : 1, t, 0.08);
+      this._spk = speaking;
+    }
+  }
+};
+const PBP_EVENTS = new Set(['start', 'starttitle', 'heavyhit', 'knockdown', 'knockdownheavy', 'count67', 'count89', 'save', 'ropecrawl',
+  'supercharged', 'superlanded', 'presshold', 'pressslam', 'robotwindup', 'dive', 'disarm', 'boring', 'comeback', 'dirty', 'ko', 'tko',
+  'decision', 'stopfight', 'stopwaveoff', 'stopsurvive']);
+const COLOR_A = new Set(['start', 'bighit', 'knockdown', 'supercharged', 'press', 'clown', 'comeback', 'boring', 'dirty', 'ko']);
+const COLOR_B = new Set(['start', 'bighit', 'knockdown', 'supercharged', 'press', 'robotwindup', 'comeback', 'boring', 'grandma', 'ko', 'stopfight']);
+const COLOR_MAP = { starttitle: 'start', heavyhit: 'bighit', superlanded: 'bighit', knockdownheavy: 'knockdown', presshold: 'press' };
+
 const sfx = new SoundEngine();
+// iOS WebAudio house rules: unlock/resume on any gesture; resume when the
+// tab comes back (iOS suspends the context in the background)
+['pointerdown', 'touchend'].forEach(ev => window.addEventListener(ev, () => sfx.init(), { passive: true }));
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && sfx.ctx && sfx.ctx.state !== 'running') sfx.ctx.resume().catch(() => {});
+});
+window.__dbg = window.__dbg || {};
+Object.defineProperty(window.__dbg, 'audio', { enumerable: true, get: () => ({
+  state: sfx.ctx ? sfx.ctx.state : 'no-context',
+  enabled: sfx.enabled,
+  music: sfx.bgmMode, arena: sfx.arena || null,
+  world: sfx.worldState || 'normal', heartbeatBpm: sfx.hbBpm ? Math.round(sfx.hbBpm) : 0,
+  booth: BOOTH.state, clips: BOOTH.total, decoded: BOOTH.decoded, decodeFailed: BOOTH.failed,
+  speaking: BOOTH.cur ? BOOTH.cur.chan : null, fired: Object.assign({}, BOOTH.fired), lastLines: BOOTH.log.slice(-10)
+}) });
 
 // ============================================================
 // 3. ROSTER & 2.5D ARENA THEMES
@@ -1549,6 +1850,7 @@ function startBout(oppIdx, isCircuit) {
   game.circuitStage = oppIdx;
   const opp = OPPONENTS[oppIdx];
   game.arena = ARENAS[opp.arena];
+  sfx.arena = opp.arena;
   game.p1 = createFighter(PLAYER_CONFIG, true);
   game.p2 = createFighter(opp, false);
   game.ref = createRef();
@@ -1587,6 +1889,8 @@ function beginRound() {
   game.press = null;
   resetFX();
   game.clinchPressure = 0;
+  game.clinchBreaks = 0;
+  resetVoiceRound();
   // Each round the crowd resets to the venue's home bias
   game.crowdMomentum = game.arena.crowdBias || 0;
 
@@ -1697,6 +2001,7 @@ function startMove(f, moveKey) {
   f.vx = f.facing * m.lunge;
   f.beepT = 0;
   if (m.shout) spawnPopup(f.x, f.z, 58, m.shout, '#ff9f43');
+  voiceSwing(f, m, moveKey);
   return true;
 }
 
@@ -1712,6 +2017,135 @@ function startDash(f, dx, dz) {
   f.vz = (dz / len) * 155;
   sfx.sfxDash();
   spawnDust(f.x, f.z, 5);
+}
+
+// ---- Voice events: game moments → booth / ref / corner / crowd / grunts ----
+// Every trigger in Neon's line book maps to a game event here.
+const VSTATE = { quiet: 0, swings: [], awayT: [0, 0], lastHp: [0, 0], stop: null, getupSaid: false, yousuck: false, titanT: 0 };
+function resetVoiceRound() {
+  VSTATE.quiet = 0; VSTATE.swings.length = 0; VSTATE.awayT[0] = VSTATE.awayT[1] = 0; VSTATE.stop = null; VSTATE.yousuck = false;
+  if (game.p1) { game.p1.streak = 0; game.p2.streak = 0; }
+}
+function voiceGrunt(f, kind) {
+  const O = f.cfg.outfit;
+  if (O === 'robot') sfx.sfxRobot(kind);
+  else if (O === 'clown') sfx.sfxClown(kind);
+  BOOTH.say('grunt', kind, { fighter: f.cfg.id, cd: kind === 'swing' ? 0.7 : 0.4 });
+}
+function voiceRoundStart() {
+  if (game.round !== 1) return;
+  const o = game.p2.cfg;
+  BOOTH.say('ref', 'box', { cd: 0 });
+  BOOTH.call(o.id === 'viktor' ? 'starttitle' : 'start', { always: true, cd: 0 });
+  if (o.outfit === 'grandma') BOOTH.say('colorb', 'grandma', { cd: 0 });
+  if (o.outfit === 'clown') BOOTH.say('colora', 'clown', { cd: 0 });
+  if (o.outfit === 'hockey') BOOTH.say('crowd', 'dropthegloves', { cd: 0 });
+  voiceGrunt(game.p2, 'signature');
+}
+function voiceSwing(f, m, key) {
+  if (game.screen !== 'fight') return;
+  VSTATE.swings.push(game.roundTime);
+  if (VSTATE.swings.length > 8) VSTATE.swings.shift();
+  if (m.isSuper) voiceGrunt(f, 'signature');
+  else if (Math.random() < 0.35) voiceGrunt(f, 'swing');
+  if (f.cfg.outfit === 'robot' && m.telegraph) { sfx.sfxRobot('windup'); BOOTH.call('robotwindup', { cd: 12 }); }
+}
+function voiceCleanHit(atk, def, m, dmg) {
+  VSTATE.quiet = 0;
+  atk.streak = (atk.streak || 0) + 1; def.streak = 0;
+  if (dmg >= 8 || m.kind !== 'light') voiceGrunt(def, 'hit');
+  if (m.kind === 'super') BOOTH.call('superlanded', { cd: 8 });
+  else if (m.kind === 'heavy' && dmg >= 14) BOOTH.call('heavyhit', { cd: 10 });
+  if (atk.cfg.ai && atk.cfg.ai.dirty && /LOW BLOW/.test(m.name || '')) BOOTH.call('dirty', { cd: 20 });
+  if (atk.cfg.outfit === 'clown' && (atk.moveKey === 'squirt' || m.kind === 'super')) BOOTH.say('crowd', 'honk', { cd: 6 });
+  if (atk.cfg.outfit === 'hockey' && atk.moveKey === 'body') BOOTH.say('crowd', 'dropthegloves', { cd: 15 });
+  // Comeback: a fighter under 30% lands 3 unanswered (booth), 4 (name chant)
+  if (atk.hp < atk.maxHp * 0.3) {
+    if (atk.streak === 3) BOOTH.call('comeback', { cd: 20 });
+    if (atk.streak === 4) BOOTH.say('crowd', 'name', { fighter: atk.cfg.id, cd: 20 });
+  }
+  // STOP THE FIGHT (Neon §7): ≥4 unanswered + ≤22% HP (or dizzy <30%) + no guard
+  const S = VSTATE.stop;
+  if (S && S.victim === atk) { voiceStopResolve('survive'); }
+  else if (!S && atk.streak >= 4 && def.state !== 'guard' &&
+      (def.hp <= def.maxHp * 0.22 || (def.state === 'dizzy' && def.hp < def.maxHp * 0.3)) && def.hp > 0) {
+    VSTATE.stop = { victim: def, t: 0, guardT: 0, booth: false };
+    BOOTH.say('crowd', 'stopthefight', { cd: 0 });
+    BOOTH.say('corner', Math.random() < 0.5 ? 'towel' : 'coverup', { cd: 0 });
+    if (Math.random() < 0.5) BOOTH.say('crowd', 'heckler', { cd: 0, layer: true });
+    BOOTH.say('ref', 'warning', { cd: 0 });
+  }
+}
+function voiceStopResolve(how) {
+  if (!VSTATE.stop) return;
+  if (how === 'survive') BOOTH.say('pbp', 'stopsurvive', { cd: 0 });
+  else { BOOTH.say('pbp', 'stopwaveoff', { cd: 0 }); BOOTH.say('ref', 'waveoff', { cd: 0 }); }
+  VSTATE.stop = null;
+}
+function voiceKnockdown(victim, attacker, gasp) {
+  VSTATE.getupSaid = false;
+  voiceGrunt(victim, 'knockdown');
+  // (a knockdown during the storm keeps it open: the wave-off call only
+  // plays if the fight actually ends — see voiceFinish)
+  const heavy = victim.knockdownsRound >= 2;
+  BOOTH.call(heavy ? 'knockdownheavy' : 'knockdown', { dark: heavy, always: heavy, cd: 0 });
+  if (victim.knockdownsRound === 2) BOOTH.say('crowd', 'yousuck', { cd: 0 });
+}
+function voiceCount(n, down) {
+  BOOTH.say('ref', 'count' + n, { cd: 0 });               // per-number clips if the lane cut them
+  if (n === 1) BOOTH.say('ref', 'countearly', { cd: 0 }); // else the book's two count reads
+  if (n === 6) BOOTH.say('ref', 'countlate', { cd: 0 });
+  BOOTH.say('crowd', 'count' + n, { cd: 0, layer: true }); // count-along layers under the ref
+  if (n === 1) BOOTH.say('crowd', 'countalong', { cd: 0, layer: true });
+  if (n === 6) BOOTH.call('count67', { dark: true, cd: 0 });
+  if (n === 8) BOOTH.call('count89', { dark: true, cd: 0 });
+}
+function voiceFinish(winner, method) {
+  const loser = winner === game.p1 ? game.p2 : game.p1;
+  if (VSTATE.stop && VSTATE.stop.victim === loser) voiceStopResolve('waveoff');
+  const dark = game.p2.cfg.id === 'viktor' || method === 'TKO';
+  if (method === 'K.O.') BOOTH.call('ko', { always: true, dark, cd: 0 });
+  else if (method === 'TKO') { BOOTH.say('ref', 'waveoff', { cd: 0 }); BOOTH.call('tko', { cd: 0 }); }
+  else BOOTH.call('decision', { cd: 0 });
+}
+// Per-frame: the timed triggers (boring stretch, chants, the get-up chant, stop-the-fight clock)
+function updateVoiceDirector(dt) {
+  const p1 = game.p1, p2 = game.p2;
+  if (game.phase === 'knockdown') {
+    const d = game.downFighter;
+    if (d && d.isPlayer && d.state === 'down' && !VSTATE.getupSaid && d.getupProgress > d.getupTarget * 0.5) {
+      VSTATE.getupSaid = true; BOOTH.say('crowd', 'getup', { cd: 0 });
+    }
+    return;
+  }
+  if (game.phase !== 'active') return;
+  VSTATE.quiet += dt;
+  if (VSTATE.quiet > 8) BOOTH.call('boring', { cd: 30 });
+  if (VSTATE.quiet > 10) BOOTH.say('crowd', 'moneyback', { cd: 30 });
+  const recent = VSTATE.swings.filter(t => t - game.roundTime < 7).length; // roundTime counts down
+  if (VSTATE.quiet > 7 && recent < 2) BOOTH.say('crowd', 'boring', { cd: 30 });
+  // You suck: one man trails by ≥40% of max HP (once a round)
+  if (!VSTATE.yousuck && Math.abs(p1.hp / p1.maxHp - p2.hp / p2.maxHp) >= 0.4) { VSTATE.yousuck = true; BOOTH.say('crowd', 'yousuck', { cd: 0 }); }
+  // Runner: backpedalling >4 s without throwing
+  [p1, p2].forEach((f, i) => {
+    const o = i ? p1 : p2;
+    const away = f.state === 'walk' && Math.sign(f.vx) === -Math.sign(o.x - f.x) && Math.abs(f.vx) > 10;
+    VSTATE.awayT[i] = f.state === 'attack' ? 0 : (away ? VSTATE.awayT[i] + dt : Math.max(0, VSTATE.awayT[i] - dt * 0.5));
+    if (VSTATE.awayT[i] > 4) { VSTATE.awayT[i] = 0; BOOTH.say('crowd', 'runner', { cd: 25 }); }
+  });
+  // Finish him: the opponent is dizzy, or nearly out with nothing left
+  if (p2.state === 'dizzy' || (p2.hp < p2.maxHp * 0.15 && p2.stam < 10)) BOOTH.say('crowd', 'finishhim', { cd: 15 });
+  // Titan: the building swings to Viktor
+  if (p2.cfg.id === 'viktor' && game.crowdMomentum <= -30) BOOTH.say('crowd', 'titan', { cd: 20 });
+  // STOP THE FIGHT: booth on top 1.2 s after the chant + corner; survival = guard 2.5 s
+  const S = VSTATE.stop;
+  if (S) {
+    S.t += dt;
+    if (!S.booth && S.t > 1.2) { S.booth = true; BOOTH.say('pbp', 'stopfight', { cd: 0 }); BOOTH.say('colorb', 'stopfight', { cd: 0 }); }
+    S.guardT = S.victim.state === 'guard' ? S.guardT + dt : 0;
+    if (S.guardT >= 2.5) voiceStopResolve('survive');
+    else if (S.t > 10) VSTATE.stop = null;
+  }
 }
 
 // ---- Knockdown drama tuning (OPUS-KNOCKDOWN-DRAMA.md) ----
@@ -1757,7 +2191,6 @@ function triggerKnockdown(victim, attacker, dir) {
   const crowdWasBehindVictim = (victim.isPlayer ? game.crowdMomentum : -game.crowdMomentum) > 45;
   shiftCrowd(30 * (game.arena.crowdKd || 1), attacker.isPlayer);
   if (crowdWasBehindVictim) {
-    sfx.sfxCrowd(0.9);
     sfx.tone(300, 0.5, 'sawtooth', 0.05, 110);
   }
   victim.getupProgress = 0;
@@ -1769,10 +2202,11 @@ function triggerKnockdown(victim, attacker, dir) {
   punchZoom(0.3);
   splatBlood(5);
   if (victim.isPlayer) FX.dv = 0.5;
+  voiceKnockdown(victim, attacker, crowdWasBehindVictim);
   game.bannerText = 'DOWN!';
   game.bannerSub = victim.knockdownsRound >= 3 ? '3RD KNOCKDOWN — TKO!' : (victim.isPlayer ? 'MASH PUNCH TO RISE · STICK TO CRAWL' : 'REFEREE COUNTING...');
   game.bannerTimer = 1.6;
-  sfx.sfxKnockdown();
+  sfx.sfxKnockdown(crowdWasBehindVictim);
   spawnPopup(victim.x, victim.z, 56, 'KNOCKDOWN!', '#ff4757');
 }
 
@@ -1887,7 +2321,8 @@ function resolveHit(atk, def) {
   // Clean offense swings the crowd toward the attacker
   shiftCrowd(2 + dmg * 0.45 + (isCounter ? 7 : 0), atk.isPlayer);
 
-  sfx.sfxHit(m.kind);
+  sfx.sfxPunch(m, atk.moveKey);
+  voiceCleanHit(atk, def, m, dmg);
   if (m.sfx === 'clang') sfx.tone(1180, 0.14, 'square', 0.05, 760);
   spawnHitParticles(hitX, hitZ, hitY, isCounter && m.kind === 'light' ? 'heavy' : m.kind, atk.facing);
   if (atk.cfg.ai && atk.cfg.ai.pattern === 'crafty') atk.aiRetreatT = 0.55;
@@ -1977,6 +2412,7 @@ function disarm(f, dir) {
   props.push({ kind: f.cfg.weapon, owner: f, x: f.x, z: f.z, y: 34, vx: dir * 95, vz: (Math.random() - 0.5) * 40, vy: 120,
     rot: 0, spin: dir * 14, kickCd: 0 });
   spawnPopup(f.x, f.z, 64, 'DISARMED!', '#ff9f43');
+  BOOTH.call('disarm', { cd: 10 });
   sfx.tone(1400, 0.2, 'square', 0.05, 500);
   shiftCrowd(6, !f.isPlayer);
 }
@@ -2002,6 +2438,8 @@ function crawlDowned(f, cx, cz, dt) {
     FX.bumpT = 0; FX.bumpDir = side;
     sfx.noise(0.14, 0.07, 200, 1600);
     spawnPopup(f.x, f.z, 40, 'ON THE ROPES!', '#54f0ff');
+    sfx.sfxRope(0.8);
+    BOOTH.call('ropecrawl', { cd: 12 });
   } else if (!side && f.atRopes && Math.abs(f.x - (f.atRopes < 0 ? RING_LEFT : RING_RIGHT)) > 10) {
     f.atRopes = 0;
   }
@@ -2155,6 +2593,8 @@ function facingTarget(f, dx) { return Math.abs(dx) < 4 || Math.sign(dx) === f.fa
 // is readable and dodgeable (step or slip-dash off the spot).
 function launchDive(f, opp, key, T) {
   const m = f.moves[key];
+  BOOTH.call('dive', { cd: 10 });
+  BOOTH.say('crowd', 'whoa', { cd: 4 });
   f.state = 'air';
   f.move = m;
   f.moveKey = key;
@@ -2580,6 +3020,7 @@ function updateFighter(f, opp, dt) {
   }
   // Super-ready growth: ease toward 1 while the meter is full, back to 0 when spent (~0.25 s each way)
   const growTo = f.sp >= 100 ? 1 : 0;
+  if (growTo === 1 && f.grow === 0 && game.screen === 'fight' && game.phase === 'active') BOOTH.call('supercharged', { cd: 15 });
   if (f.grow !== growTo) f.grow = growTo > f.grow ? Math.min(1, f.grow + dt * 4) : Math.max(0, f.grow - dt * 4);
 
   // Smooth trailing HP bar
@@ -2797,7 +3238,8 @@ function updateFighter(f, opp, dt) {
     if (impact > 35) {
       game.ropeBendLeft = Math.min(14, impact * 0.09);
       FX.ropeTL = 0;
-      if (impact > 70) { FX.bumpT = 0; FX.bumpDir = -1; sfx.noise(0.12, 0.08, 200, 1800); }
+      sfx.sfxRope(Math.min(1, impact / 120));
+      if (impact > 70) { FX.bumpT = 0; FX.bumpDir = -1; }
       f.vx = impact * 0.38;
       sfx.tone(90, 0.09, 'triangle', 0.1, 60);
     } else {
@@ -2810,7 +3252,8 @@ function updateFighter(f, opp, dt) {
     if (impact > 35) {
       game.ropeBendRight = Math.min(14, impact * 0.09);
       FX.ropeTR = 0;
-      if (impact > 70) { FX.bumpT = 0; FX.bumpDir = 1; sfx.noise(0.12, 0.08, 200, 1800); }
+      sfx.sfxRope(Math.min(1, impact / 120));
+      if (impact > 70) { FX.bumpT = 0; FX.bumpDir = 1; }
       f.vx = -impact * 0.38;
       sfx.tone(90, 0.09, 'triangle', 0.1, 60);
     } else {
@@ -2897,6 +3340,7 @@ function clinchInsideShot(att, def, cheap) {
   sfx.sfxHit('body');
   spawnHitParticles((att.x + def.x) / 2 + att.facing * 4, def.z, 26, 'light', att.facing);
   spawnPopup(def.x, def.z, 48, cheap ? 'CHEAP SHOT!' : (dirty ? 'LOW BLOW!' : 'BODY!'), dirty ? '#f2c2dc' : '#ffd54a');
+  if (dirty || cheap) BOOTH.call('dirty', { cd: 20 });
   if (def.hp <= 0) {
     const dir = att.facing;
     att.state = 'idle';
@@ -2971,6 +3415,9 @@ const PRESS = {
 function startPress(atk, def, isSuper) {
   if (game.clinch) endClinch();
   game.press = { atk, def, phase: 'lift', t: 0, isSuper, mash: 0, aiMashT: 0.25, jit: 0 };
+  BOOTH.call('presshold', { cd: 8 });
+  BOOTH.say('crowd', 'whoa', { cd: 4 });
+  voiceGrunt(atk, 'signature');
   atk.state = 'press'; def.state = 'held';
   atk.move = null; def.move = null;
   atk.vx = atk.vz = def.vx = def.vz = 0;
@@ -3041,6 +3488,7 @@ function updatePress(dt) {
     const k = Math.min(1, P.t / PRESS.slam);
     d.y = topY * (1 - k * k);
     if (P.t >= PRESS.slam) {
+      BOOTH.call('pressslam', { cd: 8 });
       // Ring-shaking slam (Raiden's quake language, bigger), then the knockdown
       game.press = null;
       d.y = 0;
@@ -3102,12 +3550,15 @@ function updateClinch(dt) {
       p2.state = 'idle';
       spawnPopup(c.midX, c.midZ, 56, 'BREAK!', '#ffffff');
       sfx.sfxSelect();
+      BOOTH.say('ref', Math.random() < 0.6 ? 'box' : 'fighton', { cd: 1 });
       endClinch();
     }
     return;
   }
   if (c.stall > 1.6 || c.timer > 4.5) {
     c.breaking = 0.5;
+    game.clinchBreaks = (game.clinchBreaks || 0) + 1;
+    BOOTH.say('ref', game.clinchBreaks >= 3 ? 'break3' : (game.clinchBreaks === 2 ? 'break2' : 'break'), { cd: 1 });
     // No respect for the clinch rules: one more shot as the ref steps in
     if (p2.cfg.ai.dirty) {
       clinchInsideShot(p2, p1, true);
@@ -3161,8 +3612,9 @@ function finishMatch(winner, method) {
   game.bannerSub = winner.cfg.name + ' WINS!';
   game.bannerTimer = 2.4;
   sfx.sfxBell(3);
-  sfx.sfxCrowd(1.2);
+  sfx.sfxRoar(2.2);
   sfx.bgmMode = winner.isPlayer ? 'victory' : 'none';
+  voiceFinish(winner, method);
 }
 
 // ============================================================
@@ -3171,6 +3623,8 @@ function finishMatch(winner, method) {
 function update(dt) {
   sfx.updateBgm(dt);
   updateFX(dt);
+  BOOTH.update();
+  if (game.screen === 'fight' && game.p1) updateVoiceDirector(dt);
   crowdExcitement = Math.max(0, crowdExcitement - dt * 0.45);
   game.ropeBendLeft *= Math.pow(0.008, dt);
   if (game.bellT > 0) game.bellT -= dt;
@@ -3318,10 +3772,11 @@ function update(dt) {
     }
     if (game.phaseTimer <= 0) {
       game.phase = 'active';
+      voiceRoundStart();
     }
   } else if (game.phase === 'active') {
     game.roundTime = Math.max(0, game.roundTime - dt);
-    if (game.roundTime <= 20 || p1.hp < 32 || p2.hp < 32) {
+    if (game.roundTime <= 20 || p1.hp < p1.maxHp * 0.25 || p2.hp < p2.maxHp * 0.25) {
       sfx.bgmMode = 'urgent';
     }
     // Crowd momentum drifts back toward the venue's home bias in lulls,
@@ -3454,6 +3909,7 @@ function update(dt) {
       game.bannerTimer = 1.1;
       sfx.sfxBell(1);
       sfx.sfxCrowd(0.5);
+      BOOTH.say('ref', 'boxafterkd', { cd: 0 });
       if (down.saving) {
         // ONE DRAMATIC SAVE: up at nine, the building comes apart
         down.sp = 100;
@@ -3466,6 +3922,8 @@ function update(dt) {
         game.bannerSub = 'THE MIRACLE IS SPENT';
         game.bannerTimer = 1.8;
         spawnPopup(down.x, down.z, 66, 'MIRACLE SAVE!', '#ffe44d');
+        BOOTH.call('save', { always: true, cd: 0 });
+        BOOTH.say('crowd', 'name', { fighter: down.cfg.id, cd: 0 });
       }
       return;
     }
@@ -3477,6 +3935,7 @@ function update(dt) {
       game.countTimer = 0.92;
       sfx.sfxCount(game.countValue);
       game.ref.countNum = game.countValue;
+      voiceCount(game.countValue, down);
       // The save: once per FIGHT, a man who would stay down at nine rises
       // (the player must have been fighting it: a third of the mash in)
       if (game.countValue === 9 && down.state === 'down' && !down.saveUsed && down.knockdownsRound < 3 &&
@@ -6252,7 +6711,7 @@ function loop(now) {
 }
 
 // Test / probe hook (read-only use by tools; harmless in play)
-window.__IR = { KD, FX, BLOOD, splatBlood, drawScreenFX, updateFX, sfx, triggerKnockdown, drawRingsideForeground, drawFighter, startMove, project, PRESS, startPress, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
+window.__IR = { enterClinch, BOOTH, KD, FX, BLOOD, splatBlood, drawScreenFX, updateFX, sfx, triggerKnockdown, drawRingsideForeground, drawFighter, startMove, project, PRESS, startPress, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
 
 // Auto-focus canvas on load
 canvas.focus();
