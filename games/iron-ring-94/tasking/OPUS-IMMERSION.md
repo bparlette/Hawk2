@@ -110,3 +110,15 @@ Shipped in commit `6c649e3` (merge of the immersion commit). Verified on the SER
 - Frame rate on a mid-range phone, with the light gradients every frame and the replay's frame copies.
 - Tapping to skip the replay on a real touchscreen (tested with a synthetic key press only).
 - Whether the light shafts read on a bright screen outdoors.
+
+### Owner follow-up: "Circle shadow is not what I want. I want realistic shadow same shape as boxer" (2026-12-04, commit `9d51456`)
+
+- **Disc shadows removed.** Each boxer, and the referee, now casts his own silhouette: the same pose in the same frame.
+- **How it's made:**
+  - The figure is drawn offscreen and filled flat dark, darkest at the feet and fading toward the head.
+  - It's laid on the mat by flipping it at the foot line, squashing it to about 0.3, and shearing it away from the light over ring centre.
+  - A lying man casts a lying shape. A man in the air casts it below him with a gap.
+- **Cost:** about 0.13 → 0.55 ms per fighter drawn (headless desktop CPU). Frame time held at 16.7 ms.
+- **Live check (served page):** 0 console errors on the lighting, fall and TV probes.
+- **Evidence:** `verify/imm-shadow-silhouette-centre.png`, `-ropes.png`, `-down.png`.
+- **Not tested on a real phone:** frame rate on a mid-range phone, since the shadows add about 3 offscreen draws per frame.
