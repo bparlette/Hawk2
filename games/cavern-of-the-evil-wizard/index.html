@@ -13,6 +13,10 @@
            background:#000; border-left:2px dotted #2a3aa0; border-right:2px dotted #2a3aa0; }
   #screenWrap { position:relative; width:100%; aspect-ratio:4/3; background:#000; flex:0 0 auto; }
   canvas { width:100%; height:100%; display:block; image-rendering:pixelated; touch-action:none; }
+  #aiImg { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:none;
+           image-rendering:pixelated; }
+  #aiBadge { position:absolute; top:6px; right:8px; display:none; background:#ff55ff; color:#000;
+             font-size:11px; font-weight:bold; padding:2px 7px; letter-spacing:1px; }
   #scan { position:absolute; inset:0; pointer-events:none; opacity:.16;
           background:repeating-linear-gradient(0deg, rgba(0,0,0,.9) 0 1px, transparent 1px 3px); }
   #text { flex:1 1 auto; overflow-y:auto; padding:10px 12px 6px; font-size:15px; line-height:1.45;
@@ -31,7 +35,7 @@
 </head>
 <body>
 <div id="frame">
-  <div id="screenWrap"><canvas id="cv" width="640" height="480"></canvas><div id="scan"></div></div>
+  <div id="screenWrap"><canvas id="cv" width="640" height="480"></canvas><img id="aiImg" alt="AI-painted scene"><div id="aiBadge">AI VISION</div><div id="scan"></div></div>
   <div id="text"></div>
   <div id="inRow"><span>&gt;</span><input id="cmd" autocomplete="off" autocapitalize="characters"
        autocorrect="off" spellcheck="false" placeholder="TYPE A COMMAND"></div>
@@ -183,6 +187,48 @@ function drawIceBlock() {
 function loop(now) { drawScene(now); requestAnimationFrame(loop); }
 requestAnimationFrame(loop);
 
+// ==================== FREE AI BACKING (Pollinations, no key) ====================
+// Images: the AI re-paints each scene in CGA style; the canvas scene stays
+// underneath as the instant fallback. Text: commands the scripted parser
+// doesn't know go to a free text AI that answers in character. Free tier is
+// rate-limited (~1 call / 45 s per player) — every AI path degrades to the
+// scripted game when the AI is busy or unreachable.
+const AI_STYLE = '1980s CGA 4-color pixel art computer game screenshot, cyan magenta black and white only, retro text adventure, ';
+const AI_SCENES = {
+  cavern: ['ice cavern, evil ice wizard wearing a crown standing on a tall ice pillar holding a scepter, adventurer in magenta suit holding a thermal pod, jagged ice peaks, slain ice dwarves on the ground', 1988],
+  melted: ['ice cavern, a melted puddle on the ground with a crown floating in it, empty ice pillar, triumphant adventurer in magenta suit holding a thermal pod, jagged ice peaks', 1989],
+  frozen: ['ice cavern, evil ice wizard on a tall ice pillar laughing, an adventurer in a magenta suit frozen inside a giant block of ice, jagged ice peaks', 1990]
+};
+const aiImg = document.getElementById('aiImg'), aiBadge = document.getElementById('aiBadge');
+function setAiScene(kind) {
+  const [scene, seed] = AI_SCENES[kind];
+  const url = 'https://image.pollinations.ai/prompt/' + encodeURIComponent(AI_STYLE + scene) +
+              '?width=640&height=480&seed=' + seed + '&nologo=true';
+  const probe = new Image();
+  probe.onload = () => { aiImg.src = url; aiImg.style.display = 'block'; aiBadge.style.display = 'block'; };
+  probe.onerror = () => { aiImg.style.display = 'none'; aiBadge.style.display = 'none'; };
+  probe.src = url;
+}
+let aiBusy = false;
+async function askAI(cmdText, fallback) {
+  if (aiBusy) { print(fallback); return; }
+  aiBusy = true;
+  const prompt = 'You are the parser of a 1988 text adventure game, "Cavern of the Evil Wizard". ' +
+    'The player stands in an ice cavern facing an evil ice wizard on a pillar. Carcasses of slain ice dwarves lie around. ' +
+    'The player carries a thermal pod. The player typed: "' + cmdText + '". ' +
+    'Reply as the game in at most two short sentences, dry 1980s adventure-game voice. ' +
+    'Never melt the wizard for them and never end the game; only the thermal pod melts the wizard.';
+  try {
+    const ctl = new AbortController(); const to = setTimeout(() => ctl.abort(), 16000);
+    const r = await fetch('https://text.pollinations.ai/' + encodeURIComponent(prompt), { signal: ctl.signal });
+    clearTimeout(to);
+    const t = (await r.text()).trim();
+    if (t && !t.startsWith('Free limit') && t.length < 600) print(t);
+    else print(fallback);
+  } catch (e) { print(fallback); }
+  aiBusy = false;
+}
+
 // ============================ THE PARSER ============================
 const INTRO = 'You are standing in the cavern of the evil ice wizard. All around you are the carcasses of slain ice dwarves.';
 function startGame() {
@@ -192,6 +238,8 @@ function startGame() {
   print('CAVERN OF THE EVIL WIZARD', 'sys');
   print(INTRO);
   print('You are carrying a thermal pod.');
+  aiImg.style.display = 'none'; aiBadge.style.display = 'none';
+  setAiScene('cavern');
   cmdEl.focus();
 }
 function endHesitation() { clearTimeout(hesTimer); hesTimer = null; }
@@ -211,6 +259,7 @@ function freezeEnding() {
   state = 'frozen'; boltK = 3; askedWith = false;
   setTimeout(() => {
     state = 'dead';
+    setAiScene('frozen');
     print('Your hesitancy has cost you dearly. The wizard, sensing your apprehension, fires a fatal bolt from his ice scepter. With luck, you will thaw in several million years.');
     print('Great.', 'sys');
     print('** THE END **  Type RESTART to play again.', 'sys');
@@ -221,6 +270,7 @@ function winEnding() {
   print('The thermal pod bursts against the wizard in a blaze of heat!');
   const iv = setInterval(() => { meltK += 0.08; if (meltK >= 1) { clearInterval(iv); meltK = 1; state = 'won';
     score = 199; setBar();
+    setAiScene('melted');
     print('The evil ice wizard melts into a puddle at the foot of his own pillar. Somewhere in the slush, a crown bobs once and sinks.');
     print('You have melted the wizard. The cavern is yours.');
     print('** THE END **  Final score: 199. Type RESTART to play again.', 'sys');
@@ -246,7 +296,7 @@ function handle(raw) {
     if (cmd.includes('DWAR') || cmd.includes('CARCASS')) { print('Slain ice dwarves. They hesitated too.'); return; }
     if (cmd.includes('POD')) { print('A standard-issue thermal pod. Warm to the touch. Extremely melt-oriented.'); return; }
     if (cmd.includes('SCEPTER') || cmd.includes('SCEPTRE')) { print('It crackles with a fatal bolt, currently un-fired. Do not keep him waiting.'); return; }
-    print('You see nothing special.'); return;
+    askAI(cmd, 'You see nothing special.'); return;
   }
   const meltVerb = cmd.includes('MELT');
   const throwVerb = cmd.includes('THROW') || cmd.includes('TOSS') || cmd.includes('USE');
@@ -268,8 +318,8 @@ function handle(raw) {
   const words = cmd.split(' ');
   const known = ['MELT','THROW','TOSS','USE','LOOK','EXAMINE','X','INVENTORY','I','L','RESTART','WIZARD','THERMAL','POD','ICE','DWARVES','DWARF','SCEPTER','SCEPTRE','CAVERN','CROWN'];
   const bad = words.find(w => !known.includes(w) && !['THE','A','WITH','AT','TO','HIM'].includes(w));
-  if (bad) { print('I don\'t know the word "' + bad.toLowerCase() + '".'); return; }
-  print('Nothing happens.');
+  if (bad) { askAI(cmd, 'I don\'t know the word "' + bad.toLowerCase() + '".'); return; }
+  askAI(cmd, 'Nothing happens.');
 }
 cmdEl.addEventListener('keydown', e => {
   if (e.key === 'Enter') { handle(cmdEl.value); cmdEl.value = ''; }
