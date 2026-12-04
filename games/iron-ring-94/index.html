@@ -246,6 +246,7 @@
     <div class="toolbar">
       <button class="tool-btn active" id="btnSound" title="Toggle 16-bit Audio (M)">SFX/BGM: ON</button>
       <button class="tool-btn active" id="btnCrt" title="Toggle CRT Scanlines (T)">CRT: ON</button>
+      <button class="tool-btn" id="btnTv" title="1994 TV broadcast: score bug + instant replay (B)">TV</button>
       <button class="tool-btn" id="btnMenu" title="Return to Title / Fighter Select">MENU</button>
     </div>
   </div>
@@ -339,6 +340,7 @@ const crtOverlay = document.getElementById('crtOverlay');
 const focusPill = document.getElementById('focusPill');
 const btnSound = document.getElementById('btnSound');
 const btnCrt = document.getElementById('btnCrt');
+const btnTv = document.getElementById('btnTv');
 const btnMenu = document.getElementById('btnMenu');
 
 // 2.5D projection helper
@@ -548,6 +550,12 @@ class SoundEngine {
     this.tone(160, 0.14, 'sawtooth', 0.16, 40, 0.035);
     this.noise(0.14, 0.24, 80, 1200, 0.035);
   }
+  // Player blocks: the shot lands on his gloves — a muffled leather thud under
+  // the block click (low sine knock + dark, short noise)
+  sfxGloveThud(k = 1) {
+    this.tone(105, 0.1, 'sine', 0.22 * k, 58);
+    this.noise(0.07, 0.12 * k, 60, 520);
+  }
   sfxBlock() {
     // flat thock: no pitch drop, short
     this.tone(170, 0.05, 'triangle', 0.16);
@@ -569,6 +577,28 @@ class SoundEngine {
     const g = c.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     src.connect(f1); f1.connect(f2); f2.connect(g); g.connect(bus || this.crowdBus || this.master);
     src.start(t);
+  }
+  // Boo: a low, wide "ooo" — detuned saws with a slow wobble through a vowel
+  // band on the crowd bus. Built on first use; held at gain 0 when quiet.
+  setBoo(k) {
+    if (!this.ctx || !this.crowdBus) return;
+    if (!this._boo) {
+      if (k <= 0) return;
+      const c = this.ctx, g = c.createGain(); g.gain.value = 0;
+      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 420; bp.Q.value = 1.6;
+      const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 900;
+      bp.connect(lp); lp.connect(g); g.connect(this.crowdBus);
+      const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.35; lg.gain.value = 9;
+      lfo.connect(lg); lfo.start();
+      [112, 124, 133, 147, 158].forEach(f0 => {
+        const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f0; lg.connect(o.frequency); o.connect(bp); o.start();
+      });
+      this._boo = g; this._booK = 0;
+    }
+    if (Math.abs(k - this._booK) > 0.02 || (k === 0 && this._booK !== 0)) {
+      this._boo.gain.setTargetAtTime(0.07 * k, this.ctx.currentTime, 0.25);
+      this._booK = k;
+    }
   }
   sfxGasp() { this.noiseSweep(0.7, 0.14, 700, 1200, 3200, 0.08); }
   sfxRoar(len = 1.8) { this.noiseSweep(len, 0.16, 250, 700, 2600, 0.5); }
@@ -1449,6 +1479,8 @@ window.addEventListener('keydown', (e) => {
 
   if (e.code === 'KeyM') sfx.toggle();
   if (e.code === 'KeyT') toggleCrt();
+  if (e.code === 'KeyB') toggleTv();
+  else if (REPLAY.on && e.code !== 'CapsLock') endReplay();   // any key skips the replay
   if (e.code === 'KeyP' && game.screen === 'fight') {
     game.paused = !game.paused;
     sfx.sfxSelect();
@@ -1533,6 +1565,21 @@ document.getElementById('screenWrap').addEventListener('mousedown', (e) => {
   }
 });
 
+// 1994 TV broadcast mode (owner pick 8): score bug, LIVE dot, scanlines
+// forced on, and an instant replay of knockdowns. Off by default; remembered.
+const REPLAY = { buf: [], n: 0, head: 0, clip: null, pendT: 0, on: false, t: 0, dur: 0, speed: 0.5, kdOpp: false, atFinish: false };
+const REPLAY_MAX = 150, REPLAY_LEN = 2.0;
+let tvOn = false;
+try { tvOn = localStorage.getItem('ir94_tv') === '1'; } catch (e) {}
+function setTv(on) {
+  tvOn = on;
+  btnTv.textContent = 'TV';
+  btnTv.classList.toggle('active', tvOn);
+  if (tvOn && !crtOn) toggleCrt();
+  if (!tvOn) { endReplay(); REPLAY.n = 0; REPLAY.clip = null; }
+  try { localStorage.setItem('ir94_tv', tvOn ? '1' : '0'); } catch (e) {}
+}
+function toggleTv() { setTv(!tvOn); }
 let crtOn = true;
 function toggleCrt() {
   crtOn = !crtOn;
@@ -1542,6 +1589,9 @@ function toggleCrt() {
 }
 btnSound.addEventListener('click', () => { sfx.init(); sfx.toggle(); canvas.focus(); });
 btnCrt.addEventListener('click', () => { toggleCrt(); canvas.focus(); });
+btnTv.addEventListener('click', () => { toggleTv(); canvas.focus(); });
+canvas.addEventListener('pointerdown', () => { if (REPLAY.on) endReplay(); });
+setTv(tvOn);
 btnMenu.addEventListener('click', () => { sfx.init(); goToTitle(); canvas.focus(); });
 
 // ============================================================
@@ -1656,6 +1706,78 @@ const FX = {
   sat: '',             // last CSS saturate() applied (only rewritten on change)
   t: 0
 };
+// The ringside crowd following the fight: a standing wave when a man is
+// hurt, things thrown in on a knockdown, boos for a stall
+const CRWD = { stall: 0, boo: 0, wave: 0 };
+const THROWS = [];
+for (let i = 0; i < 8; i++) THROWS.push({ on: false, x: 0, y: 0, vx: 0, vy: 0, rot: 0, vr: 0, t: 0, kind: 0, col: '' });
+const THROW_COLS = ['#f2f2ea', '#c23b3b', '#2f6fd6', '#e8c547', '#1a1a22'];
+function crowdThrow(n) {
+  const u0 = FILL_VIEW ? 3.0 : 1.4;
+  for (let k = 0, i = 0; i < THROWS.length && k < n; i++) {
+    const o = THROWS[i];
+    if (o.on) continue;
+    k++;
+    o.on = true; o.t = 0;
+    o.x = 20 + Math.random() * (W - 40);
+    o.y = H - (8 + Math.random() * 14) * u0;
+    // up and in toward the ring, then back down out of frame
+    const apex = FILL_VIEW ? H * (0.32 + Math.random() * 0.12) : H * (0.25 + Math.random() * 0.15);
+    o.vy = -Math.sqrt(2 * THROW_G * Math.max(40, o.y - apex));
+    o.vx = (W / 2 - o.x) * (0.35 + Math.random() * 0.3);
+    o.rot = Math.random() * 6.28; o.vr = (Math.random() - 0.5) * 14;
+    o.kind = Math.floor(Math.random() * 3);              // 0 hat, 1 towel, 2 cup
+    o.col = THROW_COLS[Math.floor(Math.random() * THROW_COLS.length)];
+  }
+}
+const THROW_G = FILL_VIEW ? 900 : 420;
+function updateCrowdFX(dt, fight) {
+  const live = fight && game.phase === 'active';
+  // stall clock: any swing resets it (startMove); boo swells after ~5 s
+  CRWD.stall = live ? CRWD.stall + dt : 0;
+  const booT = CRWD.stall > 5 ? Math.min(1, (CRWD.stall - 5) / 1.5) : 0;
+  CRWD.boo += (booT - CRWD.boo) * Math.min(1, dt * (booT > CRWD.boo ? 1.4 : 4));
+  if (CRWD.boo < 0.003) CRWD.boo = 0;
+  sfx.setBoo(CRWD.boo);
+  // hurt wave: someone dizzy, wobbling, or under a quarter of his HP
+  const hurt = live && [game.p1, game.p2].some(f => f.state === 'dizzy' || f.wobble > 0 || f.hp < f.maxHp * 0.25);
+  CRWD.wave += ((hurt ? 1 : 0) - CRWD.wave) * Math.min(1, dt * 2);
+  for (let i = 0; i < THROWS.length; i++) {
+    const o = THROWS[i];
+    if (!o.on) continue;
+    o.t += dt; o.vy += THROW_G * dt; o.x += o.vx * dt; o.y += o.vy * dt; o.rot += o.vr * dt;
+    if (o.y > H + 30 || o.t > 4) o.on = false;
+  }
+}
+// Thrown items (functional drawings; own function so Neon can re-skin).
+// They shrink as they fly away from the lens toward the ring.
+function drawThrows() {
+  const u0 = FILL_VIEW ? 3.0 : 1.4;
+  for (let i = 0; i < THROWS.length; i++) {
+    const o = THROWS[i];
+    if (!o.on) continue;
+    const u = u0 * Math.max(0.45, 1 - o.t * 0.55);
+    ctx.save();
+    ctx.translate(Math.round(o.x), Math.round(o.y));
+    ctx.rotate(Math.round(o.rot * 4) / 4);              // stepped spin reads as pixel art
+    if (o.kind === 0) {             // hat: brim + crown + band
+      pxRect(-6 * u, 1 * u, 12 * u, 2 * u, o.col);
+      pxRect(-3.5 * u, -3 * u, 7 * u, 4 * u, o.col);
+      pxRect(-3.5 * u, 0, 7 * u, 1 * u, '#14121c');
+    } else if (o.kind === 1) {      // towel: a flapping white sheet
+      const fl = Math.sin(o.t * 22) * 1.5 * u;
+      pxRect(-5 * u, -3 * u + fl, 10 * u, 6 * u, '#f2f2ea');
+      pxRect(-5 * u, 2 * u + fl, 10 * u, 1 * u, '#c8c8d6');
+      pxRect(-5 * u, -3 * u + fl, 2 * u, 6 * u, o.col);
+    } else {                        // cup: red/white with a spill trailing
+      pxRect(-2.5 * u, -3.5 * u, 5 * u, 7 * u, '#c23b3b');
+      pxRect(-2.5 * u, -3.5 * u, 5 * u, 1.5 * u, '#f2f2ea');
+      if (o.t < 0.8) pxRect(-1 * u, -6 * u, 2 * u, 2 * u, 'rgba(255,230,150,0.7)');
+    }
+    ctx.restore();
+  }
+}
+
 // Lens blood: a fixed pool, reused (no per-frame allocation)
 const BLOOD = [];
 for (let i = 0; i < 28; i++) BLOOD.push({ on: false, x: 0, y: 0, r: 0, life: 0, drip: 0, dripMax: 0, s1: 0, s2: 0 });
@@ -1676,6 +1798,8 @@ function punchZoom(amp) { FX.pz = 0; FX.pzAmp = Math.max(amp, FX.pz >= 0 && FX.p
 function resetFX() {
   FX.pz = -1; FX.pzAmp = 0; FX.tilt = 0; FX.dv = 0; FX.hurtK = 0; FX.storm = 0; FX.bumpT = -1;
   FX.ropeTL = FX.ropeTR = 9; FX.loom = 0; FX.tunR = 999;
+  CRWD.stall = 0; CRWD.boo = 0; CRWD.wave = 0;
+  for (let i = 0; i < THROWS.length; i++) THROWS[i].on = false;
   if (typeof sfx !== 'undefined') sfx.raceT = 0;
   for (let i = 0; i < BLOOD.length; i++) BLOOD[i].on = false;
 }
@@ -1759,6 +1883,20 @@ function spawnHitParticles(wx, wz, wy, kind, dir) {
     color: kind === 'super' ? '#ffe047' : '#ffffff',
     kind: 'ring'
   });
+}
+
+// A fine spray of sweat off a hard shot, catching the ring lights
+function spawnSweatMist(wx, wz, wy, dir, n) {
+  for (let i = 0; i < n; i++) {
+    const a = (Math.random() - 0.3) * 1.6;
+    const spd = 70 + Math.random() * 120;
+    particles.push({
+      x: wx, z: wz, y: wy,
+      vx: dir * Math.cos(a) * spd, vz: (Math.random() - 0.5) * 30, vy: Math.sin(a) * spd * 0.8 + 50,
+      gravity: 200, life: 0.35 + Math.random() * 0.4, maxLife: 0.75,
+      size: Math.random() < 0.75 ? 2 : 1, color: Math.random() < 0.5 ? '#ffffff' : '#fff2c8', kind: 'mist', ph: Math.random() * 6
+    });
+  }
 }
 
 function spawnDust(wx, wz, count = 8) {
@@ -1980,6 +2118,7 @@ function crowdFactor(f) {
 function startMove(f, moveKey) {
   const m = f.moves[moveKey];
   if (!m) return false;
+  CRWD.stall = 0;
   if (m.isSuper) {
     if (f.sp < 100) return false;
     f.sp = 0;
@@ -2196,6 +2335,8 @@ function triggerKnockdown(victim, attacker, dir) {
   FX.storm = 1.0;
   punchZoom(0.3);
   splatBlood(2 + (Math.random() < 0.5 ? 1 : 0));
+  crowdThrow(3 + Math.floor(Math.random() * 3));
+  REPLAY.pendT = 0.5; REPLAY.kdOpp = !victim.isPlayer; REPLAY.atFinish = false;
   if (victim.isPlayer) FX.dv = 0.5;
   voiceKnockdown(victim, attacker, crowdWasBehindVictim);
   game.bannerText = 'DOWN!';
@@ -2249,6 +2390,7 @@ function resolveHit(atk, def) {
     game.shakeTime = 0.12;
     game.shakeMag = 3;
     sfx.sfxParry();
+    if (def.isPlayer) sfx.sfxGloveThud(0.5);
     spawnHitParticles(hitX, hitZ, hitY, 'light', -atk.facing);
     spawnPopup(def.x, def.z, 56, 'PARRY!', '#54f0ff');
     if (atk.armed) disarm(atk, -atk.facing);
@@ -2266,6 +2408,7 @@ function resolveHit(atk, def) {
     def.sp = Math.min(100, def.sp + 5);
     game.hitstop = 0.03;
     sfx.sfxBlock();
+    if (def.isPlayer) sfx.sfxGloveThud(Math.min(1, 0.55 + m.dmg / 40));
     spawnHitParticles(hitX, hitZ, hitY, 'light', atk.facing);
     if (def.stam <= 0) {
       def.state = 'dizzy';
@@ -2320,6 +2463,7 @@ function resolveHit(atk, def) {
   voiceCleanHit(atk, def, m, dmg);
   if (m.sfx === 'clang') sfx.tone(1180, 0.14, 'square', 0.05, 760);
   spawnHitParticles(hitX, hitZ, hitY, isCounter && m.kind === 'light' ? 'heavy' : m.kind, atk.facing);
+  if (m.kind !== 'light' || isCounter) spawnSweatMist(hitX, hitZ, hitY + 6, atk.facing, m.isSuper ? 36 : 24);
   if (atk.cfg.ai && atk.cfg.ai.pattern === 'crafty') atk.aiRetreatT = 0.55;
 
   if (flanked) {
@@ -3581,6 +3725,8 @@ function finishMatch(winner, method) {
   sfx.sfxRoar(2.2);
   sfx.bgmMode = winner.isPlayer ? 'victory' : 'none';
   voiceFinish(winner, method);
+  // TV mode: the finish, again, in slow motion (the result banner holds for it)
+  if (tvOn && method !== 'DECISION') { if (REPLAY.pendT > 0) REPLAY.atFinish = true; else if (REPLAY.clip) startReplay(); }
 }
 
 // ============================================================
@@ -3589,6 +3735,7 @@ function finishMatch(winner, method) {
 function update(dt) {
   sfx.updateBgm(dt);
   updateFX(dt);
+  updateReplay(dt);
   BOOTH.update();
   if (game.screen === 'fight' && game.p1) updateVoiceDirector(dt);
   crowdExcitement = Math.max(0, crowdExcitement - dt * 0.45);
@@ -3925,7 +4072,7 @@ function update(dt) {
       sfx.bgmMode = 'none';
     }
   } else if (game.phase === 'ko') {
-    game.phaseTimer -= dt;
+    if (!REPLAY.on) game.phaseTimer -= dt;
     p1.animTime += dt; p2.animTime += dt;
     game.ref.anim += dt;
     game.ref.state = 'wave';
@@ -4335,10 +4482,27 @@ function drawSeat(st, camX, u0, rim, ex, kd, mom, t, tx0, tX1) {
   // Reaction: their side of the momentum pops first; a knockdown pops everyone
   const sideBias = (st.x < FG_SPAN / 2 ? 1 : -1) * mom;
   const heat = kd ? 1 : ex * 1.25 + sideBias * 0.35 - 0.3;
-  const cheer = heat > st.react ? Math.min(1, (heat - st.react) * 3) : 0;
+  let cheer = heat > st.react ? Math.min(1, (heat - st.react) * 3) : 0;
+  // Hurt wave: the rows stand in a wave rolling across the seats
+  let stand = 0;
+  if (CRWD.wave > 0.05) {
+    const ph = (((t * 0.8 - x / W) % 1) + 1) % 1;
+    if (ph < 0.3) { stand = Math.sin(ph / 0.3 * Math.PI) * CRWD.wave; cheer = Math.max(cheer, stand); }
+  }
+  // Stall: thumbs down (the keener fans first), unless they're up cheering
+  const booing = cheer < 0.1 && CRWD.boo > st.react * 0.8 + 0.1;
   const bob = cheer > 0 ? -Math.abs(Math.sin(t * 9 + st.phase)) * (3 + cheer * 2) * u0 : Math.sin(t * 2.5 + st.phase) * 0.8 * u0;
-  const top = baseTop + bob;
+  const top = baseTop + bob - stand * 9 * u0;     // up out of the seat
   drawFanBack(st, x, top, u, rim, cheer, t);
+  if (booing) {
+    // one arm up beside the head, fist turned over, thumb pointing down
+    const shake = Math.sin(t * 10 + st.phase) * 1.2 * u;
+    const ax = x + (st.phase > 3 ? 9 * u : -5 * u), ay = top - 11 * u + shake;
+    pxRect(ax + 0.5 * u, ay + 4 * u, 3 * u, 15 * u, st.clothD);     // sleeve up past the head
+    pxRect(ax, ay, 4 * u, 4 * u, st.skinD);                        // fist
+    pxRect(ax + 1.5 * u, ay + 4 * u, 1.5 * u, 4 * u, st.skin);      // thumb, down
+    pxRect(ax, ay, 4 * u, 1, rim);
+  }
   // Ringside phone/camera raised over the heads: flashes on the big moments
   if (st.cam && cheer > 0.4) {
     const cxp = x + 10 * u, cyp = top - 12 * u;
@@ -5201,11 +5365,14 @@ function drawFighter(f, camX) {
   const riseK = f.state === 'getup' && f.riseDur > 0 ? 1 - Math.max(0, f.stateTimer) / f.riseDur : -1;
   const floorK = riseK >= 0 ? 0.35 : 0;
   const shOff = f.state === 'down' ? -26 * s * f.facing : (f.state === 'fall' ? -18 * s * f.facing : (riseK >= 0 && riseK < floorK ? -2 * s * f.facing : 0));
-  const shW2 = riseK >= 0 && riseK < floorK ? shadW * 1.4 : shadW;
+  // The light hangs over ring centre: shadows lean and stretch away from it
+  const lx = Math.max(-1.3, Math.min(1.3, (f.x - RING_CENTER) / ((RING_RIGHT - RING_LEFT) / 2)));
+  const lz = (f.z - (RING_Z_MIN + RING_Z_MAX) / 2) / ((RING_Z_MAX - RING_Z_MIN) / 2);
+  const shW2 = (riseK >= 0 && riseK < floorK ? shadW * 1.4 : shadW) * (1 + Math.abs(lx) * 0.4);
   ctx.save();
-  ctx.fillStyle = 'rgba(8, 6, 18, 0.48)';
+  ctx.fillStyle = 'rgba(8, 6, 18, ' + (0.52 - Math.abs(lx) * 0.1).toFixed(2) + ')';
   ctx.beginPath();
-  ctx.ellipse(p.sx + shOff, p.groundY + 1, shW2, shadH, 0, 0, Math.PI * 2);
+  ctx.ellipse(p.sx + shOff + lx * 9 * s * alt, p.groundY + 1 + lz * 1.5 * s, shW2, shadH * (1 + Math.abs(lz) * 0.25), 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
   // Super ready: a soft gold glow pooled at the feet + a faint rim, slow pulse
@@ -5797,6 +5964,15 @@ function drawParticlesAndPopups(camX) {
       ctx.beginPath();
       ctx.arc(p.sx, p.sy, Math.max(2, r), 0, Math.PI * 2);
       ctx.stroke();
+    } else if (pt.kind === 'mist') {
+      // additive speck + a short trail behind it; twinkles as it turns in the light
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.globalAlpha = alpha * (0.55 + 0.45 * Math.sin(pt.life * 40 + pt.ph));
+      ctx.fillStyle = pt.color;
+      const x0 = Math.round(p.sx), y0 = Math.round(p.sy);
+      ctx.fillRect(x0, y0, pt.size, pt.size);
+      ctx.globalAlpha *= 0.5;
+      ctx.fillRect(x0 - Math.sign(pt.vx) * pt.size, y0 + (pt.vy > 0 ? 1 : -1), pt.size, 1);
     } else {
       ctx.fillStyle = pt.color;
       ctx.fillRect(Math.round(p.sx), Math.round(p.sy), pt.size, pt.size);
@@ -5959,6 +6135,8 @@ function drawHUD() {
   ctx.font = 'bold 7px monospace';
   ctx.fillStyle = '#b9b0db';
   ctx.fillText('RND ' + game.round + '/' + MAX_ROUNDS, W / 2, 29);
+
+  if (tvOn) drawScoreBug();
 
   // Crowd momentum tug-of-war: green (player) vs orange (opponent), the
   // fill pulls from center toward whoever the building is behind
@@ -6349,6 +6527,7 @@ function drawChampionScreen() {
 function updateFX(dt) {
   FX.t += dt;
   const fight = game.screen === 'fight' && game.p1 && game.p2;
+  updateCrowdFX(dt, fight);
   const live = fight && (game.phase === 'active' || game.phase === 'knockdown');
   // Hurt vision + muffled world: the PLAYER under 35% HP, worse as it drops
   const pct = fight ? game.p1.hp / game.p1.maxHp : 1;
@@ -6558,8 +6737,118 @@ function drawScreenFX() {
   if (sat !== FX.sat) { canvas.style.filter = sat; FX.sat = sat; }
 }
 
+// ---- Instant replay (TV mode) ----------------------------------------
+// Every fight frame is snapshotted into a ring buffer (shallow copies of the
+// two fighters + ref + camera). A knockdown cuts the last ~2 s into a clip:
+// it plays at half speed while the opponent is on the canvas (cut the moment
+// he's up), and again at the end of a KO/TKO while the result banner holds.
+function snapFighter(f) { const o = Object.assign({}, f); o.afterimages = []; return o; }
+function recordReplay(dt) {
+  if (!tvOn || REPLAY.on || game.screen !== 'fight' || game.paused) return;
+  const fr = { dt, camX: game.camX, zoom: FX.zoomR, p1: snapFighter(game.p1), p2: snapFighter(game.p2), ref: Object.assign({}, game.ref) };
+  REPLAY.buf[REPLAY.head] = fr; REPLAY.head = (REPLAY.head + 1) % REPLAY_MAX; REPLAY.n = Math.min(REPLAY_MAX, REPLAY.n + 1);
+}
+function cutReplayClip() {
+  const clip = []; let tsum = 0;
+  for (let i = 1; i <= REPLAY.n && tsum < REPLAY_LEN; i++) {
+    const fr = REPLAY.buf[(REPLAY.head - i + REPLAY_MAX) % REPLAY_MAX];
+    clip.unshift(fr); tsum += fr.dt;
+  }
+  REPLAY.clip = clip.length > 10 ? clip : null;
+}
+function startReplay() {
+  if (!REPLAY.clip) return;
+  REPLAY.on = true; REPLAY.t = 0;
+  REPLAY.dur = REPLAY.clip.reduce((a, fr) => a + fr.dt, 0);
+  sfx.tone(1400, 0.05, 'square', 0.04, 900);        // tape-deck click
+}
+function endReplay() { REPLAY.on = false; }
+function updateReplay(dt) {
+  if (!tvOn || game.screen !== 'fight') { REPLAY.on = false; return; }
+  recordReplay(dt);
+  if (REPLAY.pendT > 0) {
+    REPLAY.pendT -= dt;
+    if (REPLAY.pendT <= 0) {
+      cutReplayClip();
+      // the opponent is down: roll it now (the player isn't mashing)
+      if ((REPLAY.kdOpp && game.phase === 'knockdown') || REPLAY.atFinish) startReplay();
+      REPLAY.atFinish = false;
+    }
+  }
+  if (REPLAY.on) {
+    REPLAY.t += dt * REPLAY.speed;
+    const live = game.phase === 'knockdown' || game.phase === 'ko';
+    if (REPLAY.t >= REPLAY.dur || !live || (game.phase === 'knockdown' && game.downFighter && game.downFighter.state === 'getup')) REPLAY.on = false;
+  }
+}
+function replayFrame() {
+  let tsum = 0;
+  for (const fr of REPLAY.clip) { tsum += fr.dt; if (tsum >= REPLAY.t) return fr; }
+  return REPLAY.clip[REPLAY.clip.length - 1];
+}
+// VHS: torn lines, a tracking band rolling down, a colour ghost, and the banner
+function drawVhs() {
+  const t = FX.t;
+  ctx.save();
+  // colour split: a faint offset ghost of the frame
+  ctx.globalCompositeOperation = 'screen';
+  ctx.globalAlpha = 0.16;
+  ctx.drawImage(canvas, 2, 0);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  // line jitter: a few thin strips slide sideways
+  for (let i = 0; i < 6; i++) {
+    const y = Math.floor(((Math.sin(t * 13 + i * 7.1) + 1) / 2) * H);
+    const dx = Math.round(Math.sin(t * 31 + i) * 4);
+    if (dx) ctx.drawImage(canvas, 0, y, W, 3, dx, y, W, 3);
+  }
+  // tracking band
+  const by = ((t * 0.35) % 1.2 - 0.1) * H;
+  ctx.fillStyle = 'rgba(255,255,255,0.07)';
+  ctx.fillRect(0, by, W, 10);
+  for (let i = 0; i < 40; i++) pxRect(Math.random() * W, by + Math.random() * 10, 2 + Math.random() * 6, 1, 'rgba(255,255,255,' + (0.2 + Math.random() * 0.4).toFixed(2) + ')');
+  ctx.restore();
+  // banner
+  const bx = 8, byy = FILL_VIEW ? 50 : 44;
+  pxRect(bx, byy, 150, 20, 'rgba(8,6,16,0.8)');
+  pxRect(bx, byy, 4, 20, '#e8202f');
+  ctx.font = 'bold 11px monospace'; ctx.textAlign = 'left';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText('INSTANT REPLAY', bx + 10, byy + 14);
+  if (Math.floor(t * 2) % 2 === 0) { ctx.font = 'bold 7px monospace'; ctx.fillStyle = '#ffe252'; ctx.fillText('\u25B6 SLOW', bx + 116, byy + 13); }
+  ctx.font = 'bold 7px monospace'; ctx.fillStyle = '#c8c0e8';
+  ctx.fillText('TAP TO SKIP', bx, byy + 30);
+}
+// The broadcast score bug (TV mode): network badge, LIVE dot, the two
+// names with their knockdowns scored, round and clock
+function drawScoreBug() {
+  const x = 6, y = FILL_VIEW ? 50 : 44, t = FX.t;
+  const last = n => n.split(' ').pop().slice(0, 8);
+  pxRect(x, y, 128, 24, 'rgba(8,6,16,0.82)');
+  pxRect(x, y, 128, 1, '#ffd54a');
+  pxRect(x, y, 30, 24, '#1d2f7a');
+  ctx.textAlign = 'left';
+  ctx.font = 'bold 8px monospace'; ctx.fillStyle = '#ffd54a'; ctx.fillText('IR', x + 4, y + 10);
+  ctx.fillStyle = '#ffffff'; ctx.fillText('TV', x + 15, y + 10);
+  if (Math.floor(t * 1.6) % 2 === 0) pxRect(x + 4, y + 15, 4, 4, '#ff2b3c');
+  ctx.font = 'bold 6px monospace'; ctx.fillStyle = '#ff6b78'; ctx.fillText('LIVE', x + 10, y + 19);
+  ctx.font = 'bold 7px monospace';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillText(last(game.p1.cfg.name), x + 34, y + 10);
+  ctx.fillText(last(game.p2.cfg.name), x + 34, y + 20);
+  ctx.fillStyle = '#ffe252';
+  ctx.textAlign = 'right';
+  ctx.fillText(String(game.p2.knockdownsTotal), x + 92, y + 10);   // knockdowns scored = the other man's falls
+  ctx.fillText(String(game.p1.knockdownsTotal), x + 92, y + 20);
+  const mins = Math.floor(game.roundTime / 60), secs = Math.floor(game.roundTime % 60);
+  ctx.fillStyle = '#c8c0e8';
+  ctx.fillText('R' + game.round, x + 124, y + 10);
+  ctx.fillText(mins + ':' + (secs < 10 ? '0' : '') + secs, x + 124, y + 20);
+}
+
 function render() {
   ctx.clearRect(0, 0, W, H);
+  if (REPLAY.on && game.screen === 'fight' && REPLAY.clip) { renderReplay(); return; }
 
   if (game.screen !== 'fight' && FX.sat) { canvas.style.filter = ''; FX.sat = ''; }
   if (game.screen === 'title') { drawTitleScreen(); return; }
@@ -6586,6 +6875,7 @@ function render() {
 
   drawArenaBackground(game.camX);
   drawRingBackAndMat(game.camX);
+  drawRingLight(game.camX);
   drawProps(game.camX);
 
   // Super flash dramatic backdrop darken
@@ -6615,8 +6905,8 @@ function render() {
   const actors = [
     { z: game.ref.z, draw: () => drawReferee(game.ref, game.camX) },
     // a man held overhead in the press draws over the lifter
-    { z: game.p1.z + (game.p1.state === 'held' ? 0.5 : 0),  draw: () => drawFighter(game.p1, game.camX) },
-    { z: game.p2.z + (game.p2.state === 'held' ? 0.5 : 0),  draw: () => drawFighter(game.p2, game.camX) }
+    { z: game.p1.z + (game.p1.state === 'held' ? 0.5 : 0),  draw: () => { drawFighter(game.p1, game.camX); drawTopLight(game.p1, game.camX); } },
+    { z: game.p2.z + (game.p2.state === 'held' ? 0.5 : 0),  draw: () => { drawFighter(game.p2, game.camX); drawTopLight(game.p2, game.camX); } }
   ];
   actors.sort((a, b) => a.z - b.z);
   for (const act of actors) act.draw();
@@ -6640,6 +6930,7 @@ function render() {
   ctx.save();
   ctx.translate(sx, sy);
   drawRingsideForeground(game.camX);
+  drawThrows();
   ctx.restore();
 
   // Pie in the face: the player's view is caked until it wipes off
@@ -6661,6 +6952,92 @@ function render() {
 }
 
 // Functional placeholder shapes for canvas props (final art: Neon)
+// The lighting rig over the ring: shafts of light down through the haze and
+// a warm pool on the canvas, brightest at centre (additive, under the actors)
+function drawRingLight(camX) {
+  const zc = (RING_Z_MIN + RING_Z_MAX) / 2;
+  const c = project(RING_CENTER, zc, 0, camX);
+  const bl = project(RING_LEFT, RING_Z_MIN, 0, camX), br = project(RING_RIGHT, RING_Z_MIN, 0, camX);
+  const fl = project(RING_LEFT, RING_Z_MAX, 0, camX);
+  const rx = (br.sx - bl.sx) * 0.5, ry = Math.max(8, (fl.groundY - bl.groundY) * 0.62);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  // shafts: from the rig (above the frame top) fanning onto the canvas
+  const apexY = c.groundY - 300 * c.scale, top = Math.max(apexY, -60);
+  const sh = ctx.createLinearGradient(0, top, 0, c.groundY);
+  sh.addColorStop(0, 'rgba(255,238,200,0.13)');
+  sh.addColorStop(1, 'rgba(255,238,200,0.025)');
+  ctx.fillStyle = sh;
+  for (let i = -1; i <= 1; i++) {
+    const ax = c.sx + i * 22 * c.scale;
+    ctx.beginPath();
+    ctx.moveTo(ax - 9 * c.scale, apexY);
+    ctx.lineTo(ax + 9 * c.scale, apexY);
+    ctx.lineTo(c.sx + (i * 0.62 + 0.36) * rx, c.groundY);
+    ctx.lineTo(c.sx + (i * 0.62 - 0.36) * rx, c.groundY);
+    ctx.closePath();
+    ctx.fill();
+  }
+  // pool on the canvas
+  ctx.translate(c.sx, c.groundY);
+  ctx.scale(1, ry / rx);
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+  g.addColorStop(0, 'rgba(255,228,176,0.22)');
+  g.addColorStop(0.55, 'rgba(255,214,150,0.09)');
+  g.addColorStop(1, 'rgba(255,200,130,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(-rx, -rx, rx * 2, rx * 2);
+  ctx.restore();
+}
+// Warm light from the rig on a fighter's head and shoulders (soft-light: it
+// warms what's lit and leaves the dark crowd behind him alone)
+function drawTopLight(f, camX) {
+  const q = project(f.x, f.z, f.y, camX);
+  const low = f.state === 'down' || f.state === 'fall';
+  const cy = q.sy - (low ? 8 : 50 * (f.cfg.height || 1)) * q.scale;
+  const r = 34 * q.scale * (f.cfg.build || 1);
+  const cx = q.sx + (low ? -22 * q.scale * f.facing : 0);
+  ctx.save();
+  ctx.globalCompositeOperation = 'soft-light';
+  const g = ctx.createRadialGradient(cx, cy - r * 0.3, 0, cx, cy, r);
+  g.addColorStop(0, 'rgba(255,214,150,0.75)');
+  g.addColorStop(1, 'rgba(255,214,150,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(cx - r, cy - r * 1.3, r * 2, r * 2.3);
+  ctx.restore();
+}
+
+function renderReplay() {
+  const fr = replayFrame();
+  const real = { p1: game.p1, p2: game.p2, ref: game.ref, camX: game.camX, zoomR: FX.zoomR, loom: FX.loom, tilt: FX.tilt, bumpT: FX.bumpT, parts: particles.length, sf: game.superFlash, pie: game.p1.pieTimer };
+  game.p1 = fr.p1; game.p2 = fr.p2; game.ref = fr.ref; game.camX = fr.camX;
+  FX.zoomR = fr.zoom * 1.12; FX.loom = 0; FX.tilt = 0; FX.bumpT = -1; game.superFlash = 0;
+  const savedParts = particles.splice(0, particles.length);
+  try {
+    ctx.save();
+    applyFightCamera();
+    drawArenaBackground(game.camX);
+    drawRingBackAndMat(game.camX);
+    drawRingLight(game.camX);
+    const actors = [
+      { z: game.ref.z, draw: () => drawReferee(game.ref, game.camX) },
+      { z: game.p1.z, draw: () => { drawFighter(game.p1, game.camX); drawTopLight(game.p1, game.camX); } },
+      { z: game.p2.z, draw: () => { drawFighter(game.p2, game.camX); drawTopLight(game.p2, game.camX); } }
+    ];
+    actors.sort((a, b) => a.z - b.z);
+    for (const act of actors) act.draw();
+    drawRingForegroundRopes(game.camX);
+    ctx.restore();
+    drawRingsideForeground(game.camX);
+  } finally {
+    game.p1 = real.p1; game.p2 = real.p2; game.ref = real.ref; game.camX = real.camX;
+    FX.zoomR = real.zoomR; FX.loom = real.loom; FX.tilt = real.tilt; FX.bumpT = real.bumpT; game.superFlash = real.sf;
+    for (const pt of savedParts) particles.push(pt);
+  }
+  if (FX.sat) { canvas.style.filter = ''; FX.sat = ''; }
+  drawVhs();
+}
+
 function drawProps(camX) {
   for (const pr of props) {
     const p = project(pr.x, pr.z, pr.y, camX);
@@ -6702,7 +7079,7 @@ function loop(now) {
 }
 
 // Test / probe hook (read-only use by tools; harmless in play)
-window.__IR = { enterClinch, BOOTH, KD, FX, BLOOD, splatBlood, drawScreenFX, updateFX, sfx, triggerKnockdown, drawRingsideForeground, drawFighter, startMove, project, PRESS, startPress, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
+window.__IR = { REPLAY, setTv, CRWD, THROWS, spawnSweatMist, enterClinch, BOOTH, KD, FX, BLOOD, splatBlood, drawScreenFX, updateFX, sfx, triggerKnockdown, drawRingsideForeground, drawFighter, startMove, project, PRESS, startPress, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
 
 // Auto-focus canvas on load
 canvas.focus();
