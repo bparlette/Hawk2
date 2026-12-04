@@ -18,11 +18,20 @@ builds (crowd, camera FX, knockdown drama, strongman) stay untouched.
 When a fighter is knocked down, his body currently stretches into a long,
 smooth shape as he falls. It reads wrong and she hates it.
 
-- The falling fighter keeps his **normal proportions at every frame** —
-  no vertical stretch, no elongation, no smooth smear. He goes down as a
-  rigid pixel body: rotate/tip over from the feet (or a short airborne
-  tumble for big knockdowns), land on his back, one small settle bounce,
-  done.
+Owner clarification (Dec 3, later the same night):
+
+> "Just keep the original way they got knocked down across the ring.
+> Without changing their shape."
+
+- **Keep the ORIGINAL knockdown motion**: the way the game did it before
+  tonight's passes — a fighter hit hard is knocked ACROSS the ring, body
+  traveling, then down. Do not replace it with a tip-over-in-place fall.
+  If tonight's camera/drama work changed the trajectory, restore the
+  original travel.
+- The one and only change: **his shape never changes while it happens.**
+  Normal proportions at every frame — no vertical stretch, no
+  elongation, no smooth smear. The original flight, the original
+  landing, the original settle — drawn rigid throughout.
 - Keep the knockdown drama pass intact on top of it: the count, crawl,
   tunnel vision, looming camera all still work — this fix is only about
   HOW the body falls.
