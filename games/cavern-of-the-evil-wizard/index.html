@@ -17,6 +17,7 @@
            image-rendering:pixelated; }
   #aiBadge { position:absolute; top:6px; right:8px; display:none; background:#ff55ff; color:#000;
              font-size:11px; font-weight:bold; padding:2px 7px; letter-spacing:1px; }
+  #aiFx { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
   #scan { position:absolute; inset:0; pointer-events:none; opacity:.16;
           background:repeating-linear-gradient(0deg, rgba(0,0,0,.9) 0 1px, transparent 1px 3px); }
   #text { flex:1 1 auto; overflow-y:auto; padding:10px 12px 6px; font-size:15px; line-height:1.45;
@@ -35,7 +36,7 @@
 </head>
 <body>
 <div id="frame">
-  <div id="screenWrap"><canvas id="cv" width="640" height="480"></canvas><img id="aiImg" alt="AI-painted scene"><div id="aiBadge">AI VISION</div><div id="scan"></div></div>
+  <div id="screenWrap"><canvas id="cv" width="640" height="480"></canvas><img id="aiImg" alt="AI-painted scene"><canvas id="aiFx" width="640" height="480"></canvas><div id="aiBadge">AI VISION</div><div id="scan"></div></div>
   <div id="text"></div>
   <div id="inRow"><span>&gt;</span><input id="cmd" autocomplete="off" autocapitalize="characters"
        autocorrect="off" spellcheck="false" placeholder="TYPE A COMMAND"></div>
@@ -184,7 +185,33 @@ function drawIceBlock() {
   ctx.beginPath(); ctx.moveTo(352, 320); ctx.lineTo(404, 348); ctx.lineTo(456, 306); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(380, 268); ctx.lineTo(398, 410); ctx.stroke();
 }
-function loop(now) { drawScene(now); requestAnimationFrame(loop); }
+const fx = document.getElementById('aiFx'), fctx = fx.getContext('2d');
+function drawWaves(now) {
+  fctx.clearRect(0, 0, 640, 480);
+  const draft = cmdEl.value.trim();
+  if (state !== 'play' || (!pendingAI && !draft)) return;
+  const t = now / 1000;
+  // wavy heat-haze lines rising over the wizard while he "considers"
+  for (let i = 0; i < 9; i++) {
+    const bx = 128 + i * 18, ph = t * 2.4 + i * 0.9;
+    fctx.strokeStyle = i % 2 ? 'rgba(255,85,255,0.65)' : 'rgba(85,255,255,0.65)';
+    fctx.lineWidth = 3; fctx.beginPath();
+    for (let y = 0; y <= 190; y += 10) {
+      const x = bx + Math.sin(ph + y / 26) * 9;
+      y === 0 ? fctx.moveTo(x, 330 - y) : fctx.lineTo(x, 330 - y);
+    }
+    fctx.stroke();
+  }
+  // a slow wavy ring pulsing around the scepter tip
+  fctx.strokeStyle = 'rgba(255,255,255,0.8)'; fctx.lineWidth = 2; fctx.beginPath();
+  for (let a = 0; a <= Math.PI * 2 + 0.1; a += 0.25) {
+    const r = 26 + Math.sin(t * 3 + a * 3) * 5;
+    const x = 282 + Math.cos(a) * r, y = 218 + Math.sin(a) * r;
+    a === 0 ? fctx.moveTo(x, y) : fctx.lineTo(x, y);
+  }
+  fctx.stroke();
+}
+function loop(now) { drawScene(now); drawWaves(now); requestAnimationFrame(loop); }
 requestAnimationFrame(loop);
 
 // ==================== FREE AI BACKING (Pollinations, no key) ====================
@@ -206,9 +233,9 @@ const aiImg = document.getElementById('aiImg'), aiBadge = document.getElementByI
 // last good AI image (or the built-in canvas scene) and just states the wait;
 // (2) a pixel check that rejects the cream-coloured limit card if it ever
 // slips through anyway.
-const AI_WAIT_MS = 45000;
+const AI_WAIT_MS = 50000;
 let lastImgAt = 0, lastTxtAt = 0;
-function aiWaitLine() { print('(Wait 45 seconds for the next AI statement.)', 'sys'); }
+function aiWaitLine() { print('(Wait for the next AI statement — one every 50 seconds.)', 'sys'); }
 function looksLikeLimitCard(img) {
   try {
     const c = document.createElement('canvas'); c.width = 64; c.height = 48;
@@ -234,10 +261,34 @@ function setAiScene(kind) {
   probe.onerror = () => { /* keep last good image / canvas */ };
   probe.src = url;
 }
-let aiBusy = false;
-async function askAI(cmdText, fallback) {
-  if (aiBusy) { print(fallback); return; }
-  if (Date.now() - lastTxtAt < AI_WAIT_MS) { print(fallback); aiWaitLine(); return; }
+let aiBusy = false, pendingAI = null;
+// Owner's design (Dec 3): an unscripted command is never answered by the dumb
+// fallback. It is HELD and submitted to the AI only once 50 s have passed
+// since the last submit — an Entered command waits in the queue, and whatever
+// sits typed in the box (Enter or not) goes out when the gate opens. While
+// anything is held or being typed, wavy lines shimmer over the wizard.
+function holdForAI(cmdText, fallback) {
+  if (Date.now() - lastTxtAt >= AI_WAIT_MS && !aiBusy) { submitAI(cmdText, fallback); return; }
+  if (!pendingAI) print('The wizard considers your words…', 'sys');
+  pendingAI = { text: cmdText, fallback };
+}
+function looksScripted(c) {
+  if (['LOOK','L','INVENTORY','I','RESTART'].includes(c)) return true;
+  if (c.includes('MELT') || c.includes('THROW') || c.includes('TOSS') || c.includes('USE')) return true;
+  if ((c.startsWith('EXAMINE') || c.startsWith('X ')) &&
+      ['WIZARD','DWAR','POD','SCEPTER','SCEPTRE','CARCASS'].some(w => c.includes(w))) return true;
+  return false;
+}
+setInterval(() => { // the 50-second gate
+  if (state !== 'play' || askedWith || aiBusy) return;
+  if (Date.now() - lastTxtAt < AI_WAIT_MS) return;
+  if (pendingAI) { const p = pendingAI; pendingAI = null; submitAI(p.text, p.fallback); return; }
+  const draft = cmdEl.value.trim().toUpperCase().replace(/\s+/g, ' ');
+  if (draft) { cmdEl.value = '';
+    if (looksScripted(draft)) handle(draft);
+    else { print('> ' + draft, 'cmd'); turns++; setBar(); submitAI(draft, 'Nothing happens.'); } }
+}, 500);
+async function submitAI(cmdText, fallback) {
   lastTxtAt = Date.now();
   aiBusy = true;
   const prompt = 'You are the parser of a 1988 text adventure game, "Cavern of the Evil Wizard". ' +
@@ -323,7 +374,7 @@ function handle(raw) {
     if (cmd.includes('DWAR') || cmd.includes('CARCASS')) { print('Slain ice dwarves. They hesitated too.'); return; }
     if (cmd.includes('POD')) { print('A standard-issue thermal pod. Warm to the touch. Extremely melt-oriented.'); return; }
     if (cmd.includes('SCEPTER') || cmd.includes('SCEPTRE')) { print('It crackles with a fatal bolt, currently un-fired. Do not keep him waiting.'); return; }
-    askAI(cmd, 'You see nothing special.'); return;
+    holdForAI(cmd, 'You see nothing special.'); return;
   }
   const meltVerb = cmd.includes('MELT');
   const throwVerb = cmd.includes('THROW') || cmd.includes('TOSS') || cmd.includes('USE');
@@ -345,8 +396,8 @@ function handle(raw) {
   const words = cmd.split(' ');
   const known = ['MELT','THROW','TOSS','USE','LOOK','EXAMINE','X','INVENTORY','I','L','RESTART','WIZARD','THERMAL','POD','ICE','DWARVES','DWARF','SCEPTER','SCEPTRE','CAVERN','CROWN'];
   const bad = words.find(w => !known.includes(w) && !['THE','A','WITH','AT','TO','HIM'].includes(w));
-  if (bad) { askAI(cmd, 'I don\'t know the word "' + bad.toLowerCase() + '".'); return; }
-  askAI(cmd, 'Nothing happens.');
+  if (bad) { holdForAI(cmd, 'I don\'t know the word "' + bad.toLowerCase() + '".'); return; }
+  holdForAI(cmd, 'Nothing happens.');
 }
 cmdEl.addEventListener('keydown', e => {
   if (e.key === 'Enter') { handle(cmdEl.value); cmdEl.value = ''; }
