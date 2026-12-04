@@ -1,6 +1,4 @@
 # OPUS-NEXT — Hospital Escape tasking for Opus
-
-> **STOOD DOWN (Dec 4, 2026): Opus is stood down entirely (Cherie: "No more opus"). Everything in this file marked DONE stays credited to Opus as history. The one open item — the STRETCH TASK — is reassigned to Neon, reissued whole as `tasking/NEON-STRETCH.md`. Do not pick up new work from this file.**
 Repo: https://github.com/bparlette/Hawk2 — branch main — folder games/hospital-escape/
 Live game: https://bparlette.github.io/Hawk2/games/hospital-escape/
 
@@ -82,7 +80,7 @@ tasking/responses/opus-destruction.md — per the SHOW YOUR WORK rule: method, t
 
 Work on main only, no branches. Push before testing, push often — commit + push each behavior as it lands, then the response file updates.
 
-## STRETCH TASK — REASSIGNED TO NEON (Dec 4, 2026 — see `tasking/NEON-STRETCH.md`; text below kept for the record)
+## STRETCH TASK — OPTIONAL (Cherie, Nov 25 — only if DESTRUCTION BEHAVIORS is done and credits remain; nothing blocks on this)
 
 Two designed-but-unbuilt flourishes. If credits run out before or during this, that is fine — the destruction system is the run that matters. Push-before-testing applies here too (see PROCESS at the top).
 

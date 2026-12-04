@@ -3,7 +3,7 @@ Repo: https://github.com/bparlette/Hawk2 — branch main — folder games/hospit
 Live game: https://bparlette.github.io/Hawk2/games/hospital-escape/
 
 ## Queue
-- STRETCH TASK (reassigned from Opus, Dec 4, 2026 — Opus stood down entirely): "DOORS HELD" end card + Room 412 ECG beep. Full brief reissued whole: `tasking/NEON-STRETCH.md`. Response → `tasking/responses/neon-stretch.md`.
+No open tasks remain for Neon.
 
 ## DONE
 - T4-PERF (responses/neon-t4-perf.md) — full-game T4 optimization on `7c476bf`: `-42.5%` 10-beat SwiftShader average (`197.52 -> 113.65 ms`, `-31.9%` to `-52.2%`), native 8-mip CubeTexture IBL, healthy `post.js` fast-path + `?post=0` `C.warm()` fix, area shader pruning, off-screen `outdoorChunks` culling with Opus's constant-light-set & `HECAST.warmed` preserved; 15/15 stills `51.18–58.44 dB` PSNR; `206/0` data, `24/24` tests, `33`-run fairness `PASS`, cutscene-inclusive camera audit `PASS`, all 6 debug switches `0` errors.
