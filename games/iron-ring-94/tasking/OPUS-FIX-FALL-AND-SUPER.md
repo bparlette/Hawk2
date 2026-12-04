@@ -93,6 +93,31 @@ a giant blob smeared on the screen, and a knockdown fires 5 at once.
 - Nothing else about the FX pass changes (hurt vision, double vision,
   flashbulbs, etc. untouched).
 
+## Fix 4 — remove the crawl
+
+Owner, same play session:
+
+> "Also he seemed to crawl halfway out of the ring. Maybe no crawl."
+
+The knockdown drama pass's crawl (OPUS-KNOCKDOWN-DRAMA item 1) lets the
+downed fighter crawl — in play he crawls halfway out of the ring. It
+looks wrong and she wants it out.
+
+- **Remove the crawl entirely.** A downed fighter stays where he fell;
+  the get-up (mash, staged rise, wobble) happens on that spot.
+- The ropes pull-up variant goes with it (it only existed as the crawl's
+  destination). The rest of the drama pass STAYS: staged wobbly get-up,
+  tunnel vision, slowing heartbeat, looming opponent, escalating
+  knockdowns, the one dramatic save.
+- Tunnel vision loses its "crawling widens it" beat — the circle is
+  driven by the count alone now.
+- Clean up every crawl trace: the `STICK TO CRAWL` banner text, crawl
+  state fields, crawl animation. The get-up prompt should read as mash
+  only.
+- Neon's rope-crawl play-by-play line ("CLAWING THE BOTTOM ROPE…")
+  becomes unused — flag it in the DONE entry for the sound lane; do not
+  edit the line book yourself.
+
 ## Verify (push then verify, per house rule)
 
 - Push to `main` first, then check the SERVED page.
