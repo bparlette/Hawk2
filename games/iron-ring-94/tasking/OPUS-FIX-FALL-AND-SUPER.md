@@ -181,3 +181,29 @@ looks wrong and she wants it out.
 **Checks:** soak of all 16 opponents and the full phone flow (16 bouts won by knockdown/KO, champion, exhibition bout), both with 0 console errors.
 
 **Not tested on a real phone:** whether the glow reads as "a little" on her screen brightness, and how the rotated fall reads at full speed in hand.
+
+### Fix 4 — crawl removed (added to this brief after the first DONE; same session)
+
+- **The crawl is out entirely, with no traces left:**
+  - the stick does nothing while he's down
+  - no crawl fields, no crawl animation, no AI crawl
+  - no rope pull-up rise
+  - the `ropesMash`, `crawl`, `crawlKd`, `riseRopes` and `wobbleRopes` constants are gone
+  - the tunnel's crawl widening is gone; the circle is driven by the count alone
+  - the `STICK TO CRAWL` and `PULL UP ON THE ROPES` prompts are gone: the banner reads `MASH PUNCH TO GET UP!` / `MASH PUNCH TO RISE!`
+  - `rope_crawl` is removed from the booth's events and from the manifest's event list
+- **The rest of the drama pass stays:**
+  - the staged rise (all fours → one knee → standing) now always happens on the spot where he fell
+  - the 2 s wobble (× 1.5 per earlier knockdown this round)
+  - the tunnel, heartbeat, looming opponent, escalation and the one save
+- **Why he looked "halfway out of the ring":** the AI crawled into the side ropes, and a lying body extends back from his feet past the ropes. With the crawl gone, the rigid (now longer, correctly proportioned) body could still lie across the ropes after a hard knockdown into them. So as he settles, the head end of a lying man eases back inside the ring (feet anchor kept at least 56 px off the rope on the head side).
+  - Measured: knocked hard into the right ropes, he landed at x 443 and settled to 416 with his head end at 466 (ring edge 472). Holding the stick for 1.2 s didn't move him; he rose at 416.
+- **Regression caught and fixed:** moving the lying figure to the standing rig in Fix 1 had dropped the downed player's mash progress bar (it was drawn inside the old figure's branch). It is now drawn in `render()` above his body (`verify/fix4-mash-bar.png`).
+- The looming camera now frames the downed man by his body's centre, not his feet, so a man down near the ropes stays fully in frame.
+- **Re-measured:**
+  - Knockdown 1: 9 presses. Wobble 2.0 s.
+  - Tunnel radius: 195 px at count 5, 61 px at count 8.5.
+  - The save fired ("UP AT NINE!").
+  - Proportions: Rico 48 px standing / 52 mid-fall / 53 down; player after Otto's slam 55 / 55 / 55.
+- **Line-book flag for the sound lane:** Neon's play-by-play #9 ("CLAWING THE BOTTOM ROPE — PURE STUBBORNNESS HOLDING HIM UPRIGHT!") is now unused. Re-cut or drop it; I didn't edit the line book.
+- **Evidence:** `verify/fix4-down-at-ropes.png`, `fix4-rise-on-the-spot.png`, `fix4-tunnel-count8.png`, `fix4-save.png`, `fix4-mash-bar.png`. The `fix-a*-after.png` frames were re-shot on this build.
