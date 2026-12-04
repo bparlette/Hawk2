@@ -207,3 +207,12 @@ looks wrong and she wants it out.
   - Proportions: Rico 48 px standing / 52 mid-fall / 53 down; player after Otto's slam 55 / 55 / 55.
 - **Line-book flag for the sound lane:** Neon's play-by-play #9 ("CLAWING THE BOTTOM ROPE — PURE STUBBORNNESS HOLDING HIM UPRIGHT!") is now unused. Re-cut or drop it; I didn't edit the line book.
 - **Evidence:** `verify/fix4-down-at-ropes.png`, `fix4-rise-on-the-spot.png`, `fix4-tunnel-count8.png`, `fix4-save.png`, `fix4-mash-bar.png`. The `fix-a*-after.png` frames were re-shot on this build.
+
+**Live check (served page, commit 5dc0b87), 2026-12-04:**
+- Proportions: Rico 49 / 55 / 55 px (standing / mid-fall / down); player after the slam 53 / 55 / 55.
+- Blood droplet radii: 2.3, 2.2, 2.2.
+- At the ropes: landed at 443, settled to 416, head end at 466. Banner read "MASH PUNCH TO RISE!".
+- Mash: 9 presses. Wobble: 2 s. Tunnel: 195 → 61 px. Save fired ("UP AT NINE!").
+- 0 console errors on both probes.
+
+**Follow-up tweak (next commit):** the limp lying pose had the gloves flung past the head, which added about 4 px of length. They now rest loose at head height. Measured down length: Rico 50–52 px vs 48–49 standing.
