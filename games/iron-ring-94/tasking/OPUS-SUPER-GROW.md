@@ -79,3 +79,5 @@ block (search for that comment) that draws the yellow `strokeRect` when
 **Errors:** 0 console errors in the title → bout run, the super throw and the measurement runs. **Not tested on a real phone.**
 
 **Live check:** recorded in the next Iron Ring commit.
+
+**Live check** (after `a50b018` deployed): the served page contains the grow transform, and `Super Ready Aura` is gone. The measurement script was re-run against https://bparlette.github.io/Hawk2/games/iron-ring-94/: body 54.2 → 68.6 px, ratio **1.27**, 0 errors.

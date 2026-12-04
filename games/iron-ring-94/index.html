@@ -671,6 +671,31 @@ const NEWCOMERS = [
           band: [34, 60], kit: [['jab', 3, 0], ['cross', 2, 20], ['hook', 1, 0], ['squirt', 2, 0], ['uppercut', 1, 0]] }
   },
   {
+    id: 'strongman', name: 'OTTO BRANDT', nick: '"THE LIFTER"',
+    weight: '318 LBS', record: '54-1 (47 KO)', venue: 'MIDNIGHT BIG-TOP', arena: 'carnival',
+    style: 'OVERHEAD PRESS • FLEXES FOR METER • A WALL OF A MAN',
+    stats: { spd: 4, pwr: 10, chin: 10 },
+    // Look: Neon spec assets/new-roster/strongman-spec.md
+    outfit: 'strongman', prop: null, height: 1.04, build: 1.38,
+    skin: ['#f4c4a4', '#d49772', '#996040'], hair: '#241b17', hairStyle: 'bald_handlebar', headband: null,
+    trunks: ['#b81d2e', '#730f1b', '#f2e8cf'], gloves: ['#f4c4a4', '#996040', '#f2e8cf'], boots: ['#4a2d1b', '#d9b98c'],
+    maxHp: 165, speed: 54, mass: 2.2, knock: 0.45,
+    moves: {
+      jab:      { name: "CLUBBIN' CHOP", startup: 0.14, recovery: 0.22, dmg: 9, rangeX: 34, push: 34 },
+      cross:    { name: 'FOREARM SMASH', startup: 0.19, dmg: 15, rangeX: 40, push: 60 },
+      hook:     { name: 'BARBELL SWING', startup: 0.24, recovery: 0.52, dmg: 18, rangeX: 44, rangeZ: 26, push: 70 },
+      body:     { name: 'BELLY RAM', startup: 0.15, dmg: 8, stamDmg: 24, rangeX: 30, push: 150 },
+      // Point-blank uppercut lifts straight into the press (fx 'lift')
+      uppercut: { name: 'UPPERCUT LIFT', startup: 0.24, dmg: 16, rangeX: 34, fx: 'lift' },
+      // The grab: slow, readable reach; beats a guard, whiffs leave him open
+      grab:     { base: 'body', name: 'OVERHEAD PRESS', startup: 0.22, active: 0.10, recovery: 0.55, dmg: 3, stamDmg: 0, stamCost: 14, spGain: 6,
+                  rangeX: 28, rangeZ: 14, push: 0, hitstun: 0.3, kind: 'heavy', height: 'high', lunge: 22, guardBreak: true, grab: true, fx: 'press' },
+      super:    { name: "WORLD'S STRONGEST", callout: "WORLD'S STRONGEST!", startup: 0.28, dmg: 6, rangeX: 32, rangeZ: 20, push: 0, lunge: 40, grab: true, fx: 'pressSuper' }
+    },
+    ai: { pattern: 'lifter', aggro: 0.55, guardChance: 0.24, zCircle: 0.1, reaction: 0.38, comboChance: 0.15, superFreq: 0.75, powerMult: 1.1, clinchPress: true,
+          band: [12, 24], kit: [['jab', 3, 0], ['cross', 2, 0], ['hook', 2, 0], ['body', 3, 0], ['uppercut', 1, 0]] }
+  },
+  {
     id: 'snake', name: 'DANTE CRUZ', nick: '"CROWBAR"',
     weight: '188 LBS', record: '27-5 (24 KO)', venue: 'HARBOR DOCKS CLUB', arena: 'harbor',
     style: 'CROWBAR • LONG HEAVY SWINGS • CAN BE DISARMED',
@@ -891,7 +916,7 @@ const NEWCOMERS = [
 
 // Championship ladder — escalating difficulty, Viktor stays the title bout.
 const LADDER = ['rico', 'chuckles', 'bruno', 'snake', 'mori', 'duke', 'kowalchuk',
-                'yamanaka', 'cometa', 'kenji', 'buck', 'aldric', 'rx94', 'nana', 'viktor'];
+                'yamanaka', 'cometa', 'kenji', 'buck', 'aldric', 'rx94', 'nana', 'strongman', 'viktor'];
 const OPPONENTS = LADDER.map(id => ROSTER_BASE.concat(NEWCOMERS).find(o => o.id === id));
 const BASE_STYLES = {
   rico: 'BOXER • QUICK HANDS • LIGHT HITTER',
@@ -952,12 +977,25 @@ const ARENAS = {
   }
 };
 
+ARENAS.carnival = {
+  skyTop: '#140914', skyBot: '#29101c',
+  wall: '#3d1120', beam: '#2a1e24',
+  accent1: '#ffd54a', accent2: '#ff4757',
+  matMain: '#6e553b', matDark: '#57422d', matBorder: '#3d2d1e',
+  apron: '#2b121a', apronTrim: '#f5c542',
+  ropeColors: ['#b81d2e', '#f2e8cf', '#f5c542'],
+  spotlight: 'rgba(255, 224, 130, 0.10)',
+  bannerText: 'MIDNIGHT BIG-TOP',
+  // Carnival onlookers love spectacle: huge pops on slams & flexes
+  crowdBias: -16, crowdSwing: 1.25, crowdKd: 1.5
+};
 for (const k in ARENAS) ARENAS[k].key = k;
 // Spotlight rim-light tint per venue (fighter top edges)
 ARENAS.metro.rim = 'rgba(191,246,255,0.55)';
 ARENAS.harbor.rim = 'rgba(255,226,176,0.55)';
 ARENAS.tokyo.rim = 'rgba(230,200,255,0.55)';
 ARENAS.vegas.rim = 'rgba(255,240,184,0.6)';
+ARENAS.carnival.rim = 'rgba(255,232,170,0.58)';
 
 // ============================================================
 // 4. ATTACK DATA (FRAME-BASED 16-BIT COMBAT)
@@ -1188,8 +1226,9 @@ function createFighter(cfg, isPlayer) {
     aiAction: 'circle',
     aiGuardTimer: 0,
     // Per-fighter moveset (player: the shared table)
-    moves: isPlayer ? MOVES : buildMoves(cfg.weapon ? cfg.movesArmed : cfg.moves),
-    movesBare: isPlayer ? MOVES : buildMoves(cfg.moves),
+    moves: isPlayer ? buildMoves(cfg.moves) : buildMoves(cfg.weapon ? cfg.movesArmed : cfg.moves),
+    movesBare: buildMoves(cfg.moves),
+    flexCd: 0,
     armed: !isPlayer && !!cfg.weapon,
     glovesOff: false,
     pieTimer: 0,
@@ -1404,6 +1443,7 @@ function startBout(oppIdx, isCircuit) {
   game.winner = null;
   game.winMethod = '';
   game.clinch = null;
+  game.press = null;
   game.clinchPressure = 0;
   game.crowdMomentum = game.arena.crowdBias || 0;
   game.screen = 'tale';
@@ -1429,6 +1469,7 @@ function beginRound() {
   game.ropeBendLeft = 0;
   game.ropeBendRight = 0;
   game.clinch = null;
+  game.press = null;
   game.clinchPressure = 0;
   // Each round the crowd resets to the venue's home bias
   game.crowdMomentum = game.arena.crowdBias || 0;
@@ -1669,7 +1710,7 @@ function resolveHit(atk, def) {
   // Clean Hit!
   const flanked = !!def.cfg.shield && Math.sign(atk.x - def.x) !== def.facing;
   const isCounter = (def.state === 'attack' && def.movePhase === 'startup') || atk.counterBuff > 0 || def.state === 'dizzy' ||
-    def.state === 'taunt' || def.state === 'pickup' || def.state === 'climb' || def.state === 'spring' || flanked;
+    def.state === 'taunt' || def.state === 'flex' || def.state === 'pickup' || def.state === 'climb' || def.state === 'spring' || flanked;
   const guardCrushed = guarded && (m.guardBreak || m.height === 'low');
   let mult = atk.isPlayer ? 1.0 : atk.cfg.ai.powerMult;
   if (isCounter) mult *= 1.4;
@@ -1702,7 +1743,7 @@ function resolveHit(atk, def) {
 
   if (flanked) {
     spawnPopup(def.x, def.z, 58, 'FLANKED!', '#54f0ff');
-  } else if (guardCrushed) {
+  } else if (guardCrushed && !m.grab) {
     spawnPopup(def.x, def.z, 58, m.height === 'low' ? 'BODY RIP!' : 'GUARD CRUSH!', '#ff9f43');
   } else if (isCounter) {
     spawnPopup(def.x, def.z, 58, 'COUNTER!', '#ffe047');
@@ -1772,6 +1813,8 @@ function applyMoveFx(m, atk, def) {
     game.shakeTime = 0.3;
     game.shakeMag = 5;
     spawnDust(def.x, def.z, 12);
+  } else if (m.fx === 'press' || m.fx === 'pressSuper' || (m.fx === 'lift' && Math.abs(def.x - atk.x) <= PRESS.liftRange)) {
+    startPress(atk, def, m.fx === 'pressSuper');
   }
 }
 
@@ -1960,6 +2003,29 @@ const AI_PATTERNS = {
     return false;
   },
   // Sumo: walks straight through you (mass does the pushing) and stomps
+  // Strongman: walks you down, fishes for the press up close, and flexes
+  // (meter!) when you keep your distance — punish the flex or eat a super
+  lifter(f, opp, dt, dx, dz, absX, absZ) {
+    f.aiSpecialCd -= dt;
+    f.flexCd -= dt;
+    if (absX > 70 && f.sp < 100 && f.flexCd <= 0 && Math.random() < 1.1 * dt) {
+      f.flexCd = 3.5 + Math.random() * 2;
+      f.state = 'flex';
+      f.stateTimer = 1.2 + Math.random() * 0.6;
+      f.vx = 0; f.vz = 0;
+      spawnPopup(f.x, f.z, 66, 'FLEX!', '#ffd54a');
+      sfx.sfxCrowd(0.4);
+      return true;
+    }
+    const g = f.moves.grab;
+    if (f.aiSpecialCd <= 0 && facingTarget(f, dx) && absX <= g.rangeX - 2 && absZ <= 10 && f.stam > 20 &&
+        opp.state !== 'fall' && opp.state !== 'down' && opp.y < 8) {
+      f.aiSpecialCd = 2.4 + Math.random() * 1.6;
+      return aiStart(f, 'grab');
+    }
+    if (f.aiAction !== 'retreat') f.aiAction = 'approach';
+    return false;
+  },
   pressure(f, opp) {
     if (f.aiAction !== 'retreat') f.aiAction = 'approach';
     return false;
@@ -2334,6 +2400,9 @@ function updateFighter(f, opp, dt) {
     f.stam = Math.min(f.maxStam, f.stam + 4 * crowdF * dt);
   }
 
+  // Overhead press: both men are posed by updatePress (no physics of their own)
+  if (f.state === 'press' || f.state === 'held') return;
+
   // Auto-face opponent when neutral
   if ((f.state === 'idle' || f.state === 'walk' || f.state === 'guard') && opp.state !== 'fall') {
     if (Math.abs(opp.x - f.x) > 4) {
@@ -2431,8 +2500,9 @@ function updateFighter(f, opp, dt) {
       }
     }
   } else if (f.state === 'climb' || f.state === 'perch' || f.state === 'spring' ||
-             f.state === 'pickup' || f.state === 'taunt' || f.state === 'feint') {
+             f.state === 'pickup' || f.state === 'taunt' || f.state === 'feint' || f.state === 'flex') {
     f.stateTimer -= dt;
+    if (f.state === 'flex') f.sp = Math.min(100, f.sp + PRESS.flexRate * dt);
     f.vx *= Math.pow(0.03, dt);
     f.vz *= Math.pow(0.03, dt);
     if (f.state === 'climb') {
@@ -2656,6 +2726,125 @@ function clinchSuplex(att, def) {
   def.stateTimer = 0.8;
 }
 
+// ============================================================
+// OVERHEAD PRESS — the strongman's signature (and his super).
+// Grab → lift → HOLD overhead (the man up there mashes to escape) → slam.
+// Symmetric: either side can be the lifter (a fighter config owns the move).
+// ============================================================
+const PRESS = {
+  lift: 0.32,        // s, arms from shoulders to locked out
+  hold: 1.0,         // s, locked out overhead — the escape window
+  holdSuper: 1.15,
+  slam: 0.24,        // s, overhead to canvas
+  need: 7,           // mash presses (lift + hold) to wriggle free
+  slamDmg: 18,       // completed press: damage, then the knockdown
+  superDmg: 32,      // WORLD'S STRONGEST: no escape, bigger slam
+  escapeDmg: 4,
+  liftRange: 22,     // UPPERCUT LIFT only presses from point-blank
+  flexRate: 30       // meter per second while flexing (a clean jab gives 8)
+};
+
+function startPress(atk, def, isSuper) {
+  if (game.clinch) endClinch();
+  game.press = { atk, def, phase: 'lift', t: 0, isSuper, mash: 0, aiMashT: 0.25, jit: 0 };
+  atk.state = 'press'; def.state = 'held';
+  atk.move = null; def.move = null;
+  atk.vx = atk.vz = def.vx = def.vz = 0;
+  def.facing = -atk.facing;
+  atk.stateTimer = def.stateTimer = 0;
+  game.hitstop = 0.06;
+  crowdExcitement = Math.min(1, crowdExcitement + 0.4);
+  sfx.noise(0.1, 0.18, 90, 500);
+  sfx.tone(90, 0.3, 'sawtooth', 0.12, 160);
+  spawnPopup(atk.x, atk.z, 74, isSuper ? "WORLD'S STRONGEST!" : 'OVERHEAD PRESS!', isSuper ? '#ffe047' : '#ff9f43');
+}
+
+// Round over mid-press: set him down, no harm done
+function cancelPress() {
+  const P = game.press;
+  if (!P) return;
+  P.def.y = 0; P.def.state = 'idle'; P.atk.state = 'idle';
+  game.press = null;
+}
+
+function updatePress(dt) {
+  const P = game.press;
+  const a = P.atk, d = P.def;
+  const topY = 62 * a.cfg.height;  // Neon's overhead anchor: +2 forward, 62*H up
+  P.t += dt;
+  d.x = a.x + 2 * a.facing;
+  d.z = a.z;
+  d.facing = -a.facing;
+  d.animTime += dt; a.animTime += dt;
+
+  // The man overhead mashes to escape (lift + hold); a super can't be escaped
+  if (P.phase !== 'slam' && !P.isSuper) {
+    let pressed = false;
+    if (d.isPlayer) {
+      pressed = wasPressed(BIND.jab) || wasPressed(BIND.heavy) || wasPressed(BIND.upper) || wasPressed(BIND.guard) || wasPressed(BIND.body);
+    } else {
+      // AI mash: 4.5–7.5 presses/s, a better chin mashes a touch faster
+      P.aiMashT -= dt;
+      if (P.aiMashT <= 0) { P.aiMashT = 1 / (4.5 + Math.random() * 3 + (d.cfg.stats.chin - 7) * 0.15); pressed = true; }
+    }
+    if (pressed) {
+      P.mash++;
+      P.jit = 0.12;
+      sfx.tone(300 + P.mash * 40, 0.04, 'triangle', 0.07);
+    }
+    if (P.mash >= PRESS.need) {
+      // Wriggled free: dropped early — small damage, no knockdown; he staggers
+      game.press = null;
+      d.state = 'hit'; d.stateTimer = 0.32; d.y = 14; d.vy = 40; d.vx = a.facing * 60;
+      d.hp = Math.max(1, d.hp - PRESS.escapeDmg); d.flashTimer = 0.1;
+      a.state = 'hit'; a.stateTimer = 0.4; a.hitPart = 'high';
+      spawnPopup(d.x, d.z, 70, 'ESCAPED!', '#54f0ff');
+      shiftCrowd(10, d.isPlayer);
+      sfx.sfxHit('light');
+      return;
+    }
+  }
+  if (P.jit > 0) P.jit -= dt;
+
+  if (P.phase === 'lift') {
+    const k = Math.min(1, P.t / PRESS.lift);
+    d.y = topY * (k * k * (3 - 2 * k));
+    if (P.t >= PRESS.lift) { P.phase = 'hold'; P.t = 0; }
+  } else if (P.phase === 'hold') {
+    d.y = topY + (P.jit > 0 ? Math.sin(d.animTime * 60) * 2 : 0);
+    if (P.t >= (P.isSuper ? PRESS.holdSuper : PRESS.hold)) { P.phase = 'slam'; P.t = 0; sfx.tone(140, 0.2, 'sawtooth', 0.1, 60); }
+  } else {
+    const k = Math.min(1, P.t / PRESS.slam);
+    d.y = topY * (1 - k * k);
+    if (P.t >= PRESS.slam) {
+      // Ring-shaking slam (Raiden's quake language, bigger), then the knockdown
+      game.press = null;
+      d.y = 0;
+      const dmg = Math.round((P.isSuper ? PRESS.superDmg : PRESS.slamDmg) * (a.isPlayer ? 1 : a.cfg.ai.powerMult));
+      game.lastSlam = dmg;
+      d.hp = Math.max(0, d.hp - dmg);
+      d.flashTimer = 0.14;
+      a.punchesLanded++;
+      a.roundScore += dmg;
+      if (!P.isSuper) a.sp = Math.min(100, a.sp + 16);
+      a.state = 'idle';
+      game.hitstop = 0.12;
+      game.shakeTime = P.isSuper ? 0.55 : 0.4;
+      game.shakeMag = P.isSuper ? 9 : 7;
+      game.bellT = 0.9;          // carnival high-striker rings (backdrop juice)
+      spawnDust(d.x, d.z, P.isSuper ? 24 : 16);
+      spawnHitParticles(d.x, d.z, 6, 'heavy', a.facing);
+      crowdExcitement = 1;
+      shiftCrowd(P.isSuper ? 22 : 14, a.isPlayer);
+      sfx.sfxHit('heavy');
+      sfx.tone(55, 0.45, 'sine', 0.3, 30);
+      spawnPopup(d.x, d.z, 60, P.isSuper ? 'EARTHQUAKE SLAM!' : 'SLAM!', '#ff4757');
+      triggerKnockdown(d, a, a.facing);
+      d.vx *= 0.2; d.vy = 60;
+    }
+  }
+}
+
 function updateClinch(dt) {
   const c = game.clinch;
   const p1 = game.p1;
@@ -2726,7 +2915,9 @@ function updateClinch(dt) {
     const ai = p2.cfg.ai;
     c.aiTimer = (ai.dirty ? 0.22 : 0.38) + Math.random() * 0.4;
     if (ai.suplex && c.timer > 0.7 && p2.stam > 15 && Math.random() < 0.35) { clinchSuplex(p2, p1); return; }
-    const wantShove = !ai.suplex && ((p2.stam < 26 && Math.random() < 0.45) ||
+    // Strongman: hoists you straight out of the tie-up into the press
+    if (ai.clinchPress && c.timer > 0.6 && p2.stam > 15 && Math.random() < 0.4) { endClinch(); startPress(p2, p1, false); return; }
+    const wantShove = !ai.suplex && !ai.clinchPress && ((p2.stam < 26 && Math.random() < 0.45) ||
                       (c.p1Shots >= 4 && Math.random() < 0.4));
     if (wantShove) { clinchShove(p2, p1); return; }
     if (p2.stam > 2 && Math.random() < 0.35 + ai.aggro * 0.5) {
@@ -2757,6 +2948,7 @@ function update(dt) {
   sfx.updateBgm(dt);
   crowdExcitement = Math.max(0, crowdExcitement - dt * 0.45);
   game.ropeBendLeft *= Math.pow(0.008, dt);
+  if (game.bellT > 0) game.bellT -= dt;
   game.ropeBendRight *= Math.pow(0.008, dt);
 
   // Arena camera flashbulbs: more of them the hotter the building, and they
@@ -2917,7 +3109,11 @@ function update(dt) {
       if (signed > -25) f.rattledShown = false;
     }
 
-    if (game.clinch) {
+    if (game.press) {
+      updatePress(dt);
+      updateFighter(p1, p2, dt);
+      updateFighter(p2, p1, dt);
+    } else if (game.clinch) {
       updateClinch(dt);
       updateFighter(p1, p2, dt);
       updateFighter(p2, p1, dt);
@@ -2957,6 +3153,7 @@ function update(dt) {
 
     // Round clock expires
     if (game.roundTime <= 0) {
+      cancelPress();
       sfx.sfxBell(3);
       if (game.round >= MAX_ROUNDS) {
         const p1Total = p1.roundScore + p1.hp * 0.5;
@@ -3193,6 +3390,37 @@ function drawBackdrop(a, camX, t) {
     ctx.beginPath(); ctx.moveTo(60 + sw, 0); ctx.lineTo(80 + sw, 0); ctx.lineTo(220 + sw, 64); ctx.lineTo(170 + sw, 64); ctx.closePath(); ctx.fill();
     ctx.fillStyle = 'rgba(51,240,255,0.05)';
     ctx.beginPath(); ctx.moveTo(W - 60 - sw, 0); ctx.lineTo(W - 80 - sw, 0); ctx.lineTo(W - 220 - sw, 64); ctx.lineTo(W - 170 - sw, 64); ctx.closePath(); ctx.fill();
+  } else if (k === 'carnival') {
+    // MIDNIGHT BIG-TOP: striped tent walls + scalloped valance
+    const s0 = Math.floor(-o15 / 16);
+    for (let i = -1; i < W / 16 + 2; i++) {
+      const n = s0 + i, x = n * 16 + o15;
+      pxRect(x, 30, 16, 32, n & 1 ? a.beam : a.wall);
+      pxRect(x, 26, 16, 4, n & 1 ? '#c9b595' : '#731426');
+      pxRect(x + 3, 30, 10, 2, n & 1 ? '#c9b595' : '#731426');
+    }
+    pxRect(-10, 25, W + 20, 1, '#f5c542');
+    // Festoon string lights (catenary cords, alternate bulbs twinkle)
+    const o28 = -(camX * 0.28);
+    const tw = Math.floor(t * 2);
+    for (let x = (o28 % 120) - 120; x < W + 120; x += 120) {
+      for (let u = 0; u <= 12; u++) {
+        const q = (u - 6) / 6, by = 36 + 8 * (1 - q * q);
+        if (u < 12) pxRect(x + u * 10, by, 10, 1, '#2b1c14');
+        if (u % 2 === 0) { pxRect(x + u * 10 - 1, by, 3, 3, (u / 2 + tw) % 2 ? '#ffd54a' : '#a8812a'); pxRect(x + u * 10, by + 1, 1, 1, '#ffffff'); }
+      }
+    }
+    // TEST YOUR STRENGTH high-striker — the puck flies on a press slam / knockdown
+    // (left of centre: the arena's name marquee already owns centre-back)
+    const cx = Math.round(W * 0.22 + o30 * 0.2);
+    drawBox(cx - 10, 56, 20, 5, '#b81d2e', '#120d1a', '#d93245', '#730f1b');
+    drawBox(cx - 6, 14, 12, 42, '#4f3526', '#120d1a', '#754b30', '#2b1c14');
+    pxRect(cx - 3, 18, 6, 34, '#f2e8cf');
+    for (let i = 0; i < 6; i++) pxRect(cx - 2, 21 + i * 5, 4, 2, '#b81d2e');
+    const bell = game.bellT > 0 ? 1 - game.bellT / 0.9 : -1;
+    const ring = bell > 0.4 && Math.floor(bell * 20) % 2 === 0;
+    drawBox(cx - 5, 8, 10, 5, ring ? '#ffffff' : '#f5c542', '#120d1a', '#fff2a6', '#9e7614');
+    if (bell >= 0) pxRect(cx - 1, Math.round(50 - Math.min(1, bell / 0.4) * 36), 2, 3, '#ffd54a');
   } else if (k === 'vegas') {
     // crimson drapery, chasing marquee bulbs, chandelier rig
     for (let x = (o15 % 20) - 20; x < W + 20; x += 20) {
@@ -3698,6 +3926,7 @@ function lookOf(cfg) {
     case 'grandma': c = cloth(tr[0], '#c49ce8', tr[1]); L.arm = c[0]; L.armB = c[1]; L.bareChest = false; break;
     case 'singlet': L.hips = [tr[0], '#9d5cff', tr[1]]; break;
     case 'robot': case 'knight': L.bareChest = false; break;
+    case 'strongman': L.hips = L.body = [tr[0], '#d93245', tr[1]]; L.bareChest = false; break;
   }
   cfg._look = L;
   return L;
@@ -3712,6 +3941,10 @@ function drawFoot(O, fx, gy, cfg, flash, back) {
     drawBox(fx - 3, gy - 8, 9, 5, b0, '#120d1a', '#3a4152', '#0b0d12');
     pxRect(fx - 4, gy - 3, 11, 2, b1);
     pxRect(fx - 4, gy - 3, 11, 1, '#ffffff');
+  } else if (O === 'strongman') {
+    // Old-style tall lace-up leather boots
+    drawBox(fx - 3, gy - 8, back ? 9 : 10, 7, b0, '#120d1a', flash ? b0 : '#754b30', flash ? b0 : '#29170d');
+    pxRect(fx + 1, gy - 7, 2, 5, b1);
   } else if (O === 'clown') {
     drawBox(fx - 4, gy - 6, 13, 5, b0, '#120d1a', flash ? b0 : '#ff8a9e', flash ? b0 : '#a31630');
     pxRect(fx + 7, gy - 7, 3, 2, b1);
@@ -3750,6 +3983,22 @@ function drawTorso(f, O, L, tx, shY, torW, torH, hipY, t, flash, sk0, sk1, sk2, 
     if (!flash) {
       pxRect(tx + torW * 0.55, shY + 1, 4, 6, sk1);
       pxRect(tx + torW * 0.5, shY + 2, 1, 12, T1);
+    }
+  } else if (O === 'strongman') {
+    // Traps up to his ears, barrel chest in the striped strongman singlet
+    drawBox(tx + 2, shY - 4, torW - 4, 5, sk1, OL, sk0, sk2);
+    drawBox(tx, shY, torW, torH, T0, OL, flash ? T0 : '#d93245', T1);
+    if (!flash) {
+      const k = torH / 18;
+      for (let i = 0; i < 4; i++) pxRect(tx + 1, shY + (3 + i * 4) * k, torW - 2, 2, T2);
+      pxRect(tx + torW - 6, shY, 5, 4, sk1);
+      pxRect(tx + torW - 6, shY, 5, 1, sk0);
+    }
+    // Championship belt — worn every pose but the win (then it's hoisted)
+    if (f.state !== 'win') {
+      drawBox(tx - 1, hipY - 4, torW + 2, 5, flash ? '#ffffff' : '#2b1c14', OL, flash ? '#ffffff' : '#4f3526', flash ? '#ffffff' : '#140c08');
+      drawBox(tx + torW / 2 - 3, hipY - 5, 7, 7, flash ? '#ffffff' : '#f5c542', OL, '#fff2a6', '#9e7614');
+      if (!flash) pxRect(tx + torW / 2 - 1, hipY - 3, 3, 3, '#fff2a6');
     }
   } else if (O === 'singlet') {
     drawBox(tx, shY, torW, torH, sk1, OL, sk0, sk2);
@@ -3902,6 +4151,13 @@ function drawHead(f, O, hx, hy, t, flash, sk0, sk1, sk2, T0, T1, T2) {
   } else if (hs === 'buzz') {
     pxRect(hx, hy - 2, 10, 3, hair);
     pxRect(hx, hy, 2, 4, hair);
+  } else if (hs === 'bald_handlebar') {
+    // Shiny dome, dark side fringe, the great curled handlebar
+    pxRect(hx + 2, hy + 1, 4, 1, '#fff2e6');
+    pxRect(hx - 1, hy + 2, 3, 5, hair);
+    pxRect(hx + 4, hy + 8, 8, 2, hair);
+    pxRect(hx + 3, hy + 9, 2, 2, hair);
+    pxRect(hx + 10, hy + 7, 2, 2, hair);
   } else if (hs === 'bald_stache') {
     pxRect(hx + 2, hy + 1, 4, 1, '#fff2e6');
     pxRect(hx + 5, hy + 8, 5, 2, hair);
@@ -4073,15 +4329,24 @@ function drawFighter(f, camX) {
   const Wmod = cfg.build;
   const gloves = (cfg.gloveDrop && f.glovesOff) ? cfg.skin : cfg.gloves;
 
-  // Special Down / Falling pose
-  if (f.state === 'down' || f.state === 'fall') {
-    const rot = f.state === 'fall' ? -0.95 : -1.48;
-    ctx.translate(0, f.state === 'down' ? -6 : -14);
+  // Special Down / Falling pose (and held overhead in the strongman's press)
+  if (f.state === 'down' || f.state === 'fall' || f.state === 'held') {
+    const held = f.state === 'held';
+    const rot = held ? -Math.PI / 2 : (f.state === 'fall' ? -0.95 : -1.48);
+    if (held) ctx.translate(22, -6); else ctx.translate(0, f.state === 'down' ? -6 : -14);
     ctx.rotate(rot);
+    if (held) {
+      // Kicking legs (horizontal man, face down over the lifter's fists)
+      const kk = Math.sin(f.animTime * 22) * 3;
+      const DLh = lookOf(cfg);
+      const lc = flash ? FLASH3 : DLh.leg;
+      drawBox(-6, -2 + kk, 5, 12, lc[0], '#120d1a', lc[1], lc[2]);
+      drawBox(1, -2 - kk, 5, 12, lc[0], '#120d1a', lc[1], lc[2]);
+    }
     // Horizontal lying boxer
     const DL = lookOf(cfg);
     const hipC = flash ? FLASH3 : DL.hips;
-    const bodyC = flash ? FLASH3 : (DL.bareChest || cfg.outfit === 'robot' || cfg.outfit === 'knight' ? [sk1, sk0, sk2] : DL.arm);
+    const bodyC = flash ? FLASH3 : DL.body || (DL.bareChest || cfg.outfit === 'robot' || cfg.outfit === 'knight' ? [sk1, sk0, sk2] : DL.arm);
     drawBox(-5 * Wmod, -14, 10 * Wmod, 14, hipC[0], '#120d1a', hipC[1], hipC[2]);
     drawBox(-7 * Wmod, -32, 14 * Wmod, 18, bodyC[0], '#120d1a', bodyC[1], bodyC[2]);
     drawBox(-5, -43, 10, 10, sk1, '#120d1a', sk0, sk2);
@@ -4161,6 +4426,27 @@ function drawFighter(f, camX) {
     bob = Math.abs(Math.sin(t * 9)) * -4;
     frontHand = { x: 10, y: -52 * Hmod + bob };
     backHand = { x: -8, y: -50 * Hmod + bob };
+  } else if (f.state === 'press') {
+    // THE PRESS (Neon panel 2): grab → lift → arms locked out overhead → slam
+    const P = game.press;
+    const pp = P ? P.phase : 'hold';
+    stride = 4; bob = 0; headY = 1;
+    if (pp === 'lift') {
+      const k = Math.min(1, P.t / PRESS.lift);
+      const yy = (-36 - 23 * k) * Hmod;
+      frontHand = { x: 13 + (1 - k) * 6, y: yy }; backHand = { x: -8 + (1 - k) * 24, y: yy };
+    } else if (pp === 'hold') {
+      const j = P && P.jit > 0 ? Math.sin(t * 50) * 0.6 : 0;
+      // Arms flank the head (our head is wider than the sheet's), fists locked out
+      frontHand = { x: 13 + j, y: -59 * Hmod }; backHand = { x: -8 + j, y: -59 * Hmod };
+    } else {
+      lean = 9; bob = 5; headX = 3;
+      frontHand = { x: 16, y: -14 * Hmod }; backHand = { x: 10, y: -16 * Hmod };
+    }
+  } else if (f.state === 'flex') {
+    // Double biceps, chest out: wide open while the meter charges
+    bob = Math.sin(t * 5) * 0.8; lean = -1;
+    frontHand = { x: 15, y: -52 * Hmod }; backHand = { x: -13, y: -52 * Hmod };
   } else if (f.state === 'feint') {
     lean = -3; backHand = { x: -9, y: -35 * Hmod }; frontHand = { x: 8, y: -37 * Hmod };
   } else if (f.state === 'climb' || f.state === 'perch' || f.state === 'taunt') {
@@ -4256,6 +4542,26 @@ function drawFighter(f, camX) {
   } else if (O === 'clown' && sig === 'super') {
     if (ph === 'startup') backHand = { x: -4, y: -50 * Hmod };
     else if (ph === 'active') { backHand = { x: 28, y: -40 * Hmod }; backFront = true; trailType = null; }
+  } else if (O === 'strongman' && sig) {
+    if (sig === 'jab') {          // CLUBBIN' CHOP: edge-of-hand downward chop
+      if (ph === 'startup') frontHand = { x: 4, y: -46 * Hmod };
+      else if (ph === 'active') { lean = 5; frontHand = { x: 24, y: -30 * Hmod }; trailType = null; }
+    } else if (sig === 'cross') { // FOREARM SMASH: driving clothesline
+      if (ph === 'startup') backHand = { x: -10, y: -34 * Hmod };
+      else if (ph === 'active') { lean = 7; backHand = { x: 31, y: -35 * Hmod }; backFront = true; }
+    } else if (sig === 'hook') {  // BARBELL SWING: huge wide arc
+      if (ph === 'startup') frontHand = { x: -12, y: -32 * Hmod };
+      else if (ph === 'active') { lean = 6; frontHand = { x: 32, y: -35 * Hmod }; }
+    } else if (sig === 'body') {  // BELLY RAM: chest out, arms thrown back
+      if (ph !== 'recovery') { bob = 3; lean = 8; frontHand = { x: -2, y: -30 * Hmod }; backHand = { x: -8, y: -30 * Hmod }; trailType = null; }
+    } else if (sig === 'grab' || (sig === 'super' && ph !== 'recovery')) {
+      // Both thick arms reach for you
+      const r = ph === 'active' ? 1 : 0.6;
+      frontHand = { x: 19 * r, y: -34 * Hmod }; backHand = { x: 16 * r, y: -32 * Hmod }; backFront = true; trailType = null; lean = ph === 'active' ? 5 : 2;
+    }
+  } else if (O === 'strongman' && f.state === 'win') {
+    // One-arm flex, the championship belt hoisted high in the other fist
+    frontHand = { x: 15, y: -50 * Hmod }; backHand = { x: -12, y: -56 * Hmod };
   } else if (O === 'hockey' && sig === 'body') {
     if (ph !== 'recovery') { lean = ph === 'active' ? 8 : -2; frontHand = { x: ph === 'active' ? 20 : 10, y: -34 * Hmod }; backHand = { x: ph === 'active' ? 16 : 6, y: -30 * Hmod }; trailType = null; }
   }
@@ -4272,7 +4578,8 @@ function drawFighter(f, camX) {
   const W3 = flash ? FLASH3 : null;
   const legF = W3 || L.leg, legB = W3 || L.legB, armF = W3 || L.arm, armB = W3 || L.armB;
   const gPal = W3 ? FLASH3 : gloves;
-  const cuff = O === 'boxer';
+  const cuff = O === 'boxer' || O === 'strongman';
+  const armK = O === 'strongman' ? 1.12 : 1; // arms as thick as other men's legs
   const gScale = O === 'clown' ? 1.85 : (O === 'gi' ? 0.86 : 1);
 
   ctx.save();
@@ -4293,7 +4600,7 @@ function drawFighter(f, camX) {
   const backArmFront = backFront !== null ? backFront :
     ((f.state === 'attack' || f.state === 'air') && (poseKey === 'cross' || poseKey === 'uppercut' || poseKey === 'body' || poseKey === 'super') && f.movePhase === 'active');
   if (!backArmFront) {
-    drawLimbSegment(-4 * Wmod + lean, shY + 2, backHand.x, backHand.y, 4.5 * Wmod, armB[0], armB[1], armB[2]);
+    drawLimbSegment(-4 * Wmod + lean, shY + 2, backHand.x, backHand.y, 4.5 * Wmod * armK, armB[0], armB[1], armB[2]);
     drawHand(f, backHand.x, backHand.y, 4.4 * Wmod * gScale, gPal, flash, cuff, true);
   }
 
@@ -4332,6 +4639,9 @@ function drawFighter(f, camX) {
       pxRect(wx + trW * 0.6, hipY, 2, 7 + Math.round(Math.sin(t * 10) * 1.5), T2);
     } else if (O === 'street' || O === 'hockey') {
       pxRect(wx, hipY - 2, trW, 2, '#16131c');
+    } else if (O === 'strongman' && !flash) {
+      pxRect(wx + 1, hipY + 2, trW - 2, 2, T2);
+      pxRect(wx + 1, hipY + 6, trW - 2, 2, T2);
     } else if (O === 'clown') {
       pxRect(wx + 2, hipY + 1, 3, 3, T2);
       pxRect(wx + trW - 5, hipY + 4, 3, 3, '#ff3b5c');
@@ -4362,7 +4672,7 @@ function drawFighter(f, camX) {
   }
 
   // ---- Front Arm & Hand ----
-  drawLimbSegment(3 * Wmod + lean * 0.8, shY + 3, frontHand.x, frontHand.y, 4.8 * Wmod, armF[0], armF[1], armF[2]);
+  drawLimbSegment(3 * Wmod + lean * 0.8, shY + 3, frontHand.x, frontHand.y, 4.8 * Wmod * armK, armF[0], armF[1], armF[2]);
   if (O === 'robot' && frontHand.x > 20 * Wmod) drawCollars(3 * Wmod + lean * 0.8, shY + 3, frontHand.x, frontHand.y, T0, T2);
   drawHand(f, frontHand.x, frontHand.y, 4.7 * Wmod * gScale, gPal, flash, cuff, false);
   drawFrontProp(f, O, frontHand, backHand, sig, ph, swingArc, t, Hmod, T0, T2);
@@ -4374,6 +4684,28 @@ function drawFighter(f, camX) {
     drawHand(f, backHand.x, backHand.y, 5.2 * Wmod * gScale, gPal, flash, cuff, false);
   }
   drawBackProp(f, O, backHand, sig, ph, backArmFront);
+  if (O === 'strongman' && !flash) {
+    if (f.state === 'flex') {
+      // Biceps peaks + golden meter-charge sparks
+      drawBox(12, shY - 6, 7, 6, sk1, '#120d1a', sk0, sk2);
+      drawBox(-16, shY - 6, 7, 6, sk2, '#120d1a', sk1, sk2);
+      for (let i = 0; i < 3; i++) {
+        const ph2 = (t * 2.2 + i / 3) % 1;
+        if (ph2 < 0.55) {
+          const sx = [-18, 2, 20][i], sy = (i === 1 ? -72 : -58) * Hmod - ph2 * 4;
+          pxRect(sx - 2, sy, 5, 1, '#ffd54a'); pxRect(sx, sy - 2, 1, 5, '#ffd54a');
+        }
+      }
+    }
+    // Arms-up poses (flex, press lift/hold): the face reads in front of the arms
+    if (f.state === 'flex' || (f.state === 'press' && game.press && game.press.phase !== 'slam')) {
+      drawHead(f, O, hx, hy, t, flash, sk0, sk1, sk2, T0, T1, T2);
+    }
+    if (f.state === 'win') {
+      drawBox(backHand.x - 9, backHand.y - 8, 14, 5, '#2b1c14', '#120d1a', '#4f3526', '#140c08');
+      drawBox(backHand.x - 5, backHand.y - 11, 6, 7, '#f5c542', '#120d1a', '#fff2a6', '#9e7614');
+    }
+  }
 
   if (airFly) {
     ctx.fillStyle = O === 'lucha' ? '#29e3f0' : '#ffd54a';
@@ -4514,6 +4846,7 @@ function drawPortrait(x, y, cfg, hurt, flip) {
   pxRect(-8, 4, 16, 5, L.bareChest || cfg.outfit === 'robot' || cfg.outfit === 'knight' ? cfg.skin[1] : L.arm[0]);
   if (cfg.outfit === 'gridiron') pxRect(-10, 3, 20, 3, tr[0]);
   if (cfg.outfit === 'clown') pxRect(-7, 3, 14, 2, '#ffffff');
+  if (cfg.outfit === 'strongman') { pxRect(-9, 4, 18, 5, tr[0]); pxRect(-9, 6, 18, 2, tr[2]); pxRect(-6, 3, 12, 2, cfg.skin[1]); }
   // Head
   pxRect(-5, -6, 10, 11, cfg.skin[0]);
   pxRect(-5, 2, 10, 3, cfg.skin[1]);
@@ -4538,11 +4871,12 @@ function drawPortrait(x, y, cfg, hurt, flip) {
     else if (hs === 'mohawk') { pxRect(-2, -12, 5, 7, cfg.hair); }
     else if (hs === 'topknot') { pxRect(-6, -8, 12, 3, cfg.hair); pxRect(-2, -12, 6, 4, cfg.hair); pxRect(0, -9, 2, 1, '#f5c542'); }
     else if (hs === 'mullet_stache' || hs === 'hockey_flow') { pxRect(-6, -8, 12, 3, cfg.hair); pxRect(-7, -6, 3, 11, cfg.hair); }
-    else if (hs !== 'bald_stache') pxRect(-6, -8, 12, 4, cfg.hair);
+    else if (hs !== 'bald_stache' && hs !== 'bald_handlebar') pxRect(-6, -8, 12, 4, cfg.hair);
     if (cfg.headband) pxRect(-6, -5, 12, 2, cfg.headband);
     eyes();
     if (hs === 'bun_glasses') { ctx.strokeStyle = '#29e3f0'; ctx.lineWidth = 1; ctx.strokeRect(-1.5, -3.5, 4, 4); ctx.strokeRect(3.5, -3.5, 4, 4); }
     if (hs === 'bald_stache' || hs === 'mullet_stache') pxRect(0, 2, 6, 2, cfg.hair);
+    if (hs === 'bald_handlebar') { pxRect(-3, -5, 4, 1, '#fff2e6'); pxRect(-6, -3, 2, 5, cfg.hair); pxRect(-1, 2, 8, 2, cfg.hair); pxRect(-2, 3, 2, 2, cfg.hair); pxRect(6, 1, 2, 2, cfg.hair); }
     if (hs === 'hockey_flow') { pxRect(1, 3, 4, 1, '#ffffff'); pxRect(3, 3, 1, 1, '#120d1a'); }
   }
   ctx.restore();
@@ -5065,8 +5399,9 @@ function render() {
   // Depth-sort 2.5D actors (Ref, Player, Opponent) by Z coordinate!
   const actors = [
     { z: game.ref.z, draw: () => drawReferee(game.ref, game.camX) },
-    { z: game.p1.z,  draw: () => drawFighter(game.p1, game.camX) },
-    { z: game.p2.z,  draw: () => drawFighter(game.p2, game.camX) }
+    // a man held overhead in the press draws over the lifter
+    { z: game.p1.z + (game.p1.state === 'held' ? 0.5 : 0),  draw: () => drawFighter(game.p1, game.camX) },
+    { z: game.p2.z + (game.p2.state === 'held' ? 0.5 : 0),  draw: () => drawFighter(game.p2, game.camX) }
   ];
   actors.sort((a, b) => a.z - b.z);
   for (const act of actors) act.draw();
@@ -5135,7 +5470,7 @@ function loop(now) {
 }
 
 // Test / probe hook (read-only use by tools; harmless in play)
-window.__IR = { drawFighter, startMove, project, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
+window.__IR = { drawFighter, startMove, project, PRESS, startPress, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
 
 // Auto-focus canvas on load
 canvas.focus();
