@@ -53,6 +53,8 @@
      Thrashing shakes a weak grip loose. Every prize you bank makes the claw stronger.</p>
   <p>The <b style="color:#ffd94d">golden duck</b> is buried in the pile. It's heavy. Dig it out.</p>
   <p><b>Dave's crew</b> is in the pile as plush — all 8 of them, plus one very rude hand and the Raider. Fish them out.</p>
+  <p>Nine more rude plush moved in: a gnome, a foam finger, a cat paw with opinions…
+     <b style="color:#d4af37">THE GOLDEN BIRD (+1000)</b> haunts only some piles. And THE FAKE-OUT is not what it seems.</p>
   <button class="bigbtn" id="startBtn">INSERT TOKEN</button>
 </div>
 
@@ -177,7 +179,7 @@ function readInput(){
 const RND = (a, b) => a + Math.random() * (b - a);
 const PLUSH_COLORS = ['#ef6aa5','#f59e0b','#38bdf8','#a3e635','#c084fc','#fb7185','#34d399','#facc15','#f97316'];
 
-// ---------- feature plush: Dave's crew, THE BIRD, the Raider ----------
+// ---------- feature plush: Dave's crew, THE BIRD, the Raider, the bird pack ----------
 // Pre-rendered photoreal plush assets (plush-<key>.webp, 480x560 with alpha):
 // real crew photo heads composited as sewn face panels on a plush body; the bird
 // and the Atholton Raider are full plush renders. Drawn as images; until an asset
@@ -192,10 +194,33 @@ const CREW = [
   { key: 'brian', name: 'BRIAN', color: '#14b8a6', value: 325 },
   { key: 'brad',  name: 'BRAD',  color: '#f97316', value: 400 },
 ];
+// The bird pack: nine more rude plush (one prize, THE FAKE-OUT, is two-sided —
+// thumbs-up in the pile, the bird once the claw turns it over: plush-fakeoutflip.webp).
+const PACK = [
+  { key: 'double',   pname: 'DOUBLE BIRD',      color: '#e8dcc8', value: 500 },
+  { key: 'flips',    pname: 'SIR FLIPSALOT',    color: '#facc15', value: 450 },
+  { key: 'wedding',  pname: 'WEDDING BIRD',     color: '#f5efe0', value: 450 },
+  { key: 'fakeout',  pname: 'THE FAKE-OUT',     color: '#2dd4bf', value: 400 },
+  { key: 'skeleton', pname: 'DEAD RINGER',      color: '#e5e7eb', value: 400 },
+  { key: 'foam',     pname: "WE'RE #1",         color: '#ef4444', value: 350 },
+  { key: 'gnome',    pname: 'THE CHEEKY GNOME', color: '#dc2626', value: 300 },
+  { key: 'catpaw',   pname: 'THE MIDDLE BEAN',  color: '#fb923c', value: 300 },
+];
+// THE GOLDEN BIRD: the 1000-point jackpot — rare, haunts only some piles.
+const GOLDEN = { key: 'golden', pname: 'THE GOLDEN BIRD', color: '#d4af37', value: 1000 };
+const GOLDEN_CHANCE = 0.2;
 const PLUSH_IMG = {};
 function loadPlush(){
   for (const c of CREW){ const img = new Image(); img.src = 'plush-' + c.key + '.webp'; PLUSH_IMG[c.key] = img; }
   for (const k of ['bird', 'raider']){ const img = new Image(); img.src = 'plush-' + k + '.webp'; PLUSH_IMG[k] = img; }
+  for (const b of PACK){ const img = new Image(); img.src = 'plush-' + b.key + '.webp'; PLUSH_IMG[b.key] = img; }
+  for (const k of ['golden', 'fakeoutflip']){ const img = new Image(); img.src = 'plush-' + k + '.webp'; PLUSH_IMG[k] = img; }
+}
+// which asset a feature prize shows right now (THE FAKE-OUT flips once grabbed)
+function featureImg(p){
+  if (p.type === 'crew') return PLUSH_IMG[p.crew];
+  if (p.type === 'pack') return (p.crew === 'fakeout' && p.flipped) ? PLUSH_IMG.fakeoutflip : PLUSH_IMG[p.crew];
+  return PLUSH_IMG[p.type];
 }
 const plushReady = img => img && img.complete && img.naturalWidth > 0;
 
@@ -206,12 +231,13 @@ function makePrize(type, x, y, crewDef){
   else if (type === 'crew')   { r = RND(30, 33); value = crewDef.value; weight = 8; color = crewDef.color; }
   else if (type === 'bird')   { r = RND(29, 32); value = 300; weight = 7; color = '#e8dcc8'; }
   else if (type === 'raider') { r = RND(30, 33); value = 300; weight = 8; color = '#3f9e4d'; }
+  else if (type === 'pack')   { r = RND(29, 33); value = crewDef.value; weight = 8; color = crewDef.color; }
   else if (type === 'big')    { r = RND(33, 36); value = 150; weight = 9; color = PLUSH_COLORS[(Math.random() * PLUSH_COLORS.length) | 0]; }
   else if (type === 'capsule'){ r = RND(14, 17); value = 30;  weight = 2.5; color = PLUSH_COLORS[(Math.random() * PLUSH_COLORS.length) | 0]; }
   else                        { r = RND(19, 30); value = 50 + Math.round(r); weight = 3.2 + r / 5.5; color = PLUSH_COLORS[(Math.random() * PLUSH_COLORS.length) | 0]; }
   return { type, x, y, vx: 0, vy: 0, r, value, weight, color,
            crew: crewDef ? crewDef.key : null, pname: crewDef ? (crewDef.pname || crewDef.name + ' PLUSH') : null,
-           mass: r * r / 100, held: false, gone: false, seed: Math.random() * 10, clinkCd: 0 };
+           mass: r * r / 100, held: false, gone: false, flipped: false, seed: Math.random() * 10, clinkCd: 0 };
 }
 function buildPile(){
   prizes = [];
@@ -232,6 +258,12 @@ function buildPile(){
   // one very rude hand, and the Raider
   prizes.push(makePrize('bird', PIT.x + RND(45, PIT.w - 45), PIT.y + RND(60, PIT.h * 0.5), { key: 'bird', pname: 'THE BIRD' }));
   prizes.push(makePrize('raider', PIT.x + RND(45, PIT.w - 45), PIT.y + RND(60, PIT.h * 0.5), { key: 'raider', pname: 'RAIDER PLUSH' }));
+  // the bird pack: one of each rude plush, mixed through the pile
+  for (const b of PACK)
+    prizes.push(makePrize('pack', PIT.x + RND(45, PIT.w - 45), PIT.y + RND(60, PIT.h * 0.5), b));
+  // THE GOLDEN BIRD only haunts some piles — jackpot rarity
+  if (Math.random() < GOLDEN_CHANCE)
+    prizes.push(makePrize('pack', PIT.x + RND(45, PIT.w - 45), PIT.y + RND(60, PIT.h * 0.5), GOLDEN));
 }
 function physStep(dt){
   const G = 900;
@@ -299,6 +331,7 @@ const toastEl = document.getElementById('toast');
 let toastTimer = 0;
 function toast(text, ms){
   toastEl.textContent = text; toastEl.style.opacity = 1;
+  toastEl.style.fontSize = text.length > 24 ? Math.max(13, Math.floor(27 * 24 / text.length)) + 'px' : '27px';   // long win labels shrink to fit the screen
   clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.style.opacity = 0, ms || 1500);
 }
 const PRIZE_NAME = { plush: 'PLUSH', big: 'BIG PLUSH', capsule: 'CAPSULE', duck: 'THE GOLDEN DUCK', bird: 'THE BIRD', raider: 'RAIDER PLUSH' };
@@ -344,6 +377,7 @@ function resolveGrab(){
   const holdChance = Math.max(0.04, Math.min(0.97, (bestGrip - 0.24) / 0.5));
   if (Math.random() < holdChance){
     claw.holding = best; best.held = true; claw.strain = 0;
+    if (best.type === 'pack' && best.crew === 'fakeout') best.flipped = true;   // THE FAKE-OUT turns over in the claw
   } else {
     // squirts out as the claw rises — the claw machine truth
     best.vx = RND(-70, 70) + (best.x - claw.x) * 2.2; best.vy = RND(-30, 10);
@@ -523,9 +557,9 @@ function drawPrize(p, t){
     ctx.beginPath(); ctx.arc(0, 0, p.r, -Math.PI * 0.5, Math.PI * 0.5); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,.65)'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(0, 0, p.r - 1, 0, Math.PI * 2); ctx.stroke();
-  } else if ((p.type === 'crew' || p.type === 'bird' || p.type === 'raider') && plushReady(PLUSH_IMG[p.type === 'crew' ? p.crew : p.type])){
-    // pre-rendered photoreal plush asset (crew face panel / bird / Raider)
-    const spr = PLUSH_IMG[p.type === 'crew' ? p.crew : p.type];
+  } else if ((p.type === 'crew' || p.type === 'pack' || p.type === 'bird' || p.type === 'raider') && plushReady(featureImg(p))){
+    // pre-rendered photoreal plush asset (crew face panel / bird / Raider / bird pack)
+    const spr = featureImg(p);
     const w = p.r * 2.7, h = w * (spr.height / spr.width);
     ctx.drawImage(spr, -w / 2, -h * 0.54, w, h);
   } else {
