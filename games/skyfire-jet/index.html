@@ -18,6 +18,9 @@
   .lookbtn small{display:block;font-size:9px;opacity:.85;font-weight:600}
   #msg{top:30%;left:0;right:0;text-align:center;font-size:30px;font-weight:900;letter-spacing:.08em;opacity:0;transition:opacity .3s;z-index:1270}
   #warn{bottom:17%;left:0;right:0;text-align:center;font-size:15px;font-weight:800;color:#ffd94d;opacity:0;transition:opacity .3s;z-index:1270}
+  #popups{position:fixed;inset:0;pointer-events:none;z-index:1255;overflow:hidden}
+  .spop{position:absolute;transform:translate(-50%,-50%);font-size:16px;font-weight:900;letter-spacing:.05em;color:#ffe259;text-shadow:0 2px 6px rgba(0,0,0,.85);white-space:nowrap;will-change:transform,opacity;animation:spopUp .95s ease-out forwards}
+  @keyframes spopUp{0%{opacity:1;transform:translate(-50%,-50%) scale(1.15)}100%{opacity:0;transform:translate(-50%,-155%) scale(.95)}}
   #radio{left:50%;transform:translateX(-50%);bottom:118px;display:none;align-items:center;gap:10px;z-index:1270;
     background:rgba(4,14,10,.78);border:2px solid #39e75f;border-radius:12px;padding:7px 14px 7px 8px;max-width:min(92vw,560px)}
   #radio canvas{width:46px;height:46px;border-radius:8px;flex:none;background:#0a2e12}
@@ -58,7 +61,9 @@
   <button class="lookbtn" data-look="1">2 · PALM<small>GOLD→NEON</small></button>
   <button class="lookbtn" data-look="2">3 · STORM<small>IRON GREY</small></button>
   <button class="lookbtn" data-look="3">4 · PALM<small>CITY WATER</small></button>
+  <button class="lookbtn" id="mutebtn" title="Toggle Sound & Music">🔊<small>AUDIO</small></button>
 </div>
+<div id="popups"></div>
 <div class="hud" id="msg"></div>
 <div class="hud" id="warn">RETURN TO THE BAY</div>
 <div class="hud" id="radio"><canvas id="radioface" width="92" height="92"></canvas><div><div class="who" id="radiowho">JUNE · RIO</div><div class="line" id="radioline"></div></div></div>
@@ -376,7 +381,98 @@ function buildSAM(x, z) {
   return { g, launcher, x, y: y + 2.6, z, hp: 2, r: 5.5, kind: 'sam', score: 250, alive: true, fireT: 2 + Math.random() * 2, vx: 0, vy: 0, vz: 0, obj: null };
 }
 
-// ------------------------------------------------ particles (spray/vapor + explosions + missile smoke)
+// ------------------------------------------------ bonus destructibles across expanded islands (18 bonus targets, NOT mission gates)
+const bonusTargets = []; // {g,x,y,z,hp,maxHp,r,kind,label,score,alive,bonus:true,vx,vy,vz,obj:null,dish,turret,fireT,secondary}
+function buildBonusTarget(kind, x, z) {
+  const g = new THREE.Group();
+  const y = groundY(x, z);
+  const M_CONC = new THREE.MeshStandardMaterial({ color: 0x7c8287, roughness: 0.85 });
+  const M_DARK = new THREE.MeshStandardMaterial({ color: 0x2b3036, roughness: 0.7, metalness: 0.3 });
+  const M_RED  = new THREE.MeshStandardMaterial({ color: 0xc93b2b, roughness: 0.55 });
+  const M_OLV  = new THREE.MeshStandardMaterial({ color: 0x566144, roughness: 0.75 });
+  const M_WHT  = new THREE.MeshStandardMaterial({ color: 0xdce2e8, roughness: 0.5 });
+  let r = 7, hp = 2, pts = 200, label = 'TARGET', hOff = 3.5, dish = null, turret = null, secondary = false;
+  if (kind === 'fuel_depot') {
+    for (const ox of [-4.2, 0, 4.2]) {
+      const tank = new THREE.Mesh(new THREE.CylinderGeometry(2.1, 2.1, 6.2, 12), M_WHT);
+      tank.position.set(ox, 3.1, 0); g.add(tank);
+      const band = new THREE.Mesh(new THREE.CylinderGeometry(2.16, 2.16, 1.2, 12), M_RED);
+      band.position.set(ox, 4.2, 0); g.add(band);
+    }
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(13.5, 0.8, 6.5), M_CONC);
+    pad.position.y = 0.4; g.add(pad);
+    r = 8.5; hp = 2; pts = 350; label = 'FUEL DEPOT'; hOff = 4; secondary = true;
+  } else if (kind === 'radar') {
+    const tower = new THREE.Mesh(new THREE.CylinderGeometry(1.6, 2.6, 8.5, 8), M_CONC);
+    tower.position.y = 4.25; g.add(tower);
+    dish = new THREE.Group(); dish.position.y = 9.0;
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(7.2, 3.2, 0.7), M_WHT);
+    const bar = new THREE.Mesh(new THREE.BoxGeometry(7.4, 0.5, 0.9), M_RED);
+    dish.add(panel, bar); g.add(dish);
+    r = 7.5; hp = 2; pts = 300; label = 'RADAR SITE'; hOff = 6.5;
+  } else if (kind === 'aa_gun') {
+    const bunker = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.8, 2.2, 10), M_CONC);
+    bunker.position.y = 1.1; g.add(bunker);
+    turret = new THREE.Group(); turret.position.y = 2.4;
+    const housing = new THREE.Mesh(new THREE.BoxGeometry(3.2, 2.0, 3.6), M_OLV);
+    turret.add(housing);
+    for (const ox of [-0.65, 0.65]) {
+      const brl = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.34, 6.0, 8), M_DARK);
+      brl.rotation.x = Math.PI / 2 - 0.45; brl.position.set(ox, 1.0, -2.6); turret.add(brl);
+    }
+    g.add(turret);
+    r = 6.5; hp = 2; pts = 300; label = 'AA BATTERY'; hOff = 3.2;
+  } else if (kind === 'hangar') {
+    const body = new THREE.Mesh(new THREE.BoxGeometry(15, 7.2, 11), M_CONC);
+    body.position.y = 3.6; g.add(body);
+    const roof = new THREE.Mesh(new THREE.CylinderGeometry(5.6, 5.6, 15.2, 10, 1, false, 0, Math.PI), M_DARK);
+    roof.rotation.z = Math.PI / 2; roof.position.y = 7.0; g.add(roof);
+    const door = new THREE.Mesh(new THREE.BoxGeometry(8.5, 5.2, 0.4), M_DARK);
+    door.position.set(0, 2.6, 5.5); g.add(door);
+    r = 10.5; hp = 3; pts = 400; label = 'HANGAR'; hOff = 5.5;
+  } else if (kind === 'parked_jet') {
+    const fus = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 1.2, 11.5, 8), M_WHT);
+    fus.rotation.x = Math.PI / 2; fus.position.y = 2.2; g.add(fus);
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(10.5, 0.35, 3.2), M_DARK);
+    wing.position.set(0, 2.1, 0.8); g.add(wing);
+    const tail = new THREE.Mesh(new THREE.BoxGeometry(0.35, 3.0, 2.2), M_RED);
+    tail.position.set(0, 3.4, 4.4); g.add(tail);
+    r = 7.5; hp = 1; pts = 250; label = 'PARKED JET'; hOff = 2.6;
+  } else { // ammo_dump
+    for (const [ox, oz] of [[-2.6, -1.6], [2.6, -1.6], [-2.6, 1.8], [2.6, 1.8], [0, 0]]) {
+      const crate = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.8, 3.0), ox === 0 ? M_RED : M_OLV);
+      crate.position.set(ox, 1.4, oz); g.add(crate);
+    }
+    r = 7.5; hp = 1; pts = 300; label = 'AMMO DUMP'; hOff = 2.6; secondary = true;
+  }
+  g.position.set(x, Math.max(0.5, y), z);
+  g.rotation.y = (x * 0.03 + z * 0.02) % 6.28;
+  scene.add(g);
+  return { g, x, y: Math.max(0.5, y) + hOff, z, hp, maxHp: hp, r, kind, label, score: pts, alive: true, bonus: true, vx: 0, vy: 0, vz: 0, obj: null, dish, turret, fireT: 2.5 + Math.random() * 2.5, secondary };
+}
+function spawnBonusTargets() {
+  for (const bt of bonusTargets) scene.remove(bt.g);
+  bonusTargets.length = 0;
+  // Place 18 rich destructibles across the expanded islands (keep clear of carrier & ring road)
+  const placements = [
+    // West Airfield Atoll (-740, -120)
+    ['hangar', -760, -135], ['parked_jet', -715, -100], ['fuel_depot', -745, -75], ['aa_gun', -700, -155],
+    // East Refinery Island (760, -120)
+    ['fuel_depot', 745, -130], ['fuel_depot', 785, -95], ['radar', 755, -165], ['aa_gun', 725, -85],
+    // North-West Fortress Ridge (-560, -860)
+    ['radar', -555, -865], ['aa_gun', -530, -830], ['ammo_dump', -585, -840],
+    // North-East Cliff Peninsula (640, -820)
+    ['radar', 645, -825], ['fuel_depot', 615, -795], ['aa_gun', 665, -790],
+    // South-East Supply Cay (680, 660)
+    ['hangar', 685, 655], ['parked_jet', 655, 680],
+    // South-West Outpost Isle (-680, 720)
+    ['ammo_dump', -675, 715], ['aa_gun', -655, 690],
+  ];
+  for (const [k, x, z] of placements) bonusTargets.push(buildBonusTarget(k, x, z));
+}
+spawnBonusTargets();
+
+// ------------------------------------------------ particles (spray/vapor + explosions + persistent missile smoke + debris)
 const _dotTex = (() => {
   const c = document.createElement('canvas'); c.width = c.height = 64;
   const g = c.getContext('2d');
@@ -393,9 +489,10 @@ function makeParticles(n, color, size, opacity = 0.9) {
   pts.frustumCulled = false; scene.add(pts);
   return { pts, pos, vel: new Float32Array(n * 3), life: new Float32Array(n), n, cur: 0 };
 }
-const spray = makeParticles(1100, 0xffffff, 1.5);
-const boom = makeParticles(700, 0xffa030, 2.4);
-const smoke = makeParticles(500, 0xcfd6da, 1.9, 0.55);
+const spray = makeParticles(1100, 0xffffff, 1.6);
+const boom = makeParticles(950, 0xffa030, 3.8);
+const smoke = makeParticles(1100, 0xe8edf2, 4.6, 0.78);
+const debris = makeParticles(500, 0x453b34, 2.8, 0.92);
 function emit(pool, x, y, z, vx, vy, vz, life) {
   const i = pool.cur; pool.cur = (pool.cur + 1) % pool.n;
   pool.pos[i*3] = x; pool.pos[i*3+1] = y; pool.pos[i*3+2] = z;
@@ -412,72 +509,248 @@ function stepParticles(pool, dt, grav) {
   pool.pts.geometry.attributes.position.needsUpdate = true;
 }
 function explode(x, y, z, big = 1) {
-  for (let i = 0; i < 26 * big; i++) {
-    const a = Math.random() * 6.283, b = Math.random() * 3.14, s = (4 + Math.random() * 10) * big;
-    emit(boom, x, y, z, Math.sin(b) * Math.cos(a) * s, Math.cos(b) * s * 0.7 + 3, Math.sin(b) * Math.sin(a) * s, 0.6 + Math.random() * 0.7);
+  const nFire = Math.round(30 * big);
+  for (let i = 0; i < nFire; i++) {
+    const a = Math.random() * 6.283, b = Math.random() * 3.14, s = (5 + Math.random() * 14) * big;
+    emit(boom, x, y, z, Math.sin(b) * Math.cos(a) * s, Math.cos(b) * s * 0.75 + 4, Math.sin(b) * Math.sin(a) * s, 0.7 + Math.random() * 0.8);
+  }
+  const nDeb = Math.round(14 * big);
+  for (let i = 0; i < nDeb; i++) {
+    const a = Math.random() * 6.283, s = (6 + Math.random() * 18) * big;
+    emit(debris, x, y + 1, z, Math.cos(a) * s, (8 + Math.random() * 16) * big, Math.sin(a) * s, 1.1 + Math.random() * 0.9);
+  }
+  for (let i = 0; i < Math.round(10 * big); i++) {
+    emit(smoke, x + (Math.random() - 0.5) * 4 * big, y + 2, z + (Math.random() - 0.5) * 4 * big, (Math.random() - 0.5) * 4, 3 + Math.random() * 5, (Math.random() - 0.5) * 4, 1.8 + Math.random() * 1.2);
   }
   sfxBoom(big);
 }
+function spawnScorePopup(wx, wy, wz, text, color = '#ffe259') {
+  const popRoot = document.getElementById('popups');
+  if (!popRoot) return;
+  _v.set(wx, wy, wz).project(camera);
+  if (_v.z > 1) return;
+  const sx = (_v.x * 0.5 + 0.5) * innerWidth;
+  const sy = (-_v.y * 0.5 + 0.5) * innerHeight;
+  const el = document.createElement('div');
+  el.className = 'spop';
+  el.style.left = Math.round(sx) + 'px';
+  el.style.top = Math.round(sy) + 'px';
+  el.style.color = color;
+  el.textContent = text;
+  popRoot.appendChild(el);
+  setTimeout(() => el.remove(), 980);
+}
 
-// ------------------------------------------------ audio (synth engine/wind + sfx, starts on launch)
-let AC = null, engOsc = null, engOsc2 = null, engGain = null, windGain = null, windFilter = null;
+// ------------------------------------------------ audio (full procedural WebAudio score + SFX + house iOS rules)
+let AC = null, masterGain = null, sfxGain = null, musicGain = null;
+let engOsc = null, engOsc2 = null, engGain = null, windGain = null, windFilter = null;
+let noiseBuf2s = null, audioMuted = false, audioUnlocked = false;
+let musicStep = 0, musicTimer = 0, musicPhase = 'calm';
+const musicBeds = { calm: null, tense: null, driving: null, resolve: null };
+
+function setIOSSession() {
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch {}
+}
+function targetMusicPhase() {
+  if (!started) return 'calm';
+  if (M.done || (M.active && PHASES[M.phase] && PHASES[M.phase].id === 'recovery')) return 'resolve';
+  if (!M.active) return 'calm';
+  const id = PHASES[M.phase] && PHASES[M.phase].id;
+  if (id === 'launch') return 'calm';
+  if (id === 'strike' || id === 'ships') return 'tense';
+  return 'driving'; // intercept & ace
+}
 function initAudio() {
-  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  setIOSSession();
+  if (AC) { if (AC.state === 'suspended') AC.resume().catch(() => {}); audioUnlocked = AC.state === 'running'; return; }
   try {
     AC = new (window.AudioContext || window.webkitAudioContext)();
+    masterGain = AC.createGain(); masterGain.gain.value = audioMuted ? 0 : 0.92;
+    masterGain.connect(AC.destination);
+    sfxGain = AC.createGain(); sfxGain.gain.value = 1.0; sfxGain.connect(masterGain);
+    musicGain = AC.createGain(); musicGain.gain.value = 0.42; musicGain.connect(masterGain);
+
+    for (const k of ['calm', 'tense', 'driving', 'resolve']) {
+      const g = AC.createGain(); g.gain.value = k === 'calm' ? 1.0 : 0.0001;
+      g.connect(musicGain); musicBeds[k] = g;
+    }
+
+    // Shared 2s white-noise buffer (zero per-SFX buffer allocation)
+    noiseBuf2s = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate);
+    const nd = noiseBuf2s.getChannelData(0); for (let i = 0; i < nd.length; i++) nd[i] = Math.random() * 2 - 1;
+
+    // Continuous turbine + cockpit wind synth
     engOsc = AC.createOscillator(); engOsc.type = 'sawtooth'; engOsc.frequency.value = 52;
     engOsc2 = AC.createOscillator(); engOsc2.type = 'square'; engOsc2.frequency.value = 26;
     const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420;
     engGain = AC.createGain(); engGain.gain.value = 0.0;
-    engOsc.connect(lp); engOsc2.connect(lp); lp.connect(engGain); engGain.connect(AC.destination);
+    engOsc.connect(lp); engOsc2.connect(lp); lp.connect(engGain); engGain.connect(sfxGain);
     engOsc.start(); engOsc2.start();
-    const nb = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate);
-    const d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    const src = AC.createBufferSource(); src.buffer = nb; src.loop = true;
+
+    const wsrc = AC.createBufferSource(); wsrc.buffer = noiseBuf2s; wsrc.loop = true;
     windFilter = AC.createBiquadFilter(); windFilter.type = 'bandpass'; windFilter.frequency.value = 600; windFilter.Q.value = 0.6;
     windGain = AC.createGain(); windGain.gain.value = 0.0;
-    src.connect(windFilter); windFilter.connect(windGain); windGain.connect(AC.destination);
-    src.start();
+    wsrc.connect(windFilter); windFilter.connect(windGain); windGain.connect(sfxGain);
+    wsrc.start();
+    if (AC.state === 'suspended') AC.resume().catch(() => {});
+    audioUnlocked = AC.state === 'running';
   } catch (e) { AC = null; }
 }
-function blip(freq, dur, type = 'square', vol = 0.12, slideTo = 0) {
+function ensureAudio() {
+  setIOSSession();
   if (!AC) return;
+  if (AC.state === 'suspended') AC.resume().then(() => { audioUnlocked = AC && AC.state === 'running'; }).catch(() => {});
+  else audioUnlocked = AC.state === 'running';
+}
+for (const ev of ['pointerdown', 'touchend', 'keydown']) addEventListener(ev, ensureAudio, { passive: true });
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') ensureAudio(); });
+
+function toggleMute() {
+  audioMuted = !audioMuted;
+  if (masterGain && AC) masterGain.gain.setTargetAtTime(audioMuted ? 0 : 0.92, AC.currentTime, 0.03);
+  const b = document.getElementById('mutebtn');
+  if (b) b.innerHTML = (audioMuted ? '🔇' : '🔊') + '<small>AUDIO</small>';
+}
+document.getElementById('mutebtn').addEventListener('click', (e) => { e.stopPropagation(); initAudio(); toggleMute(); });
+
+function schedNote(dest, freq, dur, type, vol, slideTo = 0, delay = 0) {
+  if (!AC || !dest || audioMuted) return;
+  const t0 = AC.currentTime + delay;
   const o = AC.createOscillator(), g = AC.createGain();
-  o.type = type; o.frequency.value = freq;
-  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, AC.currentTime + dur);
-  g.gain.setValueAtTime(vol, AC.currentTime);
-  g.gain.exponentialRampToValueAtTime(0.001, AC.currentTime + dur);
-  o.connect(g); g.connect(AC.destination); o.start(); o.stop(AC.currentTime + dur + 0.02);
+  o.type = type; o.frequency.setValueAtTime(Math.max(20, freq), t0);
+  if (slideTo > 0) o.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.linearRampToValueAtTime(vol, t0 + 0.012);
+  g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+  o.connect(g); g.connect(dest); o.start(t0); o.stop(t0 + dur + 0.03);
 }
-function noiseBurst(dur, freq, vol) {
-  if (!AC) return;
-  const nb = AC.createBuffer(1, AC.sampleRate * dur, AC.sampleRate);
-  const d = nb.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
-  const src = AC.createBufferSource(); src.buffer = nb;
-  const f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = freq;
-  const g = AC.createGain(); g.gain.value = vol;
-  src.connect(f); f.connect(g); g.connect(AC.destination); src.start();
+function noiseBurst(dur, freq, vol, filterType = 'lowpass', slideToFreq = 0) {
+  if (!AC || !noiseBuf2s || audioMuted) return;
+  const t0 = AC.currentTime;
+  const src = AC.createBufferSource(); src.buffer = noiseBuf2s;
+  const f = AC.createBiquadFilter(); f.type = filterType;
+  f.frequency.setValueAtTime(freq, t0);
+  if (slideToFreq > 0) f.frequency.exponentialRampToValueAtTime(slideToFreq, t0 + dur);
+  const g = AC.createGain();
+  g.gain.setValueAtTime(vol, t0);
+  g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+  src.connect(f); f.connect(g); g.connect(sfxGain);
+  src.start(t0, Math.random() * 0.5, dur + 0.04);
 }
-function sfxGun() { noiseBurst(0.07, 2400, 0.10); }
-function sfxBoom(big = 1) { noiseBurst(0.5, 300, Math.min(0.5, 0.22 * big + 0.1)); }
-function sfxLock() { blip(1175, 0.07, 'square', 0.10); setTimeout(() => blip(1568, 0.12, 'square', 0.10), 80); }
-function sfxMissile() { noiseBurst(0.4, 1200, 0.16); }
+function blip(freq, dur, type = 'square', vol = 0.12, slideTo = 0) {
+  schedNote(sfxGain, freq, dur, type, vol, slideTo, 0);
+}
+
+// Procedural phase-driven music sequencer (crossfades smoothly between calm / tense / driving / resolve)
+const CALM_BASS = [110, 0, 110, 0, 130.8, 0, 146.8, 0, 98, 0, 98, 0, 130.8, 0, 110, 0];
+const TENSE_BASS = [82.4, 82.4, 0, 82.4, 98, 0, 87.3, 82.4, 73.4, 73.4, 0, 73.4, 87.3, 0, 98, 0];
+const DRIVE_BASS = [110, 110, 164.8, 110, 130.8, 130.8, 196, 130.8, 98, 98, 146.8, 98, 146.8, 164.8, 130.8, 110];
+const DRIVE_LEAD = [440, 0, 523.3, 0, 659.3, 587.3, 523.3, 0, 392, 0, 440, 523.3, 587.3, 0, 659.3, 0];
+const RESOLVE_ARP = [261.6, 329.6, 392.0, 523.3, 392.0, 329.6, 293.7, 392.0, 440.0, 523.3, 659.3, 523.3, 392.0, 329.6, 261.6, 0];
+function updateMusic(dt) {
+  if (!AC || AC.state !== 'running' || audioMuted) return;
+  const want = targetMusicPhase();
+  if (want !== musicPhase) {
+    musicPhase = want;
+    const t0 = AC.currentTime;
+    for (const k of ['calm', 'tense', 'driving', 'resolve']) {
+      if (musicBeds[k]) musicBeds[k].gain.setTargetAtTime(k === musicPhase ? 1.0 : 0.0001, t0, 0.55);
+    }
+  }
+  const stepDur = musicPhase === 'driving' ? 0.11 : musicPhase === 'tense' ? 0.125 : 0.155;
+  musicTimer -= dt;
+  if (musicTimer > 0) return;
+  musicTimer = stepDur;
+  const s = musicStep++ % 16;
+
+  // Calm / Ambient bed
+  if (CALM_BASS[s]) schedNote(musicBeds.calm, CALM_BASS[s], 0.28, 'triangle', 0.16);
+  if (s % 8 === 0) {
+    schedNote(musicBeds.calm, s === 0 ? 220 : 196, 0.9, 'sine', 0.09);
+    schedNote(musicBeds.calm, s === 0 ? 329.6 : 293.7, 0.9, 'sine', 0.06);
+  }
+  // Tense / Strike bed
+  if (TENSE_BASS[s]) schedNote(musicBeds.tense, TENSE_BASS[s], 0.14, 'sawtooth', 0.15);
+  if (s % 4 === 2) schedNote(musicBeds.tense, 329.6 + (s % 8) * 18, 0.08, 'square', 0.05);
+  if (s % 4 === 0) schedNote(musicBeds.tense, 78, 0.08, 'sine', 0.16, 36);
+  // Driving / Intercept & Ace bed
+  if (DRIVE_BASS[s]) schedNote(musicBeds.driving, DRIVE_BASS[s], 0.11, 'sawtooth', 0.15);
+  if (DRIVE_LEAD[s]) schedNote(musicBeds.driving, DRIVE_LEAD[s], 0.12, 'square', 0.075);
+  if (s % 4 === 0 || s === 10) schedNote(musicBeds.driving, 115, 0.075, 'sine', 0.22, 38);
+  if (s % 8 === 4 && musicPhase === 'driving') noiseBurst(0.055, 2200, 0.06, 'bandpass');
+  // Resolve / Recovery & Results bed
+  if (RESOLVE_ARP[s]) schedNote(musicBeds.resolve, RESOLVE_ARP[s], 0.26, 'triangle', 0.12);
+  if (s % 8 === 0) schedNote(musicBeds.resolve, 130.8, 0.85, 'sine', 0.14);
+}
+
+// Complete combat & aviation SFX suite
+function sfxGun() {
+  noiseBurst(0.065, 2200, 0.13, 'bandpass', 700);
+  blip(165, 0.05, 'triangle', 0.11, 52);
+}
+function sfxBoom(big = 1) {
+  const dur = Math.min(1.2, 0.42 + big * 0.26);
+  noiseBurst(dur, 420 + big * 120, Math.min(0.55, 0.20 * big + 0.12), 'lowpass', 95);
+  blip(115 / Math.max(0.7, Math.sqrt(big)), dur * 0.7, 'sawtooth', Math.min(0.30, 0.14 * big), 26);
+}
+let lockTickCd = 0;
+function sfxLockTick(pct) {
+  if (lockTickCd > 0) return;
+  lockTickCd = 0.13;
+  blip(720 + pct * 540, 0.045, 'square', 0.07);
+}
+function sfxLock() {
+  blip(1175, 0.07, 'square', 0.13);
+  schedNote(sfxGain, 1660, 0.13, 'square', 0.13, 0, 0.075);
+}
+function sfxMissile() {
+  noiseBurst(0.62, 1800, 0.22, 'bandpass', 520);
+  blip(240, 0.35, 'sawtooth', 0.12, 85);
+}
+function sfxFlak() {
+  noiseBurst(0.14, 900, 0.14, 'bandpass', 240);
+  blip(140, 0.09, 'triangle', 0.10, 48);
+}
+function sfxCatapult() {
+  noiseBurst(1.1, 1400, 0.20, 'bandpass', 420);
+  blip(90, 0.9, 'sawtooth', 0.14, 240);
+}
+function sfxTrap() {
+  blip(520, 0.16, 'triangle', 0.18, 190);
+  noiseBurst(0.35, 1600, 0.18, 'bandpass', 300);
+}
+function sfxPassWhoosh(intensity = 1) {
+  noiseBurst(0.42, 1900, Math.min(0.34, 0.24 * intensity), 'bandpass', 240);
+  blip(520, 0.36, 'sawtooth', Math.min(0.16, 0.11 * intensity), 110);
+}
+function sfxRadioBlip() {
+  blip(1480, 0.04, 'square', 0.07, 980);
+  schedNote(sfxGain, 1320, 0.05, 'square', 0.07, 0, 0.05);
+  noiseBurst(0.05, 2600, 0.04, 'bandpass');
+}
 
 // ------------------------------------------------ game state
 const P = { x: 0, y: CARRIER.deckY + 1.2, z: CARRIER.z + 48, yaw: 0, pitch: 0, roll: 0, speed: 0, throttle: 0.62 };
 let started = DEMO, over = false, mode = 'free'; // 'free' | 'mission'
-let score = 0, hull = 100, wave = 0, kills = 0, shotsFired = 0, missilesFired = 0;
+let score = 0, hull = 100, wave = 0, kills = 0, shotsFired = 0, missilesFired = 0, bonusKills = 0;
 let invuln = 0, fireCd = 0, waveDelay = 1.2, perfT = 0, burner = 100, godMode = false;
+// Dogfight geometry telemetry (measured by probe)
+let headonCount = 0, passWhooshCount = 0, onTailSec = 0, banditOnSixSec = 0;
 const enemies = [];   // {g,x,y,z,yaw,pitch,speed,hp,r,kind,fireT,weave,vx,vy,vz,state,stateT,score,obj,alive}
 const boats = [];     // {g,x,z,yaw,hp,r,score,sink,kind,alive,vx,vy,vz,obj}
 const trucks = [];    // {g,x,y,z,yaw,hp,r,score,kind,alive,s, vx,vy,vz,obj}
 const sams = [];      // from buildSAM
-const bullets = [];   // {m,vx,vy,vz,life,hostile}
-const missiles = [];  // {g,vx,vy,vz,life,target,smokeT}
-const bulletGeo = new THREE.BoxGeometry(0.16, 0.16, 2.8);
-const bulletMatP = new THREE.MeshBasicMaterial({ color: 0xaef4ff });
-const bulletMatE = new THREE.MeshBasicMaterial({ color: 0xff5a3c });
-const bulletMatF = new THREE.MeshBasicMaterial({ color: 0xffc46b });
+const bullets = [];   // {m,vx,vy,vz,life,hostile,flak}
+const missiles = [];  // {g,flame,vx,vy,vz,life,target,smokeT,speed}
+// Bigger, brighter tracers with nose glow head (readable at 200-450m on phone & Palm City dusk!)
+const bulletGeo = new THREE.BoxGeometry(0.52, 0.52, 7.2);
+const bulletGlowGeo = new THREE.SphereGeometry(0.72, 6, 6);
+const bulletMatP = new THREE.MeshBasicMaterial({ color: 0xe8ffff });
+const bulletGlowP = new THREE.MeshBasicMaterial({ color: 0x4ef6ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+const bulletMatE = new THREE.MeshBasicMaterial({ color: 0xff4526 });
+const bulletGlowE = new THREE.MeshBasicMaterial({ color: 0xff8c3b, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+const bulletMatF = new THREE.MeshBasicMaterial({ color: 0xffe066 });
+const bulletGlowF = new THREE.MeshBasicMaterial({ color: 0xffa82b, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
 
 function fwdVec(yaw, pitch, out) {
   const cp = Math.cos(pitch);
@@ -495,16 +768,27 @@ function spawnEnemy(kind, x, y, z, obj = null) {
   if (kind === 'fighter' || kind === 'ace') banditTint(g);
   scene.add(g);
   const hp = kind === 'ace' ? 6 : kind === 'boss' ? 12 : kind === 'bomber' ? 4 : 1;
-  const e = { g, x, y, z, yaw: Math.random() * 6.28, pitch: 0, speed: 120, hp, alive: true,
-    r: kind === 'boss' ? 13 : kind === 'bomber' ? 8.5 : 5.2, kind, fireT: 2 + Math.random() * 2,
-    weave: Math.random() * 6.28, vx: 0, vy: 0, vz: 0, state: 'close', stateT: 0,
+  const heavy = kind === 'bomber' || kind === 'boss';
+  // Face toward player initially for clean head-on merge!
+  const initYaw = Math.atan2(-(P.x - x), -(P.z - z));
+  const e = { g, x, y, z, yaw: initYaw, pitch: 0, speed: heavy ? 96 : 165, hp, alive: true,
+    r: kind === 'boss' ? 13 : kind === 'bomber' ? 8.5 : 5.2, kind, fireT: 1.4 + Math.random() * 1.4,
+    weave: Math.random() * 6.28, vx: 0, vy: 0, vz: 0,
+    state: heavy ? 'pursue' : 'headon', stateT: 6.5, tailTime: 0, shakeT: 0, passed: false,
     score: kind === 'ace' ? 750 : kind === 'boss' ? 1000 : kind === 'bomber' ? 300 : 100, obj };
+  if (!heavy) headonCount++;
   enemies.push(e);
   return e;
 }
 function spawnRing(kind, dist, obj = null) {
-  const a = Math.random() * 6.28;
-  return spawnEnemy(kind, P.x + Math.sin(a) * dist, THREE.MathUtils.clamp(P.y + (Math.random() - 0.5) * 40, 14, 90), P.z + Math.cos(a) * dist, obj);
+  // Spawn bandits primarily in the forward 110-deg windscreen arc so head-on merges are immediately readable!
+  const heavy = kind === 'bomber' || kind === 'boss';
+  const offset = heavy ? (Math.random() - 0.5) * 2.2 : (Math.random() - 0.5) * 1.85;
+  const a = P.yaw + offset;
+  const sx = P.x - Math.sin(a) * dist;
+  const sz = P.z - Math.cos(a) * dist;
+  const sy = THREE.MathUtils.clamp(P.y + (Math.random() - 0.5) * 26, 18, 95);
+  return spawnEnemy(kind, sx, sy, sz, obj);
 }
 function spawnWave(n) {
   wave = n;
@@ -565,6 +849,7 @@ function radio(key, line, ms = 3400) {
   document.getElementById('radiowho').textContent = CREW[key].who;
   document.getElementById('radioline').textContent = line;
   el.style.display = 'flex';
+  sfxRadioBlip();
   clearTimeout(radioTimer); radioTimer = setTimeout(() => el.style.display = 'none', ms);
 }
 
@@ -647,26 +932,30 @@ function checkPhaseDone() {
 function startMission() {
   initAudio();
   clearMissionEntities();
+  spawnBonusTargets();
   mode = 'mission'; started = true; over = false;
-  score = 0; hull = 100; kills = 0; shotsFired = 0; missilesFired = 0; burner = 100;
+  score = 0; hull = 100; kills = 0; bonusKills = 0; shotsFired = 0; missilesFired = 0; burner = 100;
+  headonCount = 0; passWhooshCount = 0; onTailSec = 0; banditOnSixSec = 0;
   Object.assign(M, { active: true, phase: 0, t0: perfT, elapsed: 0, hits: 0, total: 0, totalHits: 0, combo: 0, comboT: 0, best: 0, mult: 1, launchT: 0, done: false, sunkTotal: 0 });
   Object.assign(P, { x: CARRIER.x, y: CARRIER.deckY + 1.2, z: CARRIER.z + 48, yaw: 0, pitch: 0, roll: 0, speed: 0, throttle: 0.9 });
   camPos.set(P.x, P.y + 6, P.z + 16);
   document.getElementById('startscreen').style.display = 'none';
   document.getElementById('gameover').style.display = 'none';
   document.getElementById('results').style.display = 'none';
+  sfxCatapult();
   radio('JUNE', 'Cat one, good shot — here we go!', 2600);
   flashMsg('LAUNCH!', 1600);
 }
 function finishMission() {
   M.done = true; M.active = false;
+  sfxTrap();
   const time = M.elapsed || 0;
   const mm = Math.floor(time / 60), ss = String(Math.floor(time % 60)).padStart(2, '0');
   const totalTargets = 14;
   const rating = score >= 5200 ? 'S' : score >= 4200 ? 'A' : score >= 3200 ? 'B' : 'C';
   document.getElementById('resultstats').innerHTML =
     `TIME <b>${mm}:${ss}</b> · SCORE <b>${score}</b><br>` +
-    `TARGETS <b>${M.totalHits || 0}/${totalTargets}</b> · BEST COMBO <b>×${Math.max(1, M.best > 1 ? Math.min(5, 1 + Math.floor(M.best / 3)) : 1)} (${M.best} chain)</b><br>` +
+    `TARGETS <b>${M.totalHits || 0}/${totalTargets}</b> · BONUS <b>${bonusKills}</b> · BEST COMBO <b>×${Math.max(1, M.best > 1 ? Math.min(5, 1 + Math.floor(M.best / 3)) : 1)} (${M.best} chain)</b><br>` +
     `HULL <b>${Math.round(hull)}%</b> · SHOTS <b>${shotsFired}</b> · MISSILES <b>${missilesFired}</b><br>` +
     `RATING <b style="font-size:30px">${rating}</b>`;
   document.getElementById('results').style.display = 'flex';
@@ -675,9 +964,11 @@ function finishMission() {
 function startFree() {
   initAudio();
   clearMissionEntities();
+  spawnBonusTargets();
   mode = 'free'; started = true; over = false;
   M.active = false; M.done = false;
-  score = 0; hull = 100; kills = 0; wave = 0; waveDelay = 0.8; burner = 100;
+  score = 0; hull = 100; kills = 0; bonusKills = 0; wave = 0; waveDelay = 0.8; burner = 100;
+  headonCount = 0; passWhooshCount = 0; onTailSec = 0; banditOnSixSec = 0;
   Object.assign(P, { x: -40, y: 20, z: 10, yaw: 0.65, pitch: 0, roll: 0, speed: 120, throttle: 0.75 });
   camPos.set(P.x, P.y + 6, P.z + 16);
   document.getElementById('startscreen').style.display = 'none';
@@ -711,9 +1002,22 @@ function damagePlayer(dmg) {
 }
 function killTarget(t) {
   t.alive = false;
-  explode(t.x, t.y, t.z, t.kind === 'boat' ? 1.4 : 1);
+  const big = t.kind === 'fuel_depot' ? 2.0 : (t.kind === 'hangar' || t.kind === 'ammo_dump') ? 1.7 : (t.kind === 'boat' || t.kind === 'bomber' || t.kind === 'boss') ? 1.5 : 1.05;
+  explode(t.x, t.y, t.z, big);
+  if (t.secondary) {
+    // Big secondary detonation for fuel depots & ammo dumps!
+    const sx = t.x, sy = t.y, sz = t.z;
+    setTimeout(() => { explode(sx + (Math.random() - 0.5) * 6, sy + 4, sz + (Math.random() - 0.5) * 6, 2.2); }, 280);
+  }
   const gain = (t.score || 100) * (M.active ? M.mult : 1);
   score += gain; kills++;
+  if (t.bonus) {
+    bonusKills++;
+    scene.remove(t.g);
+    spawnScorePopup(t.x, t.y + 4, t.z, `+${gain} ${t.label || 'BONUS'}!`, '#ffd94d');
+  } else {
+    spawnScorePopup(t.x, t.y + 4, t.z, `+${gain}`, '#7dff9a');
+  }
   missionKill(t);
   if (t.kind === 'boat') t.sink = 0.01;
   if (curTarget === t) { curTarget = null; lockT = 0; locked = false; }
@@ -779,6 +1083,7 @@ function allTargets() {
   for (const b of boats) if (b.alive) out.push(b);
   for (const t of trucks) if (t.alive) out.push(t);
   for (const s of sams) if (s.alive) out.push(s);
+  for (const bt of bonusTargets) if (bt.alive) out.push(bt);
   return out;
 }
 function distTo(t) { return Math.hypot(t.x - P.x, t.y - P.y, t.z - P.z); }
@@ -790,27 +1095,48 @@ function cycleTarget() {
   lockT = 0; locked = false;
 }
 function fireBullet(x, y, z, dir, hostile, flak = false) {
-  const m = new THREE.Mesh(bulletGeo, flak ? bulletMatF : hostile ? bulletMatE : bulletMatP);
-  m.position.set(x, y, z);
-  m.lookAt(x + dir.x, y + dir.y, z + dir.z);
-  scene.add(m);
-  const sp = flak ? 130 : hostile ? 300 : 430;
-  bullets.push({ m, vx: dir.x * sp, vy: dir.y * sp, vz: dir.z * sp, life: flak ? 4 : hostile ? 3.2 : 1.5, hostile, flak });
+  const g = new THREE.Group();
+  const bolt = new THREE.Mesh(bulletGeo, flak ? bulletMatF : hostile ? bulletMatE : bulletMatP);
+  const head = new THREE.Mesh(bulletGlowGeo, flak ? bulletGlowF : hostile ? bulletGlowE : bulletGlowP);
+  head.position.z = 3.2;
+  g.add(bolt, head);
+  g.position.set(x, y, z);
+  g.lookAt(x + dir.x, y + dir.y, z + dir.z);
+  scene.add(g);
+  const sp = flak ? 145 : hostile ? 300 : 430;
+  bullets.push({ m: g, vx: dir.x * sp, vy: dir.y * sp, vz: dir.z * sp, life: flak ? 4 : hostile ? 3.2 : 1.75, hostile, flak });
   if (!hostile && !flak) shotsFired++;
+  if (flak) sfxFlak();
 }
-const missileGeo = new THREE.CylinderGeometry(0.16, 0.22, 3.4, 8); missileGeo.rotateX(Math.PI / 2);
-const missileMat = new THREE.MeshStandardMaterial({ color: 0xd8dde2, roughness: 0.4, metalness: 0.5 });
+// Visibly larger missile body (2.6x thicker, 2.2x longer) + red warhead + tail fins + blazing flame
+const missileGeo = new THREE.CylinderGeometry(0.44, 0.56, 7.4, 8); missileGeo.rotateX(Math.PI / 2);
+const missileNoseGeo = new THREE.ConeGeometry(0.46, 1.8, 8); missileNoseGeo.rotateX(Math.PI / 2);
+const missileFinGeo = new THREE.BoxGeometry(2.1, 0.14, 1.5);
+const missileFlameGeo = new THREE.ConeGeometry(0.75, 4.4, 8); missileFlameGeo.rotateX(-Math.PI / 2);
+const missileMat = new THREE.MeshStandardMaterial({ color: 0xf4f7fa, roughness: 0.3, metalness: 0.35, emissive: 0x2a3340, emissiveIntensity: 0.4 });
+const missileNoseMat = new THREE.MeshBasicMaterial({ color: 0xff3b2f });
+const missileFlameMat = new THREE.MeshBasicMaterial({ color: 0xffe478, transparent: true, opacity: 0.96, blending: THREE.AdditiveBlending, depthWrite: false });
+const missileHaloMat = new THREE.MeshBasicMaterial({ color: 0xff8020, transparent: true, opacity: 0.88, blending: THREE.AdditiveBlending, depthWrite: false });
 function fireMissile() {
   if (!locked || !curTarget || !curTarget.alive || missileCd > 0) return false;
   missileCd = 1.1; missilesFired++;
   const g = new THREE.Group();
   const body = new THREE.Mesh(missileGeo, missileMat); g.add(body);
-  const glow = new THREE.Mesh(new THREE.SphereGeometry(0.34, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffa030, transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false }));
-  glow.position.z = 1.8; g.add(glow);
+  const nose = new THREE.Mesh(missileNoseGeo, missileNoseMat); nose.position.z = 4.5; g.add(nose);
+  const fin1 = new THREE.Mesh(missileFinGeo, missileNoseMat); fin1.position.z = -2.8; g.add(fin1);
+  const fin2 = new THREE.Mesh(missileFinGeo, missileNoseMat); fin2.rotation.z = Math.PI / 2; fin2.position.z = -2.8; g.add(fin2);
+  const flame = new THREE.Mesh(missileFlameGeo, missileFlameMat); flame.position.z = -5.6; g.add(flame);
+  const glow = new THREE.Mesh(new THREE.SphereGeometry(1.25, 8, 8), missileHaloMat); glow.position.z = -4.2; g.add(glow);
   fwdVec(P.yaw, P.pitch, _f);
-  g.position.set(P.x + _f.x * 5, P.y - 0.8, P.z + _f.z * 5);
+  const mx = P.x + _f.x * 7, my = P.y + _f.y * 7 - 0.9, mz = P.z + _f.z * 7;
+  g.position.set(mx, my, mz);
   scene.add(g);
-  missiles.push({ g, vx: _f.x * P.speed * 0.7, vy: _f.y * P.speed * 0.7 - 2, vz: _f.z * P.speed * 0.7, life: 7, target: curTarget, smokeT: 0, speed: P.speed * 0.7 });
+  // Ignition burst so launch reads as a real event!
+  for (let i = 0; i < 12; i++) {
+    emit(boom, mx, my, mz, -_f.x * 18 + (Math.random() - 0.5) * 8, (Math.random() - 0.5) * 6, -_f.z * 18 + (Math.random() - 0.5) * 8, 0.35 + Math.random() * 0.25);
+    emit(smoke, mx, my, mz, -_f.x * 10 + (Math.random() - 0.5) * 5, 1 + Math.random() * 3, -_f.z * 10 + (Math.random() - 0.5) * 5, 1.8 + Math.random() * 0.8);
+  }
+  missiles.push({ g, flame, vx: _f.x * Math.max(120, P.speed * 0.85), vy: _f.y * Math.max(120, P.speed * 0.85) - 1.5, vz: _f.z * Math.max(120, P.speed * 0.85), life: 7, target: curTarget, smokeT: 0, speed: Math.max(120, P.speed * 0.85) });
   sfxMissile();
   return true;
 }
@@ -828,61 +1154,147 @@ if (DEMO) {
   }
 }
 
-// ------------------------------------------------ enemy dogfight AI
+// ------------------------------------------------ enemy dogfight AI (headon -> extend/evade -> capped pursue -> break -> headon)
 const PV = { x: 0, y: 0, z: 0 }; // player velocity, refreshed per frame
+const _pf = new THREE.Vector3(), _ef = new THREE.Vector3();
 function updateEnemy(e, dt) {
   const dx = P.x - e.x, dy = P.y - e.y, dz = P.z - e.z;
-  const dist = Math.hypot(dx, dy, dz);
-  e.weave += dt * 2.1;
+  const dist = Math.hypot(dx, dy, dz) || 1;
+  e.weave += dt * 1.9;
   e.stateT -= dt;
   const heavy = e.kind === 'bomber' || e.kind === 'boss';
-  // --- state machine: close -> pursue -> break -> pursue (leashed ~450 m)
-  if (dist > 450) e.state = 'close';
-  else if (e.state === 'close' && dist < 280) { e.state = 'pursue'; e.stateT = 6 + Math.random() * 4; }
-  else if (e.state === 'pursue' && (dist < 46 || e.stateT < 0)) { e.state = 'break'; e.stateT = 2 + Math.random() * 1.2; e.breakSide = Math.random() < 0.5 ? -1 : 1; e.breakAlt = (Math.random() - 0.5) * 60; }
-  else if (e.state === 'break' && e.stateT < 0 && dist > 85) { e.state = 'pursue'; e.stateT = 6 + Math.random() * 4; }
-  // --- aim point
+
+  // Relative geometry vectors for fight-geometry tracking & decisions
+  fwdVec(P.yaw, P.pitch, _pf);
+  fwdVec(e.yaw, e.pitch, _ef);
+  const toEnemyDot = (-dx * _pf.x - dy * _pf.y - dz * _pf.z) / dist; // >0.65 = bandit in front of player
+  const banditFacingPlayer = (dx * _ef.x + dy * _ef.y + dz * _ef.z) / dist; // >0.7 = bandit pointed at player
+  const playerBehindBandit = (dx * _ef.x + dy * _ef.y + dz * _ef.z) / dist < -0.35 && toEnemyDot > 0.65 && dist < 380;
+  const banditOnPlayerSix = toEnemyDot < -0.45 && banditFacingPlayer > 0.65 && dist < 320;
+  if (playerBehindBandit) onTailSec += dt;
+  if (banditOnPlayerSix) banditOnSixSec += dt;
+
+  // Count how many bandits are currently camping pursue so at most 1 chases the player's tail at once
+  let pursuers = 0;
+  for (const o of enemies) if (o.alive && o !== e && o.state === 'pursue') pursuers++;
+
+  // --- 5-state machine: headon -> extend -> evade -> (capped) pursue -> break -> headon (leashed ~450 m)
+  if (!heavy) {
+    if (dist > 450 && e.state !== 'headon') {
+      // Leash back into a dramatic head-on merge!
+      e.state = 'headon'; e.stateT = 6.5; e.passed = false; headonCount++;
+    } else if (e.state === 'headon') {
+      // Blow-by detection: triggers Doppler pass whoosh and converts into an outbound extend leg!
+      if (!e.passed && (dist < 58 || (dist < 140 && banditFacingPlayer < 0.15))) {
+        e.passed = true;
+        if (dist < 105) { sfxPassWhoosh(THREE.MathUtils.clamp(1.4 - dist / 105, 0.45, 1.3)); passWhooshCount++; }
+        e.state = 'extend';
+        e.stateT = 5.5 + Math.random() * 2.5;
+        e.breakSide = Math.random() < 0.5 ? -1 : 1;
+        e.breakAlt = (Math.random() - 0.5) * 28;
+      } else if (e.stateT < 0) {
+        e.state = 'extend'; e.stateT = 5.0 + Math.random() * 2.0;
+        e.breakSide = Math.random() < 0.5 ? -1 : 1; e.breakAlt = (Math.random() - 0.5) * 24;
+      }
+    } else if (e.state === 'extend') {
+      // Outbound jinking leg so the player can convert onto their tail and stay behind them!
+      if (playerBehindBandit && e.stateT < 3.5) {
+        e.state = 'evade'; e.stateT = 4.5 + Math.random() * 2.5;
+        e.breakSide = Math.random() < 0.5 ? -1 : 1;
+      } else if (e.stateT < 0) {
+        if (pursuers === 0 && Math.random() < 0.35) {
+          e.state = 'pursue'; e.stateT = 3.8 + Math.random() * 0.7; e.tailTime = 0; e.shakeT = 0;
+        } else {
+          e.state = 'headon'; e.stateT = 6.5; e.passed = false; headonCount++;
+        }
+      }
+    } else if (e.state === 'evade') {
+      // Defensive S-turns that keep the bandit trackable in front of the player
+      if (e.stateT < 0) {
+        e.state = 'headon'; e.stateT = 6.5; e.passed = false; headonCount++;
+      }
+    } else if (e.state === 'pursue') {
+      e.tailTime = (e.tailTime || 0) + dt;
+      // Readable shake-off: hard break turn (|roll| > 0.55) or high-speed boost breaks the bandit's lock!
+      const evadingHard = Math.abs(P.roll) > 0.55 || P.speed > 195;
+      if (evadingHard) e.shakeT = (e.shakeT || 0) + dt * 2.2;
+      else e.shakeT = Math.max(0, (e.shakeT || 0) - dt * 0.5);
+      if (dist < 48 || e.stateT < 0 || e.tailTime > 4.5 || e.shakeT > 1.1) {
+        e.state = 'break'; e.stateT = 2.6 + Math.random() * 1.2;
+        e.breakSide = Math.random() < 0.5 ? -1 : 1; e.breakAlt = (Math.random() - 0.5) * 44;
+      }
+    } else if (e.state === 'break') {
+      if (e.stateT < 0 && dist > 95) {
+        e.state = 'headon'; e.stateT = 6.5; e.passed = false; headonCount++;
+      }
+    }
+  }
+
+  // --- aim point & flight speeds
   let ax, ay, az, turnRate, wantSpeed;
   if (heavy) {
-    ax = P.x - PV.x * 2; ay = P.y + 6; az = P.z - PV.z * 2;
-    turnRate = 0.5; wantSpeed = 96;
-  } else if (e.state === 'close') {
-    ax = P.x - PV.x * 0.28; ay = P.y + 5; az = P.z - PV.z * 0.28;
-    turnRate = 1.25; wantSpeed = 218;
+    ax = P.x + _pf.x * 90; ay = P.y + 8; az = P.z + _pf.z * 90;
+    turnRate = 0.45; wantSpeed = 96;
+  } else if (e.state === 'headon') {
+    // Drive straight at a slight nose-offset point ahead of the player for thrilling windscreen closure!
+    const sideOff = (e.weave % 2 > 1 ? 1 : -1) * 14;
+    const prx = Math.cos(P.yaw), prz = -Math.sin(P.yaw);
+    ax = P.x + _pf.x * 38 + prx * sideOff;
+    ay = P.y + 4 + Math.sin(e.weave) * 3;
+    az = P.z + _pf.z * 38 + prz * sideOff;
+    turnRate = 1.45; wantSpeed = 216;
+  } else if (e.state === 'extend') {
+    // Fly mostly along current outbound heading with gentle weave — prime stern-conversion window!
+    const rx = Math.cos(e.yaw), rz = -Math.sin(e.yaw);
+    ax = e.x + _ef.x * 220 + rx * Math.sin(e.weave * 0.7) * 55;
+    ay = THREE.MathUtils.clamp(P.y + e.breakAlt * 0.4 + Math.sin(e.weave) * 8, 22, 120);
+    az = e.z + _ef.z * 220 + rz * Math.sin(e.weave * 0.7) * 55;
+    turnRate = 0.78; wantSpeed = 148;
+  } else if (e.state === 'evade') {
+    // Jink & weave ahead of the player without snapping onto the player's six
+    const rx = Math.cos(e.yaw), rz = -Math.sin(e.yaw);
+    const jink = Math.sin(e.weave * 1.1) * 85 * e.breakSide;
+    ax = e.x + _ef.x * 190 + rx * jink;
+    ay = THREE.MathUtils.clamp(P.y + Math.cos(e.weave * 0.9) * 18, 20, 125);
+    az = e.z + _ef.z * 190 + rz * jink;
+    turnRate = 0.95; wantSpeed = 156;
   } else if (e.state === 'break') {
     const rx = Math.cos(e.yaw), rz = -Math.sin(e.yaw);
-    ax = e.x + rx * e.breakSide * 160; ay = e.y + e.breakAlt * 0.4; az = e.z + rz * e.breakSide * 160;
-    turnRate = 1.8; wantSpeed = 202;
-  } else { // pursue: intercept with lead, weave for life
+    ax = e.x + rx * e.breakSide * 175 + _ef.x * 80;
+    ay = THREE.MathUtils.clamp(e.y + e.breakAlt * 0.4, 22, 130);
+    az = e.z + rz * e.breakSide * 175 + _ef.z * 80;
+    turnRate = 1.55; wantSpeed = 188;
+  } else { // capped pursue
     const lead = dist / (e.speed + 280);
-    ax = P.x + PV.x * lead * 0.8; ay = P.y + PV.y * lead * 0.8 + Math.sin(e.weave) * 3.4; az = P.z + PV.z * lead * 0.8;
-    turnRate = e.kind === 'ace' ? 1.4 : 1.15;
-    wantSpeed = THREE.MathUtils.clamp(88 + dist * 0.6, 96, 205);
+    ax = P.x + PV.x * lead * 0.75; ay = P.y + PV.y * lead * 0.75 + Math.sin(e.weave) * 3.4; az = P.z + PV.z * lead * 0.75;
+    turnRate = e.kind === 'ace' ? 1.25 : 1.02;
+    wantSpeed = THREE.MathUtils.clamp(92 + dist * 0.55, 100, 192);
   }
   const wantYaw = Math.atan2(-(ax - e.x), -(az - e.z));
   const hDist = Math.hypot(ax - e.x, az - e.z) || 1;
-  const wantPitch = THREE.MathUtils.clamp(Math.atan2(ay - e.y, hDist), -0.55, 0.55);
+  const wantPitch = THREE.MathUtils.clamp(Math.atan2(ay - e.y, hDist), -0.5, 0.5);
   e.yaw += THREE.MathUtils.clamp(angDiff(wantYaw, e.yaw), -turnRate * dt, turnRate * dt);
   e.pitch += (wantPitch - e.pitch) * Math.min(1, dt * 2.2);
-  e.speed += (wantSpeed - e.speed) * Math.min(1, dt * 0.8);
+  e.speed += (wantSpeed - e.speed) * Math.min(1, dt * 0.85);
   fwdVec(e.yaw, e.pitch, _f);
   e.vx = _f.x * e.speed; e.vy = _f.y * e.speed; e.vz = _f.z * e.speed;
   e.x += e.vx * dt; e.y += e.vy * dt; e.z += e.vz * dt;
-  e.y = THREE.MathUtils.clamp(e.y, 9, 200);
+  e.y = THREE.MathUtils.clamp(e.y, 12, 200);
   e.g.position.set(e.x, e.y, e.z);
   e.g.rotation.order = 'YXZ';
   e.g.rotation.y = e.yaw; e.g.rotation.x = e.pitch;
   e.g.rotation.z = THREE.MathUtils.clamp(angDiff(wantYaw, e.yaw) * -1.6, -1.1, 1.1);
-  // --- guns: only in pursue, in-cone, mid-range
+  // --- guns: fire on head-on passes (110-320m) AND in capped pursue (25-185m)
   e.fireT -= dt;
-  if (!heavy && e.state === 'pursue' && e.fireT <= 0 && dist < 175 && dist > 25) {
+  const canShoot = !heavy && ((e.state === 'headon' && dist < 320 && dist > 85) || (e.state === 'pursue' && dist < 185 && dist > 25));
+  if (canShoot && e.fireT <= 0) {
     fwdVec(e.yaw, e.pitch, _v);
     _v2.set(dx, dy, dz).normalize();
     if (_v.dot(_v2) > 0.86) {
-      e.fireT = 1.9 + Math.random() * 1.4;
+      e.fireT = e.state === 'headon' ? 0.55 + Math.random() * 0.35 : 1.8 + Math.random() * 1.2;
       const dir = new THREE.Vector3(P.x - e.x + PV.x * dist / 300 + (Math.random() - 0.5) * 10, P.y - e.y + (Math.random() - 0.5) * 6, P.z - e.z + PV.z * dist / 300 + (Math.random() - 0.5) * 10).normalize();
       fireBullet(e.x, e.y, e.z, dir, true);
-    } else e.fireT = 0.4;
+    } else e.fireT = 0.35;
   }
   // --- contrails: always on while engaged
   e.trailT = (e.trailT || 0) - dt;
@@ -1008,7 +1420,7 @@ function animate() {
       wantSkip = false;
 
       // ---------- targeting: auto-acquire, cycle, lock-on
-      missileCd -= dt;
+      missileCd -= dt; lockTickCd -= dt;
       if (curTarget && !curTarget.alive) { curTarget = null; lockT = 0; locked = false; }
       if (!curTarget) {
         let best = 1e9;
@@ -1022,6 +1434,7 @@ function animate() {
         fwdVec(P.yaw, P.pitch, _f);
         if (_v.dot(_f) > 0.90 && d < 800) {
           lockT += dt;
+          if (lockT < 0.7 && !locked) sfxLockTick(Math.min(1, lockT / 0.7));
           if (lockT >= 0.7 && !locked) { locked = true; sfxLock(); }
         } else { lockT = Math.max(0, lockT - dt * 1.6); if (lockT <= 0.01) locked = false; }
       } else { lockT = 0; locked = false; }
@@ -1074,19 +1487,38 @@ function animate() {
           fireBullet(s.x, s.y, s.z, dir, true, true);
         }
       }
+      // bonus ground targets (spin radars, AA guns shoot flak back at player!)
+      for (const bt of bonusTargets) {
+        if (!bt.alive) continue;
+        if (bt.dish) bt.dish.rotation.y += dt * 1.4;
+        if (bt.turret) {
+          const d = Math.hypot(P.x - bt.x, P.z - bt.z);
+          bt.turret.rotation.y = Math.atan2(-(P.x - bt.x), -(P.z - bt.z));
+          bt.fireT -= dt;
+          if (bt.fireT <= 0 && d < 420 && started && !over) {
+            bt.fireT = 2.6 + Math.random() * 1.4;
+            const lead = d / 145;
+            const dir = new THREE.Vector3(P.x - bt.x + PV.x * lead * 0.75 + (Math.random() - 0.5) * 18, P.y - bt.y + 4, P.z - bt.z + PV.z * lead * 0.75 + (Math.random() - 0.5) * 18).normalize();
+            fireBullet(bt.x, bt.y + 2, bt.z, dir, true, true);
+          }
+        }
+      }
       // carrier bobs gently
       carrierGroup.position.y = LOOKS[lookIdx].palm ? -0.2 : sampleWave(CARRIER.x, CARRIER.z, t).y * 0.4 - 0.2;
-      // bullets
+      // bullets (distance-adaptive readability at 200-450m on phone & Palm City dusk)
       for (let i = bullets.length - 1; i >= 0; i--) {
         const b = bullets[i];
         b.life -= dt;
         b.m.position.x += b.vx * dt; b.m.position.y += b.vy * dt; b.m.position.z += b.vz * dt;
+        const distCam = b.m.position.distanceTo(camera.position);
+        const bScale = 1 + THREE.MathUtils.clamp((distCam - 110) / 340, 0, 1.35);
+        b.m.scale.set(bScale, bScale, 1 + (bScale - 1) * 0.5);
         let dead = b.life <= 0 || b.m.position.y < -2;
         if (!dead && b.hostile) {
           if (b.m.position.distanceTo(jetGroup.position) < 3.6) { damagePlayer(b.flak ? 6 : 8); dead = true; }
         } else if (!dead) {
           for (const tg of allTargets()) {
-            const rr = tg.r + (tg.kind === 'truck' || tg.kind === 'sam' ? 1.6 : 0.5);
+            const rr = tg.r + (tg.kind === 'truck' || tg.kind === 'sam' || tg.bonus ? 1.8 : 0.6);
             if (Math.abs(b.m.position.x - tg.x) < rr + 6 && b.m.position.distanceTo(_v.set(tg.x, tg.y, tg.z)) < rr) {
               hitTarget(tg, 1); dead = true; break;
             }
@@ -1094,29 +1526,37 @@ function animate() {
         }
         if (dead) { scene.remove(b.m); bullets.splice(i, 1); }
       }
-      // missiles
+      // missiles (distance-adaptive scale, flickering flame, persistent readable smoke trail)
       for (let i = missiles.length - 1; i >= 0; i--) {
         const m = missiles[i];
         m.life -= dt;
-        m.speed = Math.min(335, m.speed + 300 * dt);
+        m.speed = Math.min(345, m.speed + 310 * dt);
         const tgt = m.target;
         if (tgt && tgt.alive) {
           const d = Math.hypot(tgt.x - m.g.position.x, tgt.y - m.g.position.y, tgt.z - m.g.position.z);
           const lead = d / m.speed;
           _v.set(tgt.x + tgt.vx * lead * 0.85 - m.g.position.x, tgt.y + tgt.vy * lead * 0.85 - m.g.position.y, tgt.z + tgt.vz * lead * 0.85 - m.g.position.z).normalize();
-          _v2.set(m.vx, m.vy, m.vz).normalize().lerp(_v, Math.min(1, 2.6 * dt)).normalize();
+          _v2.set(m.vx, m.vy, m.vz).normalize().lerp(_v, Math.min(1, 2.7 * dt)).normalize();
           m.vx = _v2.x * m.speed; m.vy = _v2.y * m.speed; m.vz = _v2.z * m.speed;
-          if (d < Math.max(10, tgt.r + 3)) {
+          if (d < Math.max(11, tgt.r + 3.5)) {
             hitTarget(tgt, 2);
-            explode(m.g.position.x, m.g.position.y, m.g.position.z, 0.8);
+            explode(m.g.position.x, m.g.position.y, m.g.position.z, 1.0);
             scene.remove(m.g); missiles.splice(i, 1);
             continue;
           }
         }
         m.g.position.x += m.vx * dt; m.g.position.y += m.vy * dt; m.g.position.z += m.vz * dt;
         m.g.lookAt(m.g.position.x + m.vx, m.g.position.y + m.vy, m.g.position.z + m.vz);
+        const mDist = m.g.position.distanceTo(camera.position);
+        const mScale = 1 + THREE.MathUtils.clamp((mDist - 130) / 360, 0, 1.25);
+        m.g.scale.setScalar(mScale);
+        if (m.flame) { const fl = 0.85 + Math.random() * 0.45; m.flame.scale.set(fl, fl, 0.9 + Math.random() * 0.55); }
         m.smokeT -= dt;
-        if (m.smokeT <= 0) { m.smokeT = 0.018; emit(smoke, m.g.position.x, m.g.position.y, m.g.position.z, (Math.random()-0.5)*1.5, 0.6, (Math.random()-0.5)*1.5, 0.8); }
+        if (m.smokeT <= 0) {
+          m.smokeT = 0.012;
+          emit(smoke, m.g.position.x, m.g.position.y, m.g.position.z, (Math.random()-0.5)*2.2, 0.7, (Math.random()-0.5)*2.2, 2.4);
+          emit(boom, m.g.position.x, m.g.position.y, m.g.position.z, (Math.random()-0.5)*1.5, 0.2, (Math.random()-0.5)*1.5, 0.16);
+        }
         if (m.life <= 0 || m.g.position.y < -2) { scene.remove(m.g); missiles.splice(i, 1); }
       }
       // ---------- mission flow
@@ -1149,7 +1589,7 @@ function animate() {
   const steps = Math.max(1, Math.min(6, Math.ceil(dt / 0.05)));
   const sdt = dt / steps;
   for (let s = 0; s < steps; s++) stepGame(sdt, t, inp);
-  // ---------- audio follow
+  // ---------- audio follow + procedural phase music
   if (AC && engGain) {
     const sn2 = speedNorm();
     const eg = started && !over ? 0.045 + P.throttle * 0.05 : 0.0;
@@ -1159,6 +1599,7 @@ function animate() {
     const wg = started && !over ? 0.012 + sn2 * 0.13 : 0.0;
     windGain.gain.value += (wg - windGain.gain.value) * 0.08;
     windFilter.frequency.value = 280 + P.speed * 2.8;
+    updateMusic(dt);
   }
 
   // jet transform + engine glow pulse
@@ -1176,7 +1617,8 @@ function animate() {
   world.update(t, 0);
   stepParticles(spray, dt, -6);
   stepParticles(boom, dt, -2.5);
-  stepParticles(smoke, dt, 0.4);
+  stepParticles(smoke, dt, 0.55);
+  stepParticles(debris, dt, -26);
 
   // rain follows camera
   if (rain.visible) {
@@ -1219,8 +1661,14 @@ function sizeHUD() {
   hudC.width = HW * HDPR; hudC.height = HH * HDPR;
 }
 sizeHUD();
-const KIND_COLOR = { fighter: '#ff5040', ace: '#ff3524', bomber: '#ff8030', boss: '#ff8030', boat: '#ffb020', truck: '#39e75f', sam: '#39e75f' };
-const KIND_NAME = { fighter: 'BANDIT', ace: 'ACE', bomber: 'BOMBER', boss: 'BOSS', boat: 'GUNBOAT', truck: 'CONVOY', sam: 'SAM SITE' };
+const KIND_COLOR = {
+  fighter: '#ff5040', ace: '#ff3524', bomber: '#ff8030', boss: '#ff8030', boat: '#ffb020', truck: '#39e75f', sam: '#39e75f',
+  fuel_depot: '#ffd94d', radar: '#53d9ff', aa_gun: '#ff9640', hangar: '#ffd94d', parked_jet: '#ffd94d', ammo_dump: '#ff9640'
+};
+const KIND_NAME = {
+  fighter: 'BANDIT', ace: 'ACE', bomber: 'BOMBER', boss: 'BOSS', boat: 'GUNBOAT', truck: 'CONVOY', sam: 'SAM SITE',
+  fuel_depot: 'FUEL DEPOT', radar: 'RADAR', aa_gun: 'AA GUN', hangar: 'HANGAR', parked_jet: 'PARKED JET', ammo_dump: 'AMMO DUMP'
+};
 const _pv = new THREE.Vector3();
 function project(x, y, z) {
   _pv.set(x, y, z).project(camera);
@@ -1465,16 +1913,23 @@ addEventListener('resize', () => {
 });
 
 // ------------------------------------------------ probe hook
-window.__dbg = { scene, jetGroup, camera, renderer };
+window.__dbg = {
+  scene, jetGroup, camera, renderer,
+  audio: () => ({ state: AC ? AC.state : 'uninit', muted: audioMuted, unlocked: audioUnlocked, musicPhase, sampleRate: AC ? AC.sampleRate : 0 }),
+};
 window.__game = {
   ready: true,
   errors: ERRORS,
-  info: () => ({ started, over, mode, score, hull, wave, kills, shotsFired, missilesFired, enemies: enemies.length, boats: boats.filter(b => b.alive).length,
+  info: () => ({ started, over, mode, score, hull, wave, kills, bonusKills, bonusAlive: bonusTargets.filter(b => b.alive).length,
+    islands: ISLANDS.length, shotsFired, missilesFired, enemies: enemies.length, boats: boats.filter(b => b.alive).length,
     trucks: trucks.filter(x => x.alive).length, sams: sams.filter(x => x.alive).length,
     look: lookIdx, lookName: LOOKS[lookIdx].name, palmWater: palmOcean.mesh.visible, jetSource,
     phase: M.active ? PHASES[M.phase].id : null, phaseHits: M.hits, phaseTotal: M.total, phaseRemaining: M.active ? phaseRemaining() : 0,
     combo: M.combo, mult: M.mult, bestCombo: M.best, missionDone: M.done, missionTime: +(M.elapsed || 0).toFixed(1),
     burner: Math.round(burner), locked, hasTarget: !!curTarget, targetDist: curTarget ? Math.round(distTo(curTarget)) : -1,
+    audio: { state: AC ? AC.state : 'uninit', muted: audioMuted, musicPhase },
+    geometry: { headonCount, passWhooshCount, onTailSec: +onTailSec.toFixed(2), banditOnSixSec: +banditOnSixSec.toFixed(2),
+      aiStates: enemies.map(e => e.state) },
     pos: { x: +P.x.toFixed(1), y: +P.y.toFixed(1), z: +P.z.toFixed(1) }, yaw: +P.yaw.toFixed(2), pitch: +P.pitch.toFixed(2),
     speed: +P.speed.toFixed(1), kt: kt(), errors: ERRORS.length }),
   start: startMission,
@@ -1485,6 +1940,7 @@ window.__game = {
   setInput: (o) => Object.assign(simInput, o),
   setThrottle: (v) => { P.throttle = THREE.MathUtils.clamp(v, 0, 1); },
   god: (b) => { godMode = !!b; },
+  toggleMute,
   fireMissile: () => { wantMissile = true; },
   cycleTarget: () => { wantCycle = true; },
   skipLaunch: () => { wantSkip = true; },
@@ -1495,13 +1951,21 @@ window.__game = {
     Object.assign(P, { x: -40, y: 30, z: 60, yaw: 0.65, pitch: 0, speed: 130, throttle: 0.75 });
     setPhase(n);
   },
+  debugPosition: (x, y, z, yaw, pitch = 0, speed = 140) => {
+    Object.assign(P, { x, y, z, yaw, pitch, roll: 0, speed });
+    fwdVec(P.yaw, 0, _f);
+    camPos.set(P.x - _f.x * 22, P.y + 6.3, P.z - _f.z * 22);
+  },
+  debugForceLock: (tgt) => { if (tgt) { curTarget = tgt; lockT = 0.8; locked = true; } },
+  bonusList: () => bonusTargets,
   state: () => ({ t: gameT, P: { x: P.x, y: P.y, z: P.z, yaw: P.yaw, pitch: P.pitch, speed: P.speed },
     enemies: enemies.map(e => ({ x: e.x, y: e.y, z: e.z, kind: e.kind, hp: e.hp, alive: e.alive, state: e.state })),
-    targets: allTargets().map(tg => ({ x: tg.x, y: tg.y, z: tg.z, kind: tg.kind, hp: tg.hp, alive: tg.alive, obj: tg.obj || null })),
+    targets: allTargets().map(tg => ({ x: tg.x, y: tg.y, z: tg.z, kind: tg.kind, hp: tg.hp, alive: tg.alive, bonus: !!tg.bonus, obj: tg.obj || null })),
     carrier: { x: CARRIER.x, z: CARRIER.z, deckY: CARRIER.deckY },
     curTarget: curTarget ? { x: curTarget.x, y: curTarget.y, z: curTarget.z, kind: curTarget.kind } : null,
     locked, phase: M.active ? PHASES[M.phase].id : null }),
-  spawnAhead: () => { fwdVec(P.yaw, P.pitch, _f); const e = spawnEnemy('fighter', P.x + _f.x * 70, P.y, P.z + _f.z * 70); e.speed = 0; e.state = 'pursue'; return enemies.length; },
+  spawnAhead: () => { fwdVec(P.yaw, P.pitch, _f); const e = spawnEnemy('fighter', P.x + _f.x * 70, P.y, P.z + _f.z * 70); e.speed = 0; e.state = 'extend'; return enemies.length; },
+  spawnHeadon: (dist = 240) => { fwdVec(P.yaw, P.pitch, _f); const e = spawnEnemy('fighter', P.x + _f.x * dist, P.y + 4, P.z + _f.z * dist, 'intercept'); e.state = 'headon'; e.stateT = 6; return e; },
 };
 </script>
 </body>

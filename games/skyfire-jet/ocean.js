@@ -264,7 +264,7 @@ export function createSkySystem(scene, preset = SKY_PRESETS.tropical) {
 // 4. PHOTOREALISTIC GERSTNER OCEAN MESH + LIVE V-WAKE FOAM SHADER
 // ================================================================
 const WAKE_MAX = 44;
-const ISLAND_MAX = 6;
+const ISLAND_MAX = 12;
 
 const OCEAN_VERT = /* glsl */ `
 uniform float uTime;

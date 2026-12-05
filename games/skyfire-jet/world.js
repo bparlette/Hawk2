@@ -16,12 +16,20 @@ function mulberry32(a) {
 // 1. ISLAND DEFINITIONS (shared with ocean shader for shallow turquoise & surf foam!)
 // ================================================================
 export const ISLANDS = [
+  // Original 6 islands (carrier, strike big-island, and ship lanes preserved unchanged)
   { x: -420, z: -360, beachR: 52, peakH: 34, seed: 101, lighthouse: true },
   { x:  520, z: -480, beachR: 62, peakH: 44, seed: 202 },
   { x:  560, z:  300, beachR: 48, peakH: 26, seed: 303 },
   { x: -540, z:  420, beachR: 56, peakH: 38, seed: 404 },
   { x:   60, z: -780, beachR: 130, peakH: 52, seed: 505, big: true },
   { x:  -80, z:  760, beachR: 66, peakH: 42, seed: 606 },
+  // Iteration 2: 6 additional large islands / coastal ridges around the 2,400 m bay
+  { x: -740, z: -120, beachR: 115, peakH: 38, seed: 707, role: 'airfield' },
+  { x:  760, z: -120, beachR: 108, peakH: 46, seed: 808, role: 'refinery' },
+  { x: -560, z: -860, beachR:  98, peakH: 58, seed: 909, role: 'fortress' },
+  { x:  640, z: -820, beachR: 105, peakH: 54, seed: 1010, role: 'radar_ridge' },
+  { x:  680, z:  660, beachR:  92, peakH: 36, seed: 1111, role: 'supply_cay' },
+  { x: -680, z:  720, beachR:  96, peakH: 40, seed: 1212, role: 'outpost' },
 ];
 
 // ================================================================

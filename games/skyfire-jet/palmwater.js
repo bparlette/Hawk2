@@ -323,7 +323,7 @@ class PalmOceanPainter {
 // Island shallows/surf and the wake are shader glue (see header).
 // ================================================================
 const WAKE_MAX = 44;
-const ISLAND_MAX = 6;
+const ISLAND_MAX = 12;
 
 const PALM_VERT = /* glsl */ `
 varying vec3 vWorldPos;

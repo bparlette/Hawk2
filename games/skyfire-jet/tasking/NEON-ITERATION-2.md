@@ -65,3 +65,47 @@ Append a `## DONE — <date>` section at the bottom of THIS file, in the same fi
 ---
 
 <!-- Neon: append your DONE entry below this line. -->
+
+## DONE — 2026-12-05
+
+### Files Changed (4 game files + 5 play-evidence captures)
+- `games/skyfire-jet/index.html` — Full procedural WebAudio score + SFX suite + iOS house audio rules + mute button (`#mutebtn`), bigger distance-adaptive tracers & missiles with persistent smoke trail, reworked 5-state dogfight AI (`headon`/`extend`/`evade`/`pursue`/`break`) with Doppler pass whoosh & shake-off, 18 bonus destructible ground targets with debris + secondary explosions + floating `+SCORE` popups, and telemetry in `window.__game.info()` / `window.__dbg.audio()`.
+- `games/skyfire-jet/world.js` — Added 6 substantial new islands/coastal ridges around the 2,400 m bay (6 → **12 islands total**, >2.3× land area) while keeping the original 6 islands, carrier, big-island ring road, and ship lanes untouched.
+- `games/skyfire-jet/ocean.js` & `games/skyfire-jet/palmwater.js` — Bumped `ISLAND_MAX` from `6` to `12` so all 12 islands render shallow turquoise rings & surf foam in all 4 looks.
+- Play-evidence captures (`390×844` mobile):
+  - `games/skyfire-jet/tasking/verify-neon/01-headon-pass-390x844.png` — Bandit incoming head-on at 85 m in windscreen with `LOCK` + `🔊 AUDIO` pill
+  - `games/skyfire-jet/tasking/verify-neon/02-on-bandit-tail-390x844.png` — Player converting onto bandit's tail in `extend` state
+  - `games/skyfire-jet/tasking/verify-neon/03-missile-trail-390x844.png` — Missile away with thick white smoke trail & target lock
+  - `games/skyfire-jet/tasking/verify-neon/04-tracers-palm-dusk-390x844.png` — Readable cyan-white player tracers + orange enemy tracer bolt against **Look 4 (PALM CITY dusk)**
+  - `games/skyfire-jet/tasking/verify-neon/05-bonus-target-boom-390x844.png` — Fuel Depot on West Airfield Atoll exploding with fireball, debris, `+700 FUEL DEPOT!` popup, and AA gun flak firing back (`TARGET 6 HIT 0` confirms bonus-only scoring)
+
+### 1. Sound & Music Design (100% WebAudio Synthesis, Zero External Files)
+- **Procedural Phase-Driven Score:** 4 dedicated `GainNode` beds (`calm`, `tense`, `driving`, `resolve`) crossfaded via `setTargetAtTime(..., 0.55)` so phase transitions never hard-cut:
+  - `calm` (Free Flight / Launch): ambient detuned sine-fifth pad + 104 BPM triangle pulse bass
+  - `driving` (Intercept / Ace): 138 BPM sawtooth bassline + square-wave lead melody + synth kick/snare
+  - `tense` (Strike / Ships): 124 BPM low pulsing sawtooth ostinato + tension square arpeggio + sub-kick
+  - `resolve` (Recovery / Results): warm major-key triangle shimmer arpeggio + sine bass
+- **SFX Suite:** `sfxGun` (bandpass burst + 165→52 Hz thump), `sfxMissile` (rising ignition whoosh + rumble), `sfxLockTick(pct)` (progressive 720→1260 Hz chirps while locking) + `sfxLock` (1175→1660 Hz double-beep), `sfxBoom(big)` (scaled to target size up to `2.2` secondary blast), `sfxFlak`, `sfxCatapult`, `sfxTrap`, `sfxPassWhoosh(intensity)` (1900→240 Hz Doppler bandpass sweep on head-on blow-by), and `sfxRadioBlip` wired into `radio()`.
+- **House Audio Rules:** Sets `navigator.audioSession.type = 'playback'` where supported, resumes `AudioContext` on every `pointerdown` / `touchend` / `keydown` / `visibilitychange`, compact `🔊/🔇` mute button inside `#lookbtns` (z-index 1260), and exposes `window.__dbg.audio()` + `window.__game.info().audio`. Verified in headless Chrome: `AudioContext.state: "running"` (48 kHz), transitions `calm` → `driving` → `tense` → `resolve`, mute toggle verified (`muted: true/false`).
+
+### 2. Before / After Weapon Readability
+- **Bullets / Tracers:**
+  - *Before:* `BoxGeometry(0.16, 0.16, 2.8)`, single flat mesh, fixed scale.
+  - *After:* `BoxGeometry(0.52, 0.52, 7.2)` (**3.25× wider, 2.57× longer**) + `SphereGeometry(0.72)` additive nose glow head + distance-adaptive scaling (`1.0×` → `2.35×` at 450 m). High-contrast cyan-white (`#e8ffff`/`#4ef6ff`) player tracers, hot orange-red (`#ff4526`) enemy tracers, amber (`#ffe066`) flak — verified readable at range in Look 4 Palm City dusk.
+- **Missiles:**
+  - *Before:* `CylinderGeometry(0.16, 0.22, 3.4)`, `0.34` glow sphere, `smoke` size `1.9` / `0.8 s` life.
+  - *After:* `CylinderGeometry(0.44, 0.56, 7.4)` (**2.6× thicker, 2.2× longer**) + red nose cone + cruciform tail fins + flickering `4.4 m` exhaust flame cone + `1.25 m` additive halo + ignition burst + persistent `smoke` trail (`size: 4.6`, `opacity: 0.78`, `life: 2.4 s`, `0.012 s` emit interval) + distance-adaptive scale (`1.0×` → `2.25×`).
+
+### 3. Before / After Dogfight Geometry
+- *Before:* 3-state AI (`close → pursue [6–10 s] → break [2–3.2 s] → pursue`) spawned 360° around player and settled into permanent tail-chasing.
+- *After:* 5-state AI (`headon → extend [5.5–8 s] → evade [4.5–7 s] → capped pursue [max 1 bandit, max 4.5 s] → break → headon`), forward 110° windscreen spawn arc, Doppler `sfxPassWhoosh` on `<58 m` blow-by, and readable shake-off (`|P.roll| > 0.55` or `P.speed > 195` fills `shakeT > 1.1` to break pursuit).
+- *Probe measurement (390×844 headless Chrome):* `headonCount: 12`, `passWhooshCount: 5`, `onTailSec > 0`, `banditOnSixSec: 0` during intercept probe, player speed/controls unchanged (`cruise ~150 / boost ~240 u/s`, `errors: 0`).
+
+### 4. New Land & Bonus Destructibles
+- **6 New Islands (`world.js`):** West Airfield Atoll `(-740, -120, r=115)`, East Refinery Island `(760, -120, r=108)`, NW Fortress Ridge `(-560, -860, r=98)`, NE Cliff Peninsula `(640, -820, r=105)`, SE Supply Cay `(680, 660, r=92)`, SW Outpost Isle `(-680, 720, r=96)`.
+- **18 Bonus Destructibles (`bonusTargets` in `index.html`):** 4 Fuel Depots (delayed `2.2×` secondary detonation), 3 spinning Radar Sites, 5 AA Batteries (track & shoot flak back within 420 m), 2 Hangars, 2 Parked Jets, 2 Ammo Dumps (secondary detonation). Wired into `allTargets()`, radar blips, lock-on, combo/score, and floating score popups; strictly `bonus: true, obj: null` so the 14 required mission targets and phase flow stay unchanged.
+
+### Verification Notes
+- Verified locally via Node HTTP server + headless Chrome (`390×844` mobile, `--use-gl=angle --use-angle=swiftshader --enable-unsafe-swiftshader`): `0` console/page errors, all 5 screenshots visually inspected.
+- Real-phone FPS remains Cherie's on-device check (not claimed from headless SwiftShader).
+
