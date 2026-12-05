@@ -52,6 +52,7 @@
   <p>Carry your prize <i>gently</i> to the glowing chute, top-left.
      Thrashing shakes a weak grip loose. Every prize you bank makes the claw stronger.</p>
   <p>The <b style="color:#ffd94d">golden duck</b> is buried in the pile. It's heavy. Dig it out.</p>
+  <p><b>Dave's crew</b> is in the pile as plush — all 8 of them. Fish them out.</p>
   <button class="bigbtn" id="startBtn">INSERT TOKEN</button>
 </div>
 
@@ -62,6 +63,7 @@
   <button class="bigbtn" id="againBtn">PLAY AGAIN</button>
 </div>
 
+<script src="./crew-heads.js"></script>
 <script type="module">
 import { TouchController } from './gptouch.js';
 
@@ -175,14 +177,91 @@ function readInput(){
 // ---------- prizes & physics ----------
 const RND = (a, b) => a + Math.random() * (b - a);
 const PLUSH_COLORS = ['#ef6aa5','#f59e0b','#38bdf8','#a3e635','#c084fc','#fb7185','#34d399','#facc15','#f97316'];
+
+// ---------- Dave's crew plush (real photo heads sewn onto stuffed bodies) ----------
+// Heads come from crew-heads.js (window.COMM_HEADS, the Game Night at Dave's crops).
+// fx/fy = where the face sits in the square crop, so the circle clip frames the face.
+const CREW = [
+  { key: 'dave',  name: 'DAVE',  color: '#2563eb', value: 300, fx: 0.50, fy: 0.40 },
+  { key: 'sudz',  name: 'SUDZ',  color: '#f59e0b', value: 250, fx: 0.55, fy: 0.38 },
+  { key: 'steve', name: 'STEVE', color: '#10b981', value: 275, fx: 0.52, fy: 0.40 },
+  { key: 'chris', name: 'CHRIS', color: '#ef4444', value: 225, fx: 0.62, fy: 0.38 },
+  { key: 'brent', name: 'BRENT', color: '#8b5cf6', value: 350, fx: 0.50, fy: 0.41 },
+  { key: 'scott', name: 'SCOTT', color: '#ec4899', value: 200, fx: 0.48, fy: 0.40 },
+  { key: 'brian', name: 'BRIAN', color: '#14b8a6', value: 325, fx: 0.52, fy: 0.42 },
+  { key: 'brad',  name: 'BRAD',  color: '#f97316', value: 400, fx: 0.57, fy: 0.40 },
+];
+const CREW_SPRITES = {};   // key -> offscreen canvas, built once the head photo loads
+function shadeHex(hex, f){ // f<1 darken, f>1 lighten toward white
+  const n = parseInt(hex.slice(1), 16);
+  let r = (n >> 16) & 255, g = (n >> 8) & 255, b = n & 255;
+  if (f < 1) { r *= f; g *= f; b *= f; }
+  else { r += (255 - r) * (f - 1); g += (255 - g) * (f - 1); b += (255 - b) * (f - 1); }
+  return 'rgb(' + (r | 0) + ',' + (g | 0) + ',' + (b | 0) + ')';
+}
+function renderCrewSprite(c, img){
+  // sprite space 240x280, rendered at 2x for phone DPR: chibi body, photo head sewn on top
+  const SS = 2, cv2 = document.createElement('canvas');
+  cv2.width = 240 * SS; cv2.height = 280 * SS;
+  const g = cv2.getContext('2d'); g.scale(SS, SS);
+  const base = c.color, dark = shadeHex(base, 0.72), lite = shadeHex(base, 1.35);
+  const ell = (x, y, rx, ry, fill) => { g.fillStyle = fill; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); g.fill(); };
+  // stubby feet + arms (darker fabric)
+  ell(85, 255, 27, 17, dark); ell(155, 255, 27, 17, dark);
+  ell(42, 191, 24, 33, dark); ell(198, 191, 24, 33, dark);
+  // rounded belly body + soft fabric shading
+  ell(120, 200, 78, 72, base);
+  const hg = g.createRadialGradient(92, 158, 8, 120, 200, 95);
+  hg.addColorStop(0, 'rgba(255,255,255,.20)'); hg.addColorStop(0.55, 'rgba(255,255,255,0)'); hg.addColorStop(1, 'rgba(0,0,0,.13)');
+  ell(120, 200, 78, 72, hg);
+  // belly patch + stitching
+  ell(120, 212, 46, 44, lite);
+  g.strokeStyle = 'rgba(255,255,255,.75)'; g.lineWidth = 2; g.setLineDash([6, 5]);
+  g.beginPath(); g.ellipse(120, 212, 46, 44, 0, 0, Math.PI * 2); g.stroke();
+  g.setLineDash([]);
+  // fabric ring the head is sewn into
+  ell(120, 92, 75, 75, dark);
+  // the photo head itself — circle-clipped, face framed, photo pixels untouched
+  g.save();
+  g.beginPath(); g.arc(120, 92, 66, 0, Math.PI * 2); g.clip();
+  const Z = 210;
+  g.drawImage(img, 120 - c.fx * Z, 92 - c.fy * Z, Z, Z);
+  g.restore();
+  // stitch ring just inside the head edge
+  g.strokeStyle = 'rgba(255,248,225,.9)'; g.lineWidth = 2; g.setLineDash([6, 5]);
+  g.beginPath(); g.arc(120, 92, 62, 0, Math.PI * 2); g.stroke();
+  g.setLineDash([]);
+  // sewn tag with the friend's initial
+  g.save(); g.translate(182, 243); g.rotate(-0.24);
+  g.fillStyle = '#fff6dc'; g.strokeStyle = '#b4a06e'; g.lineWidth = 1.6;
+  g.beginPath();
+  if (g.roundRect) g.roundRect(-22, -15, 44, 30, 6); else g.rect(-22, -15, 44, 30);
+  g.fill(); g.stroke();
+  g.fillStyle = '#785a28'; g.font = '900 19px ui-rounded, system-ui'; g.textAlign = 'center'; g.textBaseline = 'middle';
+  g.fillText(c.name[0], 0, 1);
+  g.restore();
+  return cv2;
+}
+function buildCrewSprites(){
+  if (typeof COMM_HEADS === 'undefined') return;
+  for (const c of CREW){
+    const img = new Image();
+    img.onload = () => { CREW_SPRITES[c.key] = renderCrewSprite(c, img); };
+    img.src = COMM_HEADS[c.key];
+    if (img.complete && img.naturalWidth) CREW_SPRITES[c.key] = renderCrewSprite(c, img);
+  }
+}
+
 let prizes = [];
-function makePrize(type, x, y){
+function makePrize(type, x, y, crewDef){
   let r, value, weight, color;
   if (type === 'duck')        { r = 24; value = 500; weight = 11;  color = '#ffd94d'; }
+  else if (type === 'crew')   { r = RND(30, 33); value = crewDef.value; weight = 8; color = crewDef.color; }
   else if (type === 'big')    { r = RND(33, 36); value = 150; weight = 9; color = PLUSH_COLORS[(Math.random() * PLUSH_COLORS.length) | 0]; }
   else if (type === 'capsule'){ r = RND(14, 17); value = 30;  weight = 2.5; color = PLUSH_COLORS[(Math.random() * PLUSH_COLORS.length) | 0]; }
   else                        { r = RND(19, 30); value = 50 + Math.round(r); weight = 3.2 + r / 5.5; color = PLUSH_COLORS[(Math.random() * PLUSH_COLORS.length) | 0]; }
   return { type, x, y, vx: 0, vy: 0, r, value, weight, color,
+           crew: crewDef ? crewDef.key : null, pname: crewDef ? crewDef.name + ' PLUSH' : null,
            mass: r * r / 100, held: false, gone: false, seed: Math.random() * 10, clinkCd: 0 };
 }
 function buildPile(){
@@ -198,6 +277,9 @@ function buildPile(){
     prizes.push(makePrize('capsule', PIT.x + RND(30, PIT.w - 30), PIT.y + RND(40, PIT.h * 0.4)));
   for (let i = 0; i < 3; i++)
     prizes.push(makePrize('big', PIT.x + RND(50, PIT.w - 50), PIT.y + RND(60, PIT.h * 0.4)));
+  // Dave's crew plush, mixed through the pile
+  for (const c of CREW)
+    prizes.push(makePrize('crew', PIT.x + RND(45, PIT.w - 45), PIT.y + RND(60, PIT.h * 0.5), c));
 }
 function physStep(dt){
   const G = 900;
@@ -325,9 +407,10 @@ function releasePrize(scored){
   if (scored){
     p.gone = true;
     G.score += p.value; G.won++;
-    if (!G.best || p.value > G.best.value) G.best = { name: PRIZE_NAME[p.type], value: p.value };
-    if (G.power < 5) { G.power++; toast('GOT IT! +' + p.value + ' · CLAW POWER UP 💪', 1700); }
-    else toast('GOT IT! +' + p.value, 1500);
+    if (!G.best || p.value > G.best.value) G.best = { name: p.pname || PRIZE_NAME[p.type], value: p.value };
+    const label = p.pname ? p.pname + ' +' + p.value : '+' + p.value;
+    if (G.power < 5) { G.power++; toast('GOT IT! ' + label + ' · CLAW POWER UP 💪', 1700); }
+    else toast('GOT IT! ' + label, 1500);
     sndJingle(); if (p.type === 'duck') sndDuck();
   } else {
     p.vx = claw.vx * 0.35; p.vy = claw.vy * 0.35 + 30;
@@ -488,6 +571,11 @@ function drawPrize(p, t){
     ctx.beginPath(); ctx.arc(0, 0, p.r, -Math.PI * 0.5, Math.PI * 0.5); ctx.fill();
     ctx.strokeStyle = 'rgba(255,255,255,.65)'; ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(0, 0, p.r - 1, 0, Math.PI * 2); ctx.stroke();
+  } else if (p.type === 'crew' && CREW_SPRITES[p.crew]){
+    // pre-rendered plush sprite: photo head sewn on a stuffed body
+    const spr = CREW_SPRITES[p.crew];
+    const w = p.r * 2.7, h = w * (spr.height / spr.width);
+    ctx.drawImage(spr, -w / 2, -h * 0.54, w, h);
   } else {
     ctx.fillStyle = p.color;
     ctx.beginPath(); ctx.arc(0, 0, p.r, 0, Math.PI * 2); ctx.fill();
@@ -615,6 +703,7 @@ function frame(now){
 }
 
 // ---------- boot ----------
+buildCrewSprites();
 resize();
 reset();
 G.mode = 'title';
@@ -624,7 +713,7 @@ requestAnimationFrame(frame);
 window.__dbg = {
   G, claw,
   state: () => claw.state, mode: () => G.mode,
-  prizes: () => prizes.filter(p => !p.gone).map(p => ({ x: p.x, y: p.y, r: p.r, type: p.type, held: p.held })),
+  prizes: () => prizes.filter(p => !p.gone).map(p => ({ x: p.x, y: p.y, r: p.r, type: p.type, name: p.pname || null, held: p.held })),
   chute: () => ({ ...CHUTE }),
   start: () => { document.getElementById('titleCard').style.display = 'none'; G.mode = 'play'; },
 };
