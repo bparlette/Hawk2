@@ -16,12 +16,12 @@ function mulberry32(a) {
 // 1. ISLAND DEFINITIONS (shared with ocean shader for shallow turquoise & surf foam!)
 // ================================================================
 export const ISLANDS = [
-  { x: -135, z: -115, beachR: 52, peakH: 34, seed: 101, lighthouse: true },
-  { x:  155, z: -165, beachR: 62, peakH: 44, seed: 202 },
-  { x:  180, z:   85, beachR: 48, peakH: 26, seed: 303 },
-  { x: -165, z:  120, beachR: 56, peakH: 38, seed: 404 },
-  { x:    8, z: -310, beachR: 78, peakH: 58, seed: 505 },
-  { x:  -20, z:  285, beachR: 66, peakH: 42, seed: 606 },
+  { x: -420, z: -360, beachR: 52, peakH: 34, seed: 101, lighthouse: true },
+  { x:  520, z: -480, beachR: 62, peakH: 44, seed: 202 },
+  { x:  560, z:  300, beachR: 48, peakH: 26, seed: 303 },
+  { x: -540, z:  420, beachR: 56, peakH: 38, seed: 404 },
+  { x:   60, z: -780, beachR: 130, peakH: 52, seed: 505, big: true },
+  { x:  -80, z:  760, beachR: 66, peakH: 42, seed: 606 },
 ];
 
 // ================================================================
@@ -101,6 +101,8 @@ function buildIslandMesh(isl) {
   });
   const mesh = new THREE.Mesh(geo, mat);
   mesh.position.set(isl.x, 0, isl.z);
+  mesh.name = 'island';
+  mesh.userData.isl = isl;
   return { mesh, palmSpots };
 }
 
