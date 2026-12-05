@@ -453,7 +453,7 @@ let gun = null;               // current gun object
 let score = 0, runWave = 0, nextWave = 1;
 let best = { score: +(localStorage.getItem('dmg_best_score') || 0), wave: +(localStorage.getItem('dmg_best_wave') || 0) };
 
-const player = { x: 0, y: 0, r: 15, hp: 100, maxHp: 100, speed: 252, aim: 0, fireT: 0, ifr: 0, dashT: 0, dashCd: 0, recoil: 0, flashT: 0 };
+const player = { x: 0, y: 0, r: 15, hp: 100, maxHp: 100, speed: 252, aim: 0, fireT: 0, ifr: 0, dashT: 0, dashCd: 0, recoil: 0, flashT: 0, walkPhase: 0, moving: false };
 let enemies = [], projs = [], parts = [], floats = [], spawnList = [], spawnT = 0, shakeT = 0, shakeMag = 0, waveActive = false;
 
 const ETYPES = {
@@ -514,15 +514,15 @@ const TC = isTouchDevice() ? new TouchController({
 
 // ============================================================ combat
 function muzzlePos() {
+  // barrel tip in the rotated frame: hand anchor + the gun's length past the grip
   const L = gunDisplayLen();
-  return {
-    x: player.x + Math.cos(player.aim) * (12 + L * 0.68),
-    y: player.y + Math.sin(player.aim) * (12 + L * 0.68) + 3,
-  };
+  const lx = HAND.x + (1 - GRIP_FRAC) * L, ly = HAND.y - 2;
+  const c = Math.cos(player.aim), s = Math.sin(player.aim);
+  return { x: player.x + c * lx - s * ly, y: player.y + s * lx + c * ly };
 }
 function gunDisplayLen() {
-  if (!gun) return 76;
-  return clamp(50 + gun.sprite.width * 0.11, 60, 96);
+  if (!gun) return 68;
+  return clamp(46 + gun.sprite.width * 0.09, 54, 84);
 }
 function shoot() {
   const s = gun.stats, m = muzzlePos();
@@ -588,6 +588,8 @@ function update(dt) {
   const spd = player.speed * (player.dashT > 0 ? 2.7 : 1);
   player.x = clamp(player.x + mx * spd * dt, AREA.x0 + player.r, AREA.x1 - player.r);
   player.y = clamp(player.y + my * spd * dt, AREA.y0 + player.r, AREA.y1 - player.r);
+  // walk cycle advances with ground covered (~8.5px per step) so feet match speed
+  if (ml > 0.1) { player.walkPhase += spd * dt / 8.5; player.moving = true; } else player.moving = false;
 
   // aim: nearest enemy (auto-aim), else movement direction
   let tgt = null, bd = 1e9;
@@ -669,16 +671,102 @@ function update(dt) {
   updateHud();
 }
 
+// ============================================================ the pixel character
+// Plan-view (top-down) pixel hero authored on a 30x26 cell grid, facing +x,
+// rendered to offscreen canvases at load. TWO layers per pose — body and
+// hands — so the gun is sandwiched between them: grip seated in a drawn hand,
+// forearm over the handle. THE STANDARD: true top-down, dimensional shading
+// (dark back -> lit front), real walk cycle (feet trade places, phase locked
+// to ground speed in update()).
+const CELL = 3.0;                                  // display px per cell
+const CHAR_W = 30 * CELL, CHAR_H = 26 * CELL;      // 90 x 78 display px
+const HAND = { x: 32, y: 7 };                      // grip point, rotated-frame px from player centre (cell 25.6,15.4)
+const GRIP_FRAC = 0.34;                            // where the grip sits along a gun sprite (butt=0, muzzle=1)
+const PAL = { K: '#20242e', J: '#e0483e', j: '#a92e25', L: '#ff8a66', S: '#f0bd84', s: '#cf9257', C: '#274b8f', c: '#3f6fd1', H: '#4a3220', P: '#39496e', p: '#2a3757', B: '#26221f', E: '#141824', W: '#ffd23e' };
+function charGrid(paint) {
+  const g = Array.from({ length: 26 }, () => Array(30).fill(null));
+  const rect = (x0, y0, x1, y1, ch) => { for (let y = Math.floor(y0); y < Math.ceil(y1); y++) for (let x = Math.floor(x0); x < Math.ceil(x1); x++) if (y >= 0 && y < 26 && x >= 0 && x < 30) g[y][x] = ch; };
+  const ell = (cx, cy, rx, ry, ch) => { for (let y = 0; y < 26; y++) for (let x = 0; x < 30; x++) { const dx = (x + 0.5 - cx) / rx, dy = (y + 0.5 - cy) / ry; if (dx * dx + dy * dy <= 1) g[y][x] = ch; } };
+  paint(rect, ell);
+  const cv = document.createElement('canvas'); cv.width = 30; cv.height = 26;
+  const c2 = cv.getContext('2d');
+  for (let y = 0; y < 26; y++) for (let x = 0; x < 30; x++) { const ch = g[y][x]; if (ch) { c2.fillStyle = PAL[ch]; c2.fillRect(x, y, 1, 1); } }
+  return cv;
+}
+const FOOT = [{ l: 4.6, r: 1.0 }, { l: 2.8, r: 2.8 }, { l: 1.0, r: 4.6 }]; // walk frames: feet trade places
+function paintBody(f) {
+  return charGrid((rect, ell) => {
+    const fo = FOOT[f];
+    // legs + boots trailing behind (-x)
+    rect(fo.l + 3.2, 6.1, 11, 8.9, 'P'); rect(fo.l + 3.2, 8.0, 11, 8.9, 'p');
+    rect(fo.r + 3.2, 16.1, 11, 18.9, 'P'); rect(fo.r + 3.2, 18.0, 11, 18.9, 'p');
+    ell(fo.l + 2.2, 7.5, 2.9, 2.1, 'K'); ell(fo.l + 2.2, 7.5, 2.3, 1.5, 'B');
+    ell(fo.r + 2.2, 17.5, 2.9, 2.1, 'K'); ell(fo.r + 2.2, 17.5, 2.3, 1.5, 'B');
+    // backpack: the back mass in plan view
+    ell(8.2, 12.5, 4.3, 6.3, 'K'); ell(8.2, 12.5, 3.6, 5.6, 'C'); ell(7.6, 12.5, 2.2, 4.2, 'c');
+    rect(5.2, 12.0, 11.2, 13.0, 'W');
+    // torso, dimensionally shaded back -> front
+    ell(13.8, 12.5, 7.5, 8.1, 'K');
+    ell(13.8, 12.5, 6.8, 7.4, 'j');
+    ell(14.6, 12.5, 5.6, 6.9, 'J');
+    ell(16.8, 12.5, 2.6, 5.2, 'L');
+    // shoulders + upper arms
+    ell(17.6, 6.0, 3.0, 2.6, 'K'); ell(17.6, 6.0, 2.3, 1.9, 'J');
+    ell(17.6, 19.0, 3.0, 2.6, 'K'); ell(17.6, 19.0, 2.3, 1.9, 'j');
+    ell(19.6, 17.6, 2.7, 1.8, 'J');   // front upper arm reaching toward the grip
+    ell(19.2, 7.6, 2.5, 1.7, 'J');    // back upper arm
+    // head: cap behind, face front, brim forward
+    ell(21.6, 12.5, 5.1, 5.0, 'K');
+    ell(21.6, 12.5, 4.5, 4.4, 'S');
+    ell(20.0, 12.5, 4.4, 4.4, 'C');
+    ell(19.0, 12.5, 2.4, 3.2, 'c');
+    ell(23.8, 12.5, 2.5, 3.5, 'S');
+    rect(19.2, 7.7, 24.2, 9.1, 'H');  // hair bands at the sides of the head
+    rect(19.2, 15.9, 24.2, 17.3, 'H');
+    rect(25.2, 10.3, 27.8, 14.7, 'K'); rect(25.4, 10.7, 27.8, 14.3, 'C'); // cap brim
+    rect(24.3, 10.8, 25.1, 11.6, 'E'); rect(24.3, 13.4, 25.1, 14.2, 'E'); // eyes at the face rim
+  });
+}
+function paintHands() {
+  return charGrid((rect, ell) => {
+    ell(23.2, 18.1, 1.8, 1.5, 's'); ell(23.2, 17.8, 1.6, 1.2, 'S'); // support hand under the front of the gun
+    ell(21.0, 16.7, 2.4, 1.6, 'j'); ell(22.9, 16.1, 2.2, 1.5, 'J'); // front forearm (sleeve)
+    rect(23.9, 14.9, 25.1, 17.0, 'j');                               // cuff at the wrist
+    ell(25.6, 15.4, 2.1, 1.9, 'S');                                  // grip hand over the handle
+    ell(25.9, 16.9, 1.9, 1.1, 's');                                  // fingers curling under the grip
+    ell(24.6, 14.0, 0.9, 0.9, 'S');                                  // thumb
+  });
+}
+const CHAR_BODY = [paintBody(0), paintBody(1), paintBody(2)];
+const CHAR_HANDS = paintHands();
+const WALK_SEQ = [0, 1, 2, 1];
+
 // ============================================================ render
-function drawGunSprite(x, y, angle, scaleMul = 1) {
-  if (!gun) return;
-  const spr = gun.sprite, L = gunDisplayLen() * scaleMul, Hh = L * spr.height / spr.width;
-  g2.save(); g2.translate(x, y); g2.rotate(angle);
-  g2.translate(-player.recoil * 4, 0);
-  g2.drawImage(spr, -L * 0.30, -Hh / 2 + 4, L, Hh);
-  if (player.flashT > 0) { // muzzle flash, tinted by the gun's hue
-    const mxp = L * 0.70, r = 13 + gun.stats.dmg * 0.35;
-    g2.save(); g2.translate(mxp, 4); g2.rotate(rand(0, 3));
+function drawPlayer() {
+  g2.fillStyle = 'rgba(0,0,0,0.4)';
+  g2.beginPath(); g2.ellipse(player.x, player.y + 18, 27, 7.5, 0, 0, 7); g2.fill();
+  const frame = player.moving ? CHAR_BODY[WALK_SEQ[Math.floor(player.walkPhase) % 4]] : CHAR_BODY[1];
+  const bob = player.moving ? -Math.abs(Math.sin(player.walkPhase * Math.PI)) * 1.6 : Math.sin(performance.now() * 0.0022) * 0.6;
+  const flick = player.ifr > 0 && (performance.now() / 70 | 0) % 2;
+  g2.save();
+  g2.translate(player.x, player.y);
+  g2.rotate(player.aim);
+  if (flick) g2.globalAlpha = 0.45;
+  g2.imageSmoothingEnabled = false;
+  g2.drawImage(frame, -CHAR_W / 2, -CHAR_H / 2 + bob, CHAR_W, CHAR_H);
+  if (gun) { // the gun, grip seated exactly in the hand
+    const spr = gun.sprite, L = gunDisplayLen(), Hh = L * spr.height / spr.width;
+    g2.save();
+    g2.translate(HAND.x - player.recoil * 4, HAND.y + bob);
+    g2.imageSmoothingEnabled = true;
+    g2.drawImage(spr, -GRIP_FRAC * L, -Hh * 0.55, L, Hh);
+    g2.restore();
+  }
+  g2.imageSmoothingEnabled = false;
+  g2.drawImage(CHAR_HANDS, -CHAR_W / 2, -CHAR_H / 2 + bob, CHAR_W, CHAR_H); // hands OVER the grip = held
+  if (gun && player.flashT > 0) { // muzzle flash at the barrel tip, tinted by the gun's hue
+    const fx = HAND.x + (1 - GRIP_FRAC) * gunDisplayLen(), fy = HAND.y - 2 + bob, r = 13 + gun.stats.dmg * 0.35;
+    g2.save(); g2.translate(fx, fy); g2.rotate(rand(0, 3));
     g2.fillStyle = gun.stats.color;
     g2.beginPath();
     for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, rr = i % 2 ? r * 0.4 : r; g2.lineTo(Math.cos(a) * rr, Math.sin(a) * rr); }
@@ -687,6 +775,7 @@ function drawGunSprite(x, y, angle, scaleMul = 1) {
     g2.restore();
   }
   g2.restore();
+  g2.globalAlpha = 1; g2.imageSmoothingEnabled = true;
 }
 function render() {
   g2.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -741,18 +830,8 @@ function render() {
       g2.fillStyle = '#7dff6a'; g2.fillRect(e.x - e.r, e.y - e.r - 10, e.r * 2 * clamp(e.hp / e.maxHp, 0, 1), 4.5);
     }
   }
-  // gun first (butt tucks behind the body = held), then the player on top
-  drawGunSprite(player.x, player.y, player.aim);
-  // player
-  g2.fillStyle = 'rgba(0,0,0,0.4)';
-  g2.beginPath(); g2.ellipse(player.x, player.y + 13, 14, 5.5, 0, 0, 7); g2.fill();
-  const pg = g2.createRadialGradient(player.x - 5, player.y - 6, 3, player.x, player.y, 17);
-  pg.addColorStop(0, '#ffe9a8'); pg.addColorStop(0.35, '#ffc93e'); pg.addColorStop(1, '#d18a00');
-  g2.fillStyle = pg; g2.beginPath(); g2.arc(player.x, player.y, player.r, 0, 7); g2.fill();
-  g2.strokeStyle = 'rgba(0,0,0,0.4)'; g2.lineWidth = 2; g2.stroke();
-  g2.fillStyle = '#274b8f'; // cap, brim toward aim
-  g2.beginPath(); g2.arc(player.x, player.y, player.r * 0.62, player.aim + 2.2, player.aim - 2.2 + Math.PI * 2); g2.fill();
-  if (player.ifr > 0 && (performance.now() / 70 | 0) % 2) { g2.fillStyle = 'rgba(255,255,255,0.45)'; g2.beginPath(); g2.arc(player.x, player.y, player.r + 2, 0, 7); g2.fill(); }
+  // the pixel character, holding the drawn gun in its hand
+  drawPlayer();
   // particles
   for (const q of parts) {
     if (q.zap) {
@@ -815,11 +894,23 @@ function showCard(g) {
   showScreen('screen-card');
   const pv = $('gun-preview'), px = pv.getContext('2d');
   px.clearRect(0, 0, pv.width, pv.height);
-  const sc = Math.min((pv.width - 24) / g.sprite.width, (pv.height - 24) / g.sprite.height);
-  const dw = g.sprite.width * sc, dh = g.sprite.height * sc;
+  // fit the whole composition — character + gun in hand — inside the preview
+  const L = gunDisplayLen(), Hh = L * g.sprite.height / g.sprite.width;
+  const left = -CHAR_W / 2, right = HAND.x + (1 - GRIP_FRAC) * L;
+  const top = Math.min(-CHAR_H / 2, HAND.y - 0.55 * Hh), bottom = Math.max(CHAR_H / 2, HAND.y + 0.45 * Hh);
+  const k = Math.min((pv.width - 20) / (right - left), (pv.height - 16) / (bottom - top));
+  const dw = L * k, dh = Hh * k;
+  const cxp = pv.width / 2 - (left + right) / 2 * k, cyp = pv.height / 2 - (top + bottom) / 2 * k;
   px.fillStyle = 'rgba(0,0,0,0.35)';
-  px.beginPath(); px.ellipse(pv.width / 2, pv.height / 2 + dh / 2 - 2, dw * 0.42, 7, 0, 0, 7); px.fill();
-  px.drawImage(g.sprite, (pv.width - dw) / 2, (pv.height - dh) / 2, dw, dh);
+  px.beginPath(); px.ellipse(cxp, cyp + (CHAR_H / 2 + 4) * k, CHAR_W * k * 0.42, 6, 0, 0, 7); px.fill();
+  px.save(); px.translate(cxp, cyp);
+  px.imageSmoothingEnabled = false;
+  px.drawImage(CHAR_BODY[1], -CHAR_W * k / 2, -CHAR_H * k / 2, CHAR_W * k, CHAR_H * k);
+  px.imageSmoothingEnabled = true;
+  px.drawImage(g.sprite, HAND.x * k - GRIP_FRAC * dw, HAND.y * k - dh * 0.55, dw, dh);
+  px.imageSmoothingEnabled = false;
+  px.drawImage(CHAR_HANDS, -CHAR_W * k / 2, -CHAR_H * k / 2, CHAR_W * k, CHAR_H * k);
+  px.restore(); px.imageSmoothingEnabled = true;
   $('gun-name').textContent = g.name;
   $('gun-note').textContent = g.note || '';
   const chip = $('elchip');
@@ -916,6 +1007,7 @@ window.__dbg = {
   fight: () => $('btn-fight').click(),
   hurt: n => { player.hp -= n; },
   pos: () => ({ x: Math.round(player.x), y: Math.round(player.y) }),
+  get aim() { return Math.round(player.aim * 180 / Math.PI); },
 };
 
 // init
