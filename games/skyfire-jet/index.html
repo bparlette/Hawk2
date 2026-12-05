@@ -1,0 +1,682 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>SKYFIRE JET — Apex Wake</title>
+<style>
+  html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#06283d;touch-action:none;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    font-family:system-ui,-apple-system,'Segoe UI',sans-serif;color:#fff}
+  #gl{position:fixed;inset:0;width:100%;height:100%;display:block}
+  .hud{position:fixed;z-index:1200;pointer-events:none;text-shadow:0 1px 4px rgba(0,0,0,.55)}
+  #stats{top:10px;left:12px;font-weight:800;letter-spacing:.06em;max-width:44vw}
+  #stats .big{font-size:26px;line-height:1}
+  #stats .sub{font-size:11px;opacity:.92;margin-top:3px;line-height:1.5}
+  #lookname{display:block;font-size:12px;color:#ffd94d}
+  #hullwrap{margin-top:7px;width:150px;height:10px;border:1px solid rgba(255,255,255,.65);border-radius:5px;background:rgba(0,0,0,.35)}
+  #hullbar{height:100%;width:100%;border-radius:4px;background:#39e75f;transition:width .15s}
+  #lookbtns{top:10px;right:12px;display:flex;gap:6px;pointer-events:auto}
+  .lookbtn{border:2px solid rgba(255,255,255,.55);background:rgba(8,16,28,.55);color:#fff;border-radius:10px;
+    padding:7px 9px;font-size:11px;font-weight:800;letter-spacing:.04em;cursor:pointer;text-align:center;line-height:1.25}
+  .lookbtn.on{border-color:#ffd94d;background:rgba(60,40,0,.65);box-shadow:0 0 12px rgba(255,200,60,.5)}
+  .lookbtn small{display:block;font-size:9px;opacity:.85;font-weight:600}
+  #msg{top:34%;left:0;right:0;text-align:center;font-size:30px;font-weight:900;letter-spacing:.08em;opacity:0;transition:opacity .3s}
+  #warn{bottom:17%;left:0;right:0;text-align:center;font-size:15px;font-weight:800;color:#ffd94d;opacity:0;transition:opacity .3s}
+  #vignette{position:fixed;inset:0;z-index:1150;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(255,30,20,.55) 100%);opacity:0}
+  .screen{position:fixed;inset:0;z-index:1300;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    background:linear-gradient(180deg,rgba(4,20,36,.55),rgba(4,10,24,.78));text-align:center;padding:20px}
+  .screen h1{font-size:44px;margin:0 0 4px;letter-spacing:.1em;font-weight:900;
+    background:linear-gradient(180deg,#bdf3ff,#2fa8ff 60%,#0b5f9e);-webkit-background-clip:text;background-clip:text;color:transparent}
+  .screen p{margin:6px 0;font-size:14px;line-height:1.55;max-width:430px;opacity:.95}
+  .bigbtn{pointer-events:auto;margin-top:16px;border:0;border-radius:14px;padding:15px 42px;font-size:19px;font-weight:900;
+    letter-spacing:.08em;color:#06283d;background:linear-gradient(180deg,#ffe259,#ffa751);cursor:pointer;box-shadow:0 6px 24px rgba(255,160,60,.45)}
+  #gameover{display:none}
+  #gameover h1{background:linear-gradient(180deg,#ffb3ab,#ff5030 60%,#a11200);-webkit-background-clip:text;background-clip:text}
+  .keys{font-size:12px;opacity:.8}
+</style>
+</head>
+<body>
+<canvas id="gl"></canvas>
+<div id="vignette"></div>
+
+<div class="hud" id="stats">
+  <div class="big" id="score">0</div>
+  <div class="sub"><span id="wave">WAVE 1</span> · <span id="speed">0 kt</span> · <span id="lookname">APEX MIDDAY</span></div>
+  <div id="hullwrap"><div id="hullbar"></div></div>
+</div>
+<div class="hud" id="lookbtns">
+  <button class="lookbtn on" data-look="0">1 · APEX<small>MIDDAY</small></button>
+  <button class="lookbtn" data-look="1">2 · PALM<small>GOLD→NEON</small></button>
+  <button class="lookbtn" data-look="2">3 · STORM<small>IRON GREY</small></button>
+</div>
+<div class="hud" id="msg"></div>
+<div class="hud" id="warn">RETURN TO THE BAY</div>
+
+<div class="screen" id="startscreen">
+  <h1>SKYFIRE JET</h1>
+  <p>A jet over the <b>APEX WAKE</b> Gerstner ocean. Skim the swell for spray,
+     splash the bandits and their boats, and flip between three whole worlds with <b>1 / 2 / 3</b>.</p>
+  <p class="keys">FLY: WASD / arrows (stick on touch) · FIRE: SPACE or A button · BOOST: SHIFT or B button<br>
+     W/S = throttle · Looks: keys 1/2/3 or the buttons top-right</p>
+  <button class="bigbtn" id="startbtn">TAKE OFF</button>
+</div>
+<div class="screen" id="gameover">
+  <h1>SPLASHED</h1>
+  <p id="finalscore">Score 0</p>
+  <button class="bigbtn" id="restartbtn">FLY AGAIN</button>
+  <p class="keys">or press R</p>
+</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+} }
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { SKY_PRESETS, createSkySystem, createOcean, sampleWave } from './ocean.js';
+import { createWorld, ISLANDS } from './world.js';
+import { TouchController, isTouchDevice } from './gptouch.js';
+
+// ------------------------------------------------ error capture (probe)
+const ERRORS = [];
+window.addEventListener('error', e => ERRORS.push(String(e.message || e.error)));
+window.addEventListener('unhandledrejection', e => ERRORS.push('reject: ' + String(e.reason)));
+
+// ------------------------------------------------ query hooks
+const Q = new URLSearchParams(location.search);
+const DEMO = Q.get('demo') === '1';
+const ACTION = Q.get('action') === '1';
+let lookIdx = Math.min(2, Math.max(0, parseInt(Q.get('look') || '1', 10) - 1)) || 0;
+
+// ------------------------------------------------ renderer / scene
+const canvas = document.getElementById('gl');
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Q.get('cap') === '1' ? 0.5 : Math.min(window.devicePixelRatio, 2)); // cap=1: capture-only low-res knob for headless swiftshader
+renderer.setSize(innerWidth, innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(64, innerWidth / innerHeight, 0.12, 1500);
+scene.fog = new THREE.FogExp2(0xb3e3f8, 0.0011);
+
+// ------------------------------------------------ THE THREE LOOKS
+// Every look = one full preset object in ocean.js SKY_PRESETS shape + fog/bounce/accent.
+// Look 2 drifts gold -> neon by lerping between two preset objects.
+function mkPreset(o) {
+  return {
+    name: o.name, sunDir: new THREE.Vector3(...o.sunDir).normalize(),
+    sunColor: new THREE.Color(o.sunColor), sunIntensity: o.sunIntensity,
+    skyZenith: new THREE.Color(o.skyZenith), skyMid: new THREE.Color(o.skyMid),
+    skyHorizon: new THREE.Color(o.skyHorizon), sunGlow: new THREE.Color(o.sunGlow),
+    fogColor: new THREE.Color(o.fogColor), waterDeep: new THREE.Color(o.waterDeep),
+    waterShallow: new THREE.Color(o.waterShallow), waterSSS: new THREE.Color(o.waterSSS),
+    hemiSky: o.hemiSky, hemiGround: o.hemiGround, hemiInt: o.hemiInt, exposure: o.exposure,
+  };
+}
+const PALM_GOLD = mkPreset({ name: 'PALM GOLDEN', sunDir: [0.30, 0.17, -0.94], sunColor: 0xffb257, sunIntensity: 3.2,
+  skyZenith: 0x2b1a5e, skyMid: 0x9c4a72, skyHorizon: 0xffc06b, sunGlow: 0xff8f4d, fogColor: 0xe8a06a,
+  waterDeep: 0x0a1233, waterShallow: 0x0d5a68, waterSSS: 0x2fe8c8, hemiSky: 0xffc38a, hemiGround: 0x1c1440, hemiInt: 0.85, exposure: 1.16 });
+const PALM_NEON = mkPreset({ name: 'PALM NEON', sunDir: [0.30, 0.07, -0.95], sunColor: 0xff5fa8, sunIntensity: 2.9,
+  skyZenith: 0x12082e, skyMid: 0x5e1e6e, skyHorizon: 0xd84f9e, sunGlow: 0xff2e88, fogColor: 0x8a3d6e,
+  waterDeep: 0x070a26, waterShallow: 0x0a3f5e, waterSSS: 0x19f2ff, hemiSky: 0xb45fd0, hemiGround: 0x0a1030, hemiInt: 0.7, exposure: 1.12 });
+const STORM = mkPreset({ name: 'IRON STORM', sunDir: [0.15, 0.55, -0.82], sunColor: 0xc3d3e0, sunIntensity: 1.5,
+  skyZenith: 0x232e36, skyMid: 0x4b5c66, skyHorizon: 0x93a7b0, sunGlow: 0x7d939f, fogColor: 0x748b96,
+  waterDeep: 0x060d11, waterShallow: 0x27434b, waterSSS: 0x5fae9f, hemiSky: 0x9db4c0, hemiGround: 0x1a242a, hemiInt: 0.75, exposure: 0.98 });
+
+const LOOKS = [
+  { name: 'APEX MIDDAY', preset: SKY_PRESETS.noon, fogDensity: 0.0011, bounce: 0x38d8d8, bounceInt: 0.65, accent: 0x53d9ff, rain: false },
+  { name: 'PALM GOLDEN→NEON', preset: PALM_GOLD, presetB: PALM_NEON, fogDensity: 0.0014, bounce: 0xff7ad9, bounceInt: 0.5, accent: 0xffc94d, rain: false },
+  // Look 3 pick: IRON STORM — a cold slate-grey North-Sea storm. The other two looks are
+  // warm/saturated (blue photoreal noon, amber-magenta neon dusk); a desaturated grey
+  // squall with rain is the one family neither touches, so all three read as strangers.
+  { name: 'IRON STORM', preset: STORM, fogDensity: 0.0034, bounce: 0x5f7684, bounceInt: 0.3, accent: 0xbfe0ee, rain: true },
+];
+let curPreset = LOOKS[lookIdx].preset;
+
+// ------------------------------------------------ lights
+const sunLight = new THREE.DirectionalLight(curPreset.sunColor, curPreset.sunIntensity);
+sunLight.position.copy(curPreset.sunDir).multiplyScalar(180);
+scene.add(sunLight);
+const hemiLight = new THREE.HemisphereLight(curPreset.hemiSky, curPreset.hemiGround, curPreset.hemiInt);
+scene.add(hemiLight);
+const bounce = new THREE.DirectionalLight(LOOKS[lookIdx].bounce, LOOKS[lookIdx].bounceInt);
+bounce.position.set(-40, -25, 60);
+scene.add(bounce);
+
+// ------------------------------------------------ ocean + sky + islands (APEX WAKE, reused verbatim)
+const sky = createSkySystem(scene, curPreset);
+sky.updateEnv(renderer, curPreset);
+const ocean = createOcean(scene, curPreset, ISLANDS);
+const world = createWorld(scene);
+
+// ------------------------------------------------ look switching
+const _lc1 = new THREE.Color(), _lc2 = new THREE.Color();
+function lerpPreset(a, b, f, out) {
+  for (const k of ['sunColor','skyZenith','skyMid','skyHorizon','sunGlow','fogColor','waterDeep','waterShallow','waterSSS'])
+    out[k].copy(a[k]).lerp(b[k], f);
+  out.sunDir.copy(a.sunDir).lerp(b.sunDir, f).normalize();
+  out.sunIntensity = a.sunIntensity + (b.sunIntensity - a.sunIntensity) * f;
+  out.hemiInt = a.hemiInt + (b.hemiInt - a.hemiInt) * f;
+  out.exposure = a.exposure + (b.exposure - a.exposure) * f;
+  out.hemiSky = _lc1.setHex(a.hemiSky).lerp(_lc2.setHex(b.hemiSky), f).getHex();
+  out.hemiGround = _lc1.setHex(a.hemiGround).lerp(_lc2.setHex(b.hemiGround), f).getHex();
+  return out;
+}
+const palmLive = mkPreset({ name: 'PALM LIVE', sunDir: [0.3, 0.17, -0.94], sunColor: 0xffb257, sunIntensity: 3.2,
+  skyZenith: 0x2b1a5e, skyMid: 0x9c4a72, skyHorizon: 0xffc06b, sunGlow: 0xff8f4d, fogColor: 0xe8a06a,
+  waterDeep: 0x0a1233, waterShallow: 0x0d5a68, waterSSS: 0x2fe8c8, hemiSky: 0xffc38a, hemiGround: 0x1c1440, hemiInt: 0.85, exposure: 1.16 });
+
+function applyLook(i, tNow = 0) {
+  lookIdx = ((i % 3) + 3) % 3;
+  const L = LOOKS[lookIdx];
+  curPreset = L.presetB ? lerpPreset(L.preset, L.presetB, (Math.sin(tNow * 0.07) + 1) / 2, palmLive) : L.preset;
+  sunLight.color.copy(curPreset.sunColor);
+  sunLight.intensity = curPreset.sunIntensity;
+  sunLight.position.copy(curPreset.sunDir).multiplyScalar(180);
+  hemiLight.color.setHex(curPreset.hemiSky);
+  hemiLight.groundColor.setHex(curPreset.hemiGround);
+  hemiLight.intensity = curPreset.hemiInt;
+  renderer.toneMappingExposure = curPreset.exposure;
+  scene.fog.color.copy(curPreset.fogColor);
+  scene.fog.density = L.fogDensity;
+  bounce.color.setHex(L.bounce);
+  bounce.intensity = L.bounceInt;
+  rain.visible = !!L.rain;
+  sky.updateEnv(renderer, curPreset);
+  ocean.applyPreset(curPreset);
+  document.getElementById('lookname').textContent = L.name;
+  document.querySelectorAll('.lookbtn').forEach(b => b.classList.toggle('on', +b.dataset.look === lookIdx));
+  if (jetGlow) jetGlow.material.color.setHex(L.accent);
+}
+document.querySelectorAll('.lookbtn').forEach(b => b.addEventListener('click', () => applyLook(+b.dataset.look, perfT)));
+
+// ------------------------------------------------ rain (look 3)
+const RAIN_N = 1300;
+const rainGeo = new THREE.BufferGeometry();
+{
+  const p = new Float32Array(RAIN_N * 3);
+  for (let i = 0; i < RAIN_N; i++) { p[i*3] = (Math.random()-0.5)*130; p[i*3+1] = Math.random()*60; p[i*3+2] = (Math.random()-0.5)*130; }
+  rainGeo.setAttribute('position', new THREE.BufferAttribute(p, 3));
+}
+const rain = new THREE.Points(rainGeo, new THREE.PointsMaterial({ color: 0xcfe2ec, size: 0.16, transparent: true, opacity: 0.5, sizeAttenuation: true, depthWrite: false }));
+rain.visible = false; rain.frustumCulled = false;
+scene.add(rain);
+
+// ------------------------------------------------ player jet (GLB, primitives fallback)
+const jetGroup = new THREE.Group();
+scene.add(jetGroup);
+let jetGlow = null;
+function addJetExtras() {
+  const glowMat = new THREE.MeshBasicMaterial({ color: LOOKS[lookIdx].accent, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
+  jetGlow = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), glowMat);
+  jetGlow.scale.set(1, 1, 2.6);
+  jetGlow.position.set(0, 0.1, 3.4); // behind tail (nose is -Z)
+  jetGroup.add(jetGlow);
+}
+function buildPrimitiveJet() {
+  const g = new THREE.Group();
+  const body = new THREE.MeshStandardMaterial({ color: 0xb9c6d2, roughness: 0.35, metalness: 0.75 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x223140, roughness: 0.4, metalness: 0.6 });
+  const fus = new THREE.Mesh(new THREE.ConeGeometry(0.85, 7.5, 12), body); fus.rotation.x = -Math.PI/2; g.add(fus);
+  const cab = new THREE.Mesh(new THREE.SphereGeometry(0.62, 12, 10), dark); cab.scale.set(0.8, 0.62, 1.9); cab.position.set(0, 0.45, -0.7); g.add(cab);
+  const wingGeo = new THREE.BoxGeometry(7.6, 0.14, 1.7);
+  const wing = new THREE.Mesh(wingGeo, body); wing.position.set(0, -0.05, 0.9); wing.rotation.y = 0.32; g.add(wing);
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.12, 1.0), body); tail.position.set(0, 0.25, 3.4); g.add(tail);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.5, 1.1), dark); fin.position.set(0, 0.8, 3.3); g.add(fin);
+  return g;
+}
+const gltf = new GLTFLoader();
+let jetSource = 'pending';
+gltf.load('./models/fighter.glb',
+  (res) => {
+    const m = res.scene;
+    const box = new THREE.Box3().setFromObject(m);
+    const c = box.getCenter(new THREE.Vector3());
+    m.position.sub(c);
+    const wrap = new THREE.Group(); wrap.add(m); wrap.scale.setScalar(2.3);
+    jetGroup.add(wrap); jetSource = 'glb:fighter.glb';
+    addJetExtras();
+  },
+  undefined,
+  (err) => { ERRORS.push('glb load failed: ' + err); jetGroup.add(buildPrimitiveJet()); jetSource = 'primitives-fallback'; addJetExtras(); }
+);
+
+// ------------------------------------------------ enemy models
+const enemyTemplates = {};
+function loadTemplate(name, url, scale) {
+  gltf.load(url, (res) => {
+    const m = res.scene;
+    const box = new THREE.Box3().setFromObject(m);
+    m.position.sub(box.getCenter(new THREE.Vector3()));
+    const wrap = new THREE.Group(); wrap.add(m); wrap.scale.setScalar(scale);
+    enemyTemplates[name] = wrap;
+  }, undefined, (e) => ERRORS.push('enemy glb failed ' + name + ': ' + e));
+}
+loadTemplate('fighter', './models/fighter.glb', 2.3);
+loadTemplate('bomber', './models/bomber.glb', 2.0);
+loadTemplate('boss', './models/boss.glb', 1.7);
+function buildPrimitiveEnemy(tint) {
+  const g = new THREE.Group();
+  const mat = new THREE.MeshStandardMaterial({ color: tint, roughness: 0.55, metalness: 0.4 });
+  const fus = new THREE.Mesh(new THREE.ConeGeometry(0.8, 7, 10), mat); fus.rotation.x = -Math.PI/2; g.add(fus);
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(7, 0.14, 1.5), mat); wing.position.z = 0.8; g.add(wing);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.3, 1), mat); fin.position.set(0, 0.7, 3.1); g.add(fin);
+  return g;
+}
+function buildBoat() {
+  const g = new THREE.Group();
+  const hull = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.6, 13), new THREE.MeshStandardMaterial({ color: 0x5a2020, roughness: 0.7 }));
+  hull.position.y = 0.4; g.add(hull);
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(3, 1.8, 3.4), new THREE.MeshStandardMaterial({ color: 0xd8d3c8, roughness: 0.6 }));
+  cab.position.set(0, 1.9, -0.6); g.add(cab);
+  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 4.6), new THREE.MeshStandardMaterial({ color: 0x333333 }));
+  mast.position.set(0, 4, -0.6); g.add(mast);
+  return g;
+}
+
+// ------------------------------------------------ particles (spray + explosions, one pool each)
+function makeParticles(n, color, size) {
+  const geo = new THREE.BufferGeometry();
+  const pos = new Float32Array(n * 3);
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color, size, transparent: true, opacity: 0.9, depthWrite: false, sizeAttenuation: true }));
+  pts.frustumCulled = false; scene.add(pts);
+  return { pts, pos, vel: new Float32Array(n * 3), life: new Float32Array(n), n, cur: 0 };
+}
+const spray = makeParticles(500, 0xffffff, 1.5);
+const boom = makeParticles(600, 0xffa030, 2.4);
+function emit(pool, x, y, z, vx, vy, vz, life) {
+  const i = pool.cur; pool.cur = (pool.cur + 1) % pool.n;
+  pool.pos[i*3] = x; pool.pos[i*3+1] = y; pool.pos[i*3+2] = z;
+  pool.vel[i*3] = vx; pool.vel[i*3+1] = vy; pool.vel[i*3+2] = vz;
+  pool.life[i] = life;
+}
+function stepParticles(pool, dt, grav) {
+  for (let i = 0; i < pool.n; i++) {
+    if (pool.life[i] <= 0) { pool.pos[i*3+1] = -999; continue; }
+    pool.life[i] -= dt;
+    pool.vel[i*3+1] += grav * dt;
+    pool.pos[i*3] += pool.vel[i*3] * dt; pool.pos[i*3+1] += pool.vel[i*3+1] * dt; pool.pos[i*3+2] += pool.vel[i*3+2] * dt;
+  }
+  pool.pts.geometry.attributes.position.needsUpdate = true;
+}
+function explode(x, y, z, big = 1) {
+  for (let i = 0; i < 26 * big; i++) {
+    const a = Math.random() * 6.283, b = Math.random() * 3.14, s = (4 + Math.random() * 10) * big;
+    emit(boom, x, y, z, Math.sin(b) * Math.cos(a) * s, Math.cos(b) * s * 0.7 + 3, Math.sin(b) * Math.sin(a) * s, 0.6 + Math.random() * 0.7);
+  }
+}
+
+// ------------------------------------------------ game state
+const P = { x: -40, y: 17, z: 10, yaw: 0.65, pitch: 0, roll: 0, speed: 36, throttle: 0.62 };
+let started = DEMO, over = false, score = 0, hull = 100, wave = 0, kills = 0, shotsFired = 0;
+let invuln = 0, fireCd = 0, waveDelay = 1.2, perfT = 0;
+const enemies = [];   // {g, x,y,z, yaw, speed, hp, r, kind, fireT, weave}
+const boats = [];
+const bullets = [];   // {m, vx,vy,vz, life, hostile}
+const bulletGeo = new THREE.BoxGeometry(0.16, 0.16, 2.8);
+const bulletMatP = new THREE.MeshBasicMaterial({ color: 0xaef4ff });
+const bulletMatE = new THREE.MeshBasicMaterial({ color: 0xff5a3c });
+
+function fwdVec(yaw, pitch, out) {
+  const cp = Math.cos(pitch);
+  return out.set(-Math.sin(yaw) * cp, Math.sin(pitch), -Math.cos(yaw) * cp);
+}
+const _f = new THREE.Vector3();
+
+function spawnEnemy(kind, x, y, z) {
+  const tpl = enemyTemplates[kind];
+  const g = tpl ? tpl.clone() : buildPrimitiveEnemy(kind === 'bomber' ? 0x6a5a30 : 0x74584a);
+  if (kind === 'boss') { /* boss tint via scale only */ }
+  scene.add(g);
+  const hp = kind === 'boss' ? 12 : kind === 'bomber' ? 4 : 1;
+  enemies.push({ g, x, y, z, yaw: Math.random() * 6.28, speed: kind === 'bomber' ? 20 : 30 + Math.random() * 6,
+    hp, r: kind === 'boss' ? 13 : kind === 'bomber' ? 8.5 : 5, kind, fireT: 1 + Math.random() * 2, weave: Math.random() * 6.28, score: kind === 'boss' ? 1000 : kind === 'bomber' ? 300 : 100 });
+}
+function spawnWave(n) {
+  wave = n;
+  document.getElementById('wave').textContent = 'WAVE ' + n;
+  flashMsg('WAVE ' + n);
+  const nf = 2 + n;
+  for (let i = 0; i < nf; i++) {
+    const a = (i / nf) * 6.28 + Math.random();
+    spawnEnemy('fighter', P.x + Math.sin(a) * 190, 16 + Math.random() * 30, P.z + Math.cos(a) * 190);
+  }
+  if (n % 3 === 0) spawnEnemy('bomber', P.x - 150, 34, P.z - 150);
+  if (n === 5) spawnEnemy('boss', P.x + 60, 40, P.z - 240);
+}
+function spawnBoats() {
+  const spots = [[60, -60], [-90, 40], [120, 130], [-40, -190]];
+  for (const [x, z] of spots) {
+    const g = buildBoat(); scene.add(g);
+    boats.push({ g, x, z, yaw: Math.random() * 6.28, hp: 2, r: 6.5, score: 150, sink: 0 });
+  }
+}
+spawnBoats();
+
+let msgTimer = null;
+function flashMsg(txt, ms = 1400) {
+  const el = document.getElementById('msg');
+  el.textContent = txt; el.style.opacity = 1;
+  clearTimeout(msgTimer); msgTimer = setTimeout(() => el.style.opacity = 0, ms);
+}
+function gameOver() {
+  over = true;
+  explode(P.x, P.y, P.z, 2);
+  document.getElementById('finalscore').textContent = 'Score ' + score + ' · Wave ' + wave + ' · ' + kills + ' kills';
+  document.getElementById('gameover').style.display = 'flex';
+}
+function restart() {
+  for (const e of enemies) scene.remove(e.g); enemies.length = 0;
+  for (const b of bullets) scene.remove(b.m); bullets.length = 0;
+  for (const b of boats) { b.hp = 2; b.sink = 0; b.g.visible = true; }
+  Object.assign(P, { x: -40, y: 17, z: 10, yaw: 0.65, pitch: 0, roll: 0, speed: 36, throttle: 0.62 });
+  score = 0; hull = 100; kills = 0; wave = 0; waveDelay = 0.8; over = false; invuln = 0;
+  document.getElementById('gameover').style.display = 'none';
+  started = true;
+}
+function startGame() {
+  started = true;
+  document.getElementById('startscreen').style.display = 'none';
+  if (!wave) waveDelay = 0.5;
+}
+document.getElementById('startbtn').addEventListener('click', startGame);
+document.getElementById('restartbtn').addEventListener('click', restart);
+
+// ------------------------------------------------ input (keyboard + gptouch standard)
+const keys = {};
+let simInput = { x: 0, y: 0, fire: false, boost: false }; // probe hook input
+addEventListener('keydown', e => {
+  keys[e.code] = true;
+  if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault();
+  if (e.code === 'Digit1') applyLook(0, perfT);
+  if (e.code === 'Digit2') applyLook(1, perfT);
+  if (e.code === 'Digit3') applyLook(2, perfT);
+  if (e.code === 'KeyR' && over) restart();
+  if ((e.code === 'Space' || e.code === 'Enter') && !started) startGame();
+});
+addEventListener('keyup', e => keys[e.code] = false);
+addEventListener('dblclick', e => e.preventDefault());
+addEventListener('gesturestart', e => e.preventDefault());
+const TC = isTouchDevice() ? new TouchController({ buttons: [{ id: 'a', label: 'FIRE' }, { id: 'b', label: 'BOOST' }], zIndex: 1100 }) : null;
+
+function readInput() {
+  let x = 0, y = 0, fire = false, boost = false;
+  if (keys.ArrowLeft || keys.KeyA) x -= 1;
+  if (keys.ArrowRight || keys.KeyD) x += 1;
+  if (keys.ArrowUp) y -= 1;    // stick up = climb
+  if (keys.ArrowDown) y += 1;
+  if (keys.Space || keys.KeyZ) fire = true;
+  if (keys.ShiftLeft || keys.ShiftRight) boost = true;
+  if (TC) {
+    const ti = TC.getInput();
+    x += ti.x; y += ti.y;
+    if (ti.a) fire = true;
+    if (ti.b) boost = true;
+  }
+  x += simInput.x; y += simInput.y;
+  if (simInput.fire) fire = true;
+  if (simInput.boost) boost = true;
+  return { x: THREE.MathUtils.clamp(x, -1, 1), y: THREE.MathUtils.clamp(y, -1, 1), fire, boost };
+}
+
+// ------------------------------------------------ combat
+function fireBullet(x, y, z, dir, hostile) {
+  const m = new THREE.Mesh(bulletGeo, hostile ? bulletMatE : bulletMatP);
+  m.position.set(x, y, z);
+  m.lookAt(x + dir.x, y + dir.y, z + dir.z);
+  scene.add(m);
+  const sp = hostile ? 95 : 240;
+  bullets.push({ m, vx: dir.x * sp, vy: dir.y * sp, vz: dir.z * sp, life: hostile ? 3.2 : 1.6, hostile });
+  if (!hostile) shotsFired++;
+}
+function damagePlayer(dmg) {
+  if (invuln > 0 || over || DEMO) return;
+  hull -= dmg; invuln = 0.6;
+  const v = document.getElementById('vignette');
+  v.style.opacity = 0.9; setTimeout(() => v.style.opacity = 0, 160);
+  if (hull <= 0) { hull = 0; gameOver(); }
+}
+function hitTarget(t, isBoat) {
+  t.hp--;
+  if (t.hp > 0) { explode(t.x, t.y || 2, t.z, 0.4); return false; }
+  explode(t.x, t.y || 2, t.z, isBoat ? 1.4 : 1);
+  score += t.score; kills++;
+  return true;
+}
+
+// ------------------------------------------------ demo / action staging (deterministic screenshots)
+if (DEMO) {
+  document.getElementById('startscreen').style.display = 'none';
+  P.x = -40; P.y = 17; P.z = 10; P.yaw = Math.atan2(-(-135 - P.x), -(-115 - P.z)); // face the lighthouse island
+  P.speed = 0;
+  if (ACTION) {
+    // an enemy crossing the nose + return fire + a kill burst, same framing every look
+    const a = { g: buildPrimitiveEnemy(0x74584a), x: P.x - 26, y: P.y + 3, z: P.z - 55, yaw: 2.2, speed: 0, hp: 1, r: 5, kind: 'fighter', fireT: 99, weave: 0, score: 100 };
+    a.g.position.set(a.x, a.y, a.z); a.g.rotation.y = a.yaw; scene.add(a.g); enemies.push(a);
+    setTimeout(() => explode(a.x, a.y, a.z, 1), 900);
+  }
+}
+
+// ------------------------------------------------ main loop
+const clock = new THREE.Clock();
+let envTimer = 0;
+const camPos = new THREE.Vector3(P.x, P.y + 6, P.z + 16);
+function animate() {
+  requestAnimationFrame(animate);
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime; perfT = t;
+  const inp = readInput();
+
+  // Palm look gold->neon drift (slow, ~90 s cycle)
+  if (LOOKS[lookIdx].presetB) {
+    const f = (Math.sin(t * 0.07) + 1) / 2;
+    curPreset = lerpPreset(PALM_GOLD, PALM_NEON, f, palmLive);
+    ocean.applyPreset(curPreset);
+    sunLight.color.copy(curPreset.sunColor); sunLight.intensity = curPreset.sunIntensity;
+    sunLight.position.copy(curPreset.sunDir).multiplyScalar(180);
+    hemiLight.color.setHex(curPreset.hemiSky); hemiLight.groundColor.setHex(curPreset.hemiGround); hemiLight.intensity = curPreset.hemiInt;
+    renderer.toneMappingExposure = curPreset.exposure;
+    scene.fog.color.copy(curPreset.fogColor);
+    envTimer += dt;
+    if (envTimer > 6) { envTimer = 0; sky.updateEnv(renderer, curPreset); }
+  }
+
+  if (started && !over) {
+    // throttle
+    if (keys.KeyW) P.throttle = Math.min(1, P.throttle + dt * 0.5);
+    if (keys.KeyS) P.throttle = Math.max(0, P.throttle - dt * 0.5);
+    const targetSpeed = (16 + P.throttle * 44) * (inp.boost ? 1.55 : 1);
+    P.speed += (targetSpeed - P.speed) * Math.min(1, dt * 0.9);
+
+    if (!DEMO) {
+      // flight: banked turns, pitch from stick
+      const turnRate = 1.05 * (0.55 + 0.45 * Math.abs(inp.x));
+      P.yaw -= inp.x * turnRate * dt;
+      P.roll += ((-inp.x * 1.05) - P.roll) * Math.min(1, dt * 7);
+      const targetPitch = -inp.y * 0.55;
+      P.pitch += (targetPitch - P.pitch) * Math.min(1, dt * 5);
+      fwdVec(P.yaw, P.pitch, _f);
+      P.x += _f.x * P.speed * dt; P.y += _f.y * P.speed * dt; P.z += _f.z * P.speed * dt;
+
+      // wave-aware floor: skim the Gerstner swell, ride it, spray
+      const w = sampleWave(P.x, P.z, t);
+      const floor = w.y + 1.5;
+      if (P.y < floor + 5) {
+        const skim = 1 - Math.max(0, P.y - floor) / 5;
+        ocean.addWakePoint(P.x, P.z, skim * 0.9);
+        if (Math.random() < skim * 0.85) {
+          for (let i = 0; i < 3; i++)
+            emit(spray, P.x + (Math.random()-0.5)*3, Math.max(w.y, P.y - 1), P.z + (Math.random()-0.5)*3,
+              (Math.random()-0.5)*7 - _f.x * 8, 3.5 + Math.random() * 4.5, (Math.random()-0.5)*7 - _f.z * 8, 0.55);
+        }
+        if (P.y < floor) { P.y = floor; P.pitch += (Math.atan2(w.slopeZ * Math.cos(P.yaw) - w.slopeX * Math.sin(P.yaw), 1) * 0.35 - P.pitch) * dt * 3; }
+      }
+      P.y = Math.min(P.y, 230);
+      // soft bay boundary
+      const r = Math.hypot(P.x, P.z);
+      document.getElementById('warn').style.opacity = r > 620 ? 1 : 0;
+      if (r > 700) { const toC = Math.atan2(P.x, P.z); let d = ((toC - P.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI; P.yaw += THREE.MathUtils.clamp(d, -dt * 0.7, dt * 0.7); }
+
+      // fire
+      fireCd -= dt;
+      if (inp.fire && fireCd <= 0) {
+        fireCd = 0.11;
+        fwdVec(P.yaw, P.pitch, _f);
+        fireBullet(P.x + _f.x * 6, P.y + _f.y * 6 - 0.3, P.z + _f.z * 6, _f, false);
+      }
+      invuln -= dt;
+
+      // waves
+      if (!enemies.length) { waveDelay -= dt; if (waveDelay <= 0) { spawnWave(wave + 1); waveDelay = 2.2; } }
+
+      // enemies
+      for (let i = enemies.length - 1; i >= 0; i--) {
+        const e = enemies[i];
+        if (e.speed > 0) {
+          const dx = P.x - e.x, dz = P.z - e.z;
+          const want = Math.atan2(-dx, -dz);
+          let d = ((want - e.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+          e.yaw += THREE.MathUtils.clamp(d, -dt * 0.9, dt * 0.9);
+          e.weave += dt * 2;
+          const ty = THREE.MathUtils.clamp(P.y + Math.sin(e.weave) * 4, 8, 60);
+          e.y += THREE.MathUtils.clamp(ty - e.y, -dt * 9, dt * 9);
+          fwdVec(e.yaw, 0, _f);
+          e.x += _f.x * e.speed * dt; e.z += _f.z * e.speed * dt;
+          e.fireT -= dt;
+          const distP = Math.hypot(dx, dz, P.y - e.y);
+          if (e.fireT <= 0 && distP < 130 && distP > 18) {
+            e.fireT = 1.6 + Math.random() * 1.4;
+            const dir = new THREE.Vector3(P.x - e.x + (Math.random()-0.5)*9, P.y - e.y + (Math.random()-0.5)*5, P.z - e.z + (Math.random()-0.5)*9).normalize();
+            fireBullet(e.x, e.y, e.z, dir, true);
+          }
+          if (distP < e.r + 3.2) { // collision
+            explode(e.x, e.y, e.z, 1); scene.remove(e.g); enemies.splice(i, 1);
+            score += e.score; kills++; damagePlayer(22);
+            continue;
+          }
+        }
+        e.g.position.set(e.x, e.y, e.z);
+        e.g.rotation.set(0, e.yaw, e.speed > 0 ? Math.sin(e.weave) * 0.35 : 0);
+      }
+      // boats bob on the same waves
+      for (const b of boats) {
+        if (b.sink > 0) { b.sink += dt; b.g.position.y = -b.sink * 1.6; b.g.rotation.z = b.sink * 0.24; if (b.sink > 2.4) b.g.visible = false; continue; }
+        if (b.hp <= 0) { b.sink = 0.01; continue; }
+        const w = sampleWave(b.x, b.z, t);
+        b.g.position.set(b.x, w.y - 0.25, b.z);
+        b.g.rotation.set(w.slopeZ * 0.7, b.yaw, -w.slopeX * 0.7);
+      }
+      // bullets
+      for (let i = bullets.length - 1; i >= 0; i--) {
+        const b = bullets[i];
+        b.life -= dt;
+        b.m.position.x += b.vx * dt; b.m.position.y += b.vy * dt; b.m.position.z += b.vz * dt;
+        let dead = b.life <= 0 || b.m.position.y < -2;
+        if (!dead && b.hostile) {
+          if (b.m.position.distanceTo(jetGroup.position) < 3.4) { damagePlayer(8); dead = true; }
+        } else if (!dead) {
+          for (let j = enemies.length - 1; j >= 0; j--) {
+            const e = enemies[j];
+            if (b.m.position.distanceTo(e.g.position) < e.r) {
+              if (hitTarget(e, false)) { scene.remove(e.g); enemies.splice(j, 1); }
+              dead = true; break;
+            }
+          }
+          if (!dead) for (const bt of boats) {
+            if (bt.hp > 0 && Math.abs(b.m.position.x - bt.x) < bt.r && Math.abs(b.m.position.z - bt.z) < bt.r && b.m.position.y < 7) {
+              hitTarget(bt, true); dead = true; break;
+            }
+          }
+        }
+        if (dead) { scene.remove(b.m); bullets.splice(i, 1); }
+      }
+    } else {
+      // demo hover: gentle bob on the sampled wave, fixed framing
+      const w = sampleWave(P.x, P.z, t);
+      P.y = 17 + w.y * 0.35;
+      P.roll = Math.sin(t * 0.6) * 0.05;
+      if (ACTION) {
+        fireCd -= dt;
+        if (fireCd <= 0) { fireCd = 0.13; fwdVec(P.yaw, 0.02, _f); fireBullet(P.x + _f.x * 6, P.y - 0.3, P.z + _f.z * 6, _f, false); }
+        for (let i = bullets.length - 1; i >= 0; i--) { const b = bullets[i]; b.life -= dt; b.m.position.x += b.vx * dt; b.m.position.y += b.vy * dt; b.m.position.z += b.vz * dt; if (b.life <= 0) { scene.remove(b.m); bullets.splice(i, 1); } }
+      }
+    }
+  }
+
+  // jet transform + engine glow pulse
+  jetGroup.position.set(P.x, P.y, P.z);
+  jetGroup.rotation.order = 'YXZ';
+  jetGroup.rotation.y = P.yaw;
+  jetGroup.rotation.x = P.pitch;
+  jetGroup.rotation.z = P.roll;
+  if (jetGlow) { const s = 0.8 + (P.speed / 70) * 0.9 + Math.sin(t * 31) * 0.12; jetGlow.scale.set(s, s, 2.6 * s); }
+
+  // ocean + sky + world follow
+  ocean.update(t, dt, P.x, P.z, null, 0);
+  sky.update(t, camera.position);
+  world.update(t, 0);
+  stepParticles(spray, dt, -6);
+  stepParticles(boom, dt, -2.5);
+
+  // rain follows camera
+  if (rain.visible) {
+    const rp = rainGeo.attributes.position;
+    for (let i = 0; i < RAIN_N; i++) {
+      let y = rp.getY(i) - 58 * dt;
+      if (y < 0) y += 60;
+      rp.setY(i, y);
+    }
+    rp.needsUpdate = true;
+    rain.position.set(camera.position.x, camera.position.y - 8, camera.position.z);
+  }
+
+  // chase camera
+  fwdVec(P.yaw, 0, _f);
+  const back = 20, up = 6.4;
+  const dx = P.x - _f.x * back, dz = P.z - _f.z * back;
+  const k = DEMO ? 1 : Math.min(1, dt * 4.2);
+  camPos.x += (dx - camPos.x) * k; camPos.z += (dz - camPos.z) * k;
+  camPos.y += ((P.y + up) - camPos.y) * Math.min(1, dt * 5);
+  camera.position.copy(camPos);
+  camera.lookAt(P.x + _f.x * 22, P.y + 1.6, P.z + _f.z * 22);
+  const targetFov = 64 + (P.speed - 36) * 0.12;
+  if (Math.abs(camera.fov - targetFov) > 0.1) { camera.fov += (targetFov - camera.fov) * dt * 3; camera.updateProjectionMatrix(); }
+
+  // HUD
+  document.getElementById('score').textContent = score;
+  document.getElementById('speed').textContent = Math.round(P.speed * 1.94) + ' kt';
+  document.getElementById('hullbar').style.width = hull + '%';
+  document.getElementById('hullbar').style.background = hull > 50 ? '#39e75f' : hull > 25 ? '#ffc94d' : '#ff5030';
+
+  renderer.render(scene, camera);
+}
+applyLook(lookIdx, 0);
+animate();
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// ------------------------------------------------ probe hook
+window.__dbg = { scene, jetGroup, camera, renderer };
+window.__game = {
+  ready: true,
+  errors: ERRORS,
+  info: () => ({ started, over, score, hull, wave, kills, shotsFired, enemies: enemies.length, boats: boats.filter(b => b.hp > 0).length,
+    look: lookIdx, lookName: LOOKS[lookIdx].name, jetSource, pos: { x: +P.x.toFixed(1), y: +P.y.toFixed(1), z: +P.z.toFixed(1) }, speed: +P.speed.toFixed(1), errors: ERRORS.length }),
+  start: startGame,
+  restart,
+  setLook: (n) => applyLook(n - 1, perfT),
+  setInput: (o) => Object.assign(simInput, o),
+  spawnAhead: () => { fwdVec(P.yaw, P.pitch, _f); spawnEnemy('fighter', P.x + _f.x * 70, P.y, P.z + _f.z * 70); const e = enemies[enemies.length - 1]; e.speed = 0; return enemies.length; },
+};
+</script>
+</body>
+</html>
