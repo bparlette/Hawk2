@@ -49,16 +49,18 @@
   <button class="lookbtn on" data-look="0">1 · APEX<small>MIDDAY</small></button>
   <button class="lookbtn" data-look="1">2 · PALM<small>GOLD→NEON</small></button>
   <button class="lookbtn" data-look="2">3 · STORM<small>IRON GREY</small></button>
+  <button class="lookbtn" data-look="3">4 · PALM<small>CITY WATER</small></button>
 </div>
 <div class="hud" id="msg"></div>
 <div class="hud" id="warn">RETURN TO THE BAY</div>
 
 <div class="screen" id="startscreen">
   <h1>SKYFIRE JET</h1>
-  <p>A jet over the <b>APEX WAKE</b> Gerstner ocean. Skim the swell for spray,
-     splash the bandits and their boats, and flip between three whole worlds with <b>1 / 2 / 3</b>.</p>
+  <p>A jet over two real oceans: the <b>APEX WAKE</b> Gerstner sea (looks 1–3) and
+     <b>Palm City's own painted water</b>, lifted from its code (look 4). Skim the swell for spray,
+     splash the bandits and their boats, and flip between four whole worlds with <b>1 / 2 / 3 / 4</b>.</p>
   <p class="keys">FLY: WASD / arrows (stick on touch) · FIRE: SPACE or A button · BOOST: SHIFT or B button<br>
-     W/S = throttle · Looks: keys 1/2/3 or the buttons top-right</p>
+     W/S = throttle · Looks: keys 1/2/3/4 or the buttons top-right</p>
   <button class="bigbtn" id="startbtn">TAKE OFF</button>
 </div>
 <div class="screen" id="gameover">
@@ -78,6 +80,8 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { SKY_PRESETS, createSkySystem, createOcean, sampleWave } from './ocean.js';
+import { createPalmOcean } from './palmwater.js';
+import { buildJet } from './jet.js';
 import { createWorld, ISLANDS } from './world.js';
 import { TouchController, isTouchDevice } from './gptouch.js';
 
@@ -90,7 +94,7 @@ window.addEventListener('unhandledrejection', e => ERRORS.push('reject: ' + Stri
 const Q = new URLSearchParams(location.search);
 const DEMO = Q.get('demo') === '1';
 const ACTION = Q.get('action') === '1';
-let lookIdx = Math.min(2, Math.max(0, parseInt(Q.get('look') || '1', 10) - 1)) || 0;
+let lookIdx = Math.min(3, Math.max(0, parseInt(Q.get('look') || '1', 10) - 1)) || 0;
 
 // ------------------------------------------------ renderer / scene
 const canvas = document.getElementById('gl');
@@ -103,9 +107,12 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(64, innerWidth / innerHeight, 0.12, 1500);
 scene.fog = new THREE.FogExp2(0xb3e3f8, 0.0011);
 
-// ------------------------------------------------ THE THREE LOOKS
+// ------------------------------------------------ THE FOUR LOOKS
 // Every look = one full preset object in ocean.js SKY_PRESETS shape + fog/bounce/accent.
-// Look 2 drifts gold -> neon by lerping between two preset objects.
+// Looks 2 and 4 drift gold -> neon by lerping between two preset objects.
+// Looks 1-3 swim on the jetski game's Gerstner ocean (ocean.js, verbatim).
+// Look 4 IS Palm City's water: palmwater.js lifts Palm City's own ocean code
+// (stroke sheets, banded slides, soft-light grade, glints) onto a texture.
 function mkPreset(o) {
   return {
     name: o.name, sunDir: new THREE.Vector3(...o.sunDir).normalize(),
@@ -134,6 +141,9 @@ const LOOKS = [
   // warm/saturated (blue photoreal noon, amber-magenta neon dusk); a desaturated grey
   // squall with rain is the one family neither touches, so all three read as strangers.
   { name: 'IRON STORM', preset: STORM, fogDensity: 0.0034, bounce: 0x5f7684, bounceInt: 0.3, accent: 0xbfe0ee, rain: true },
+  // Look 4: the same golden->neon sky family as look 2, but the WATER is Palm City's
+  // own painted ocean code (palmwater.js), graded by Palm City's gradeFor() in sync.
+  { name: 'PALM CITY', preset: PALM_GOLD, presetB: PALM_NEON, fogDensity: 0.0014, bounce: 0xff7ad9, bounceInt: 0.5, accent: 0xffc94d, rain: false, palm: true },
 ];
 let curPreset = LOOKS[lookIdx].preset;
 
@@ -151,6 +161,7 @@ scene.add(bounce);
 const sky = createSkySystem(scene, curPreset);
 sky.updateEnv(renderer, curPreset);
 const ocean = createOcean(scene, curPreset, ISLANDS);
+const palmOcean = createPalmOcean(scene, ISLANDS);
 const world = createWorld(scene);
 
 // ------------------------------------------------ look switching
@@ -171,7 +182,7 @@ const palmLive = mkPreset({ name: 'PALM LIVE', sunDir: [0.3, 0.17, -0.94], sunCo
   waterDeep: 0x0a1233, waterShallow: 0x0d5a68, waterSSS: 0x2fe8c8, hemiSky: 0xffc38a, hemiGround: 0x1c1440, hemiInt: 0.85, exposure: 1.16 });
 
 function applyLook(i, tNow = 0) {
-  lookIdx = ((i % 3) + 3) % 3;
+  lookIdx = ((i % 4) + 4) % 4;
   const L = LOOKS[lookIdx];
   curPreset = L.presetB ? lerpPreset(L.preset, L.presetB, (Math.sin(tNow * 0.07) + 1) / 2, palmLive) : L.preset;
   sunLight.color.copy(curPreset.sunColor);
@@ -188,9 +199,12 @@ function applyLook(i, tNow = 0) {
   rain.visible = !!L.rain;
   sky.updateEnv(renderer, curPreset);
   ocean.applyPreset(curPreset);
+  ocean.mesh.visible = !L.palm;
+  palmOcean.mesh.visible = !!L.palm;
+  if (L.palm) palmOcean.applyPreset(curPreset);
   document.getElementById('lookname').textContent = L.name;
   document.querySelectorAll('.lookbtn').forEach(b => b.classList.toggle('on', +b.dataset.look === lookIdx));
-  if (jetGlow) jetGlow.material.color.setHex(L.accent);
+  if (jetGlowMat) jetGlowMat.color.setHex(L.accent);
 }
 document.querySelectorAll('.lookbtn').forEach(b => b.addEventListener('click', () => applyLook(+b.dataset.look, perfT)));
 
@@ -209,12 +223,16 @@ scene.add(rain);
 // ------------------------------------------------ player jet (GLB, primitives fallback)
 const jetGroup = new THREE.Group();
 scene.add(jetGroup);
-let jetGlow = null;
+let jetGlow = null, jetGlowMat = null;
 function addJetExtras() {
-  const glowMat = new THREE.MeshBasicMaterial({ color: LOOKS[lookIdx].accent, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
-  jetGlow = new THREE.Mesh(new THREE.SphereGeometry(0.55, 10, 8), glowMat);
-  jetGlow.scale.set(1, 1, 2.6);
-  jetGlow.position.set(0, 0.1, 3.4); // behind tail (nose is -Z)
+  jetGlowMat = new THREE.MeshBasicMaterial({ color: LOOKS[lookIdx].accent, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false });
+  jetGlow = new THREE.Group();
+  for (const sgn of [1, -1]) { // one tight glow per nozzle, not a single egg
+    const s = new THREE.Mesh(new THREE.SphereGeometry(0.30, 10, 8), jetGlowMat);
+    s.position.set(0.46 * sgn, 0, 0.45);
+    jetGlow.add(s);
+  }
+  jetGlow.position.set(0, 0.1, 8.55); // at the nozzle exits (nose is -Z)
   jetGroup.add(jetGlow);
 }
 function buildPrimitiveJet() {
@@ -230,20 +248,12 @@ function buildPrimitiveJet() {
   return g;
 }
 const gltf = new GLTFLoader();
-let jetSource = 'pending';
-gltf.load('./models/fighter.glb',
-  (res) => {
-    const m = res.scene;
-    const box = new THREE.Box3().setFromObject(m);
-    const c = box.getCenter(new THREE.Vector3());
-    m.position.sub(c);
-    const wrap = new THREE.Group(); wrap.add(m); wrap.scale.setScalar(2.3);
-    jetGroup.add(wrap); jetSource = 'glb:fighter.glb';
-    addJetExtras();
-  },
-  undefined,
-  (err) => { ERRORS.push('glb load failed: ' + err); jetGroup.add(buildPrimitiveJet()); jetSource = 'primitives-fallback'; addJetExtras(); }
-);
+let jetSource = 'procedural:fa18';
+// Player jet: the photo-referenced procedural build from jet.js. The old pixel
+// GLB read cartoon next to the photoreal water; this one is lit by the same
+// sky environment as the sea. (Bomber/boss enemies keep their GLBs below.)
+jetGroup.add(buildJet());
+addJetExtras();
 
 // ------------------------------------------------ enemy models
 const enemyTemplates = {};
@@ -256,7 +266,7 @@ function loadTemplate(name, url, scale) {
     enemyTemplates[name] = wrap;
   }, undefined, (e) => ERRORS.push('enemy glb failed ' + name + ': ' + e));
 }
-loadTemplate('fighter', './models/fighter.glb', 2.3);
+enemyTemplates.fighter = buildJet(); // same airframe as the player, so skies stay coherent
 loadTemplate('bomber', './models/bomber.glb', 2.0);
 loadTemplate('boss', './models/boss.glb', 1.7);
 function buildPrimitiveEnemy(tint) {
@@ -396,6 +406,7 @@ addEventListener('keydown', e => {
   if (e.code === 'Digit1') applyLook(0, perfT);
   if (e.code === 'Digit2') applyLook(1, perfT);
   if (e.code === 'Digit3') applyLook(2, perfT);
+  if (e.code === 'Digit4') applyLook(3, perfT);
   if (e.code === 'KeyR' && over) restart();
   if ((e.code === 'Space' || e.code === 'Enter') && !started) startGame();
 });
@@ -472,11 +483,14 @@ function animate() {
   const t = clock.elapsedTime; perfT = t;
   const inp = readInput();
 
-  // Palm look gold->neon drift (slow, ~90 s cycle)
+  // Palm looks gold->neon drift (slow, ~90 s cycle). Look 4's water is graded
+  // by Palm City's own gradeFor() on the SAME phase, so sky and sea agree.
   if (LOOKS[lookIdx].presetB) {
-    const f = (Math.sin(t * 0.07) + 1) / 2;
+    const pin = parseFloat(Q.get('palmphase'));
+    const f = isNaN(pin) ? (Math.sin(t * 0.07) + 1) / 2 : Math.min(1, Math.max(0, pin));
     curPreset = lerpPreset(PALM_GOLD, PALM_NEON, f, palmLive);
     ocean.applyPreset(curPreset);
+    if (LOOKS[lookIdx].palm) { palmOcean.setPhase(f); palmOcean.applyPreset(curPreset); }
     sunLight.color.copy(curPreset.sunColor); sunLight.intensity = curPreset.sunIntensity;
     sunLight.position.copy(curPreset.sunDir).multiplyScalar(180);
     hemiLight.color.setHex(curPreset.hemiSky); hemiLight.groundColor.setHex(curPreset.hemiGround); hemiLight.intensity = curPreset.hemiInt;
@@ -509,6 +523,7 @@ function animate() {
       if (P.y < floor + 5) {
         const skim = 1 - Math.max(0, P.y - floor) / 5;
         ocean.addWakePoint(P.x, P.z, skim * 0.9);
+        if (LOOKS[lookIdx].palm) palmOcean.addWakePoint(P.x, P.z, skim * 0.9);
         if (Math.random() < skim * 0.85) {
           for (let i = 0; i < 3; i++)
             emit(spray, P.x + (Math.random()-0.5)*3, Math.max(w.y, P.y - 1), P.z + (Math.random()-0.5)*3,
@@ -563,10 +578,12 @@ function animate() {
         e.g.position.set(e.x, e.y, e.z);
         e.g.rotation.set(0, e.yaw, e.speed > 0 ? Math.sin(e.weave) * 0.35 : 0);
       }
-      // boats bob on the same waves
+      // boats bob on the same waves (in the Palm City look the sea is painted
+      // flat, so they ride level instead)
       for (const b of boats) {
         if (b.sink > 0) { b.sink += dt; b.g.position.y = -b.sink * 1.6; b.g.rotation.z = b.sink * 0.24; if (b.sink > 2.4) b.g.visible = false; continue; }
         if (b.hp <= 0) { b.sink = 0.01; continue; }
+        if (LOOKS[lookIdx].palm) { b.g.position.set(b.x, -0.25, b.z); b.g.rotation.set(0, b.yaw, 0); continue; }
         const w = sampleWave(b.x, b.z, t);
         b.g.position.set(b.x, w.y - 0.25, b.z);
         b.g.rotation.set(w.slopeZ * 0.7, b.yaw, -w.slopeX * 0.7);
@@ -618,6 +635,7 @@ function animate() {
 
   // ocean + sky + world follow
   ocean.update(t, dt, P.x, P.z, null, 0);
+  if (palmOcean.mesh.visible) palmOcean.update(t, dt, P.x, P.z);
   sky.update(t, camera.position);
   world.update(t, 0);
   stepParticles(spray, dt, -6);
@@ -670,7 +688,7 @@ window.__game = {
   ready: true,
   errors: ERRORS,
   info: () => ({ started, over, score, hull, wave, kills, shotsFired, enemies: enemies.length, boats: boats.filter(b => b.hp > 0).length,
-    look: lookIdx, lookName: LOOKS[lookIdx].name, jetSource, pos: { x: +P.x.toFixed(1), y: +P.y.toFixed(1), z: +P.z.toFixed(1) }, speed: +P.speed.toFixed(1), errors: ERRORS.length }),
+    look: lookIdx, lookName: LOOKS[lookIdx].name, palmWater: palmOcean.mesh.visible, palmPhase: +palmOcean.phase.toFixed(3), jetSource, pos: { x: +P.x.toFixed(1), y: +P.y.toFixed(1), z: +P.z.toFixed(1) }, speed: +P.speed.toFixed(1), errors: ERRORS.length }),
   start: startGame,
   restart,
   setLook: (n) => applyLook(n - 1, perfT),
