@@ -731,6 +731,7 @@ function sfxRadioBlip() {
 
 // ------------------------------------------------ game state
 const P = { x: 0, y: CARRIER.deckY + 1.2, z: CARRIER.z + 48, yaw: 0, pitch: 0, roll: 0, speed: 0, throttle: 0.62 };
+let rollVel = 0; // roll-spring velocity (shared bank/roll handling model, both Skyfire cuts)
 let started = DEMO, over = false, mode = 'free'; // 'free' | 'mission'
 let score = 0, hull = 100, wave = 0, kills = 0, shotsFired = 0, missilesFired = 0, bonusKills = 0;
 let invuln = 0, fireCd = 0, waveDelay = 1.2, perfT = 0, burner = 100, godMode = false;
@@ -937,7 +938,7 @@ function startMission() {
   score = 0; hull = 100; kills = 0; bonusKills = 0; shotsFired = 0; missilesFired = 0; burner = 100;
   headonCount = 0; passWhooshCount = 0; onTailSec = 0; banditOnSixSec = 0;
   Object.assign(M, { active: true, phase: 0, t0: perfT, elapsed: 0, hits: 0, total: 0, totalHits: 0, combo: 0, comboT: 0, best: 0, mult: 1, launchT: 0, done: false, sunkTotal: 0 });
-  Object.assign(P, { x: CARRIER.x, y: CARRIER.deckY + 1.2, z: CARRIER.z + 48, yaw: 0, pitch: 0, roll: 0, speed: 0, throttle: 0.9 });
+  Object.assign(P, { x: CARRIER.x, y: CARRIER.deckY + 1.2, z: CARRIER.z + 48, yaw: 0, pitch: 0, roll: 0, speed: 0, throttle: 0.9 }); rollVel = 0;
   camPos.set(P.x, P.y + 6, P.z + 16);
   document.getElementById('startscreen').style.display = 'none';
   document.getElementById('gameover').style.display = 'none';
@@ -969,7 +970,7 @@ function startFree() {
   M.active = false; M.done = false;
   score = 0; hull = 100; kills = 0; bonusKills = 0; wave = 0; waveDelay = 0.8; burner = 100;
   headonCount = 0; passWhooshCount = 0; onTailSec = 0; banditOnSixSec = 0;
-  Object.assign(P, { x: -40, y: 20, z: 10, yaw: 0.65, pitch: 0, roll: 0, speed: 120, throttle: 0.75 });
+  Object.assign(P, { x: -40, y: 20, z: 10, yaw: 0.65, pitch: 0, roll: 0, speed: 120, throttle: 0.75 }); rollVel = 0;
   camPos.set(P.x, P.y + 6, P.z + 16);
   document.getElementById('startscreen').style.display = 'none';
   document.getElementById('gameover').style.display = 'none';
@@ -1371,10 +1372,27 @@ function animate() {
       } else {
         const targetSpeed = (30 + P.throttle * 120) * (boosting ? 1.6 : 1);
         P.speed += (targetSpeed - P.speed) * Math.min(1, dt * 0.55);
-        // ---------- flight: turn rate scales with speed (tight slow, wide fast)
-        const turnRate = (1.6 - 1.0 * sn) * (0.55 + 0.45 * Math.abs(inp.x));
-        P.yaw -= inp.x * turnRate * dt;
-        P.roll += ((-inp.x * (1.18 - 0.3 * sn)) - P.roll) * Math.min(1, dt * 7);
+        // ---------- flight: bank & roll - the bank DRIVES the turn (coordinated flight)
+        // Bank target stays deep across the envelope: ~79 deg slow, ~68 deg at full boost
+        // (the old model shrank 68 deg -> 50 deg with speed, and yaw ignored the bank).
+        const maxBank = 1.38 - 0.20 * sn;
+        const bankTarget = -inp.x * maxBank;
+        // Critically-damped roll spring: decisive roll-in, smooth damped settle on
+        // release - no snap, no wallow. Rolls in a touch faster than it rolls out.
+        const smoothT = Math.abs(bankTarget) > Math.abs(P.roll) ? 0.15 : 0.22;
+        const omega = 2 / smoothT;
+        const ox = omega * dt;
+        const oexp = 1 / (1 + ox + 0.48 * ox * ox + 0.235 * ox * ox * ox);
+        const ochange = P.roll - bankTarget;
+        const otemp = (rollVel + omega * ochange) * dt;
+        rollVel = THREE.MathUtils.clamp((rollVel - omega * otemp) * oexp, -7, 7);
+        let newRoll = bankTarget + (ochange + otemp) * oexp;
+        if ((bankTarget - P.roll > 0) === (newRoll > bankTarget)) { newRoll = bankTarget; rollVel = 0; }
+        P.roll = newRoll;
+        // Coordinated turn: yaw rate comes from the bank itself (sin of the bank angle),
+        // authority easing off with speed like the old envelope (tight slow, wide fast).
+        const turnAuthority = 1.78 - 1.08 * sn;
+        P.yaw += Math.sin(P.roll) * turnAuthority * dt;
         const targetPitch = -inp.y * 0.55;
         P.pitch += (targetPitch - P.pitch) * Math.min(1, dt * (5 - 1.8 * sn));
         fwdVec(P.yaw, P.pitch, _f);
@@ -1952,7 +1970,7 @@ window.__game = {
     setPhase(n);
   },
   debugPosition: (x, y, z, yaw, pitch = 0, speed = 140) => {
-    Object.assign(P, { x, y, z, yaw, pitch, roll: 0, speed });
+    Object.assign(P, { x, y, z, yaw, pitch, roll: 0, speed }); rollVel = 0;
     fwdVec(P.yaw, 0, _f);
     camPos.set(P.x - _f.x * 22, P.y + 6.3, P.z - _f.z * 22);
   },
