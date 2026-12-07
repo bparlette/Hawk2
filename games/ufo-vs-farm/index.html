@@ -1,0 +1,654 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>UFO vs Farm — Inverse Hole Abduction</title>
+<style>
+  html,body{margin:0;padding:0;background:#0b1020;height:100%;overflow:hidden;
+    -webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;
+    touch-action:none;overscroll-behavior:none;font-family:system-ui,-apple-system,sans-serif;}
+  #wrap{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:#0b1020;}
+  canvas{display:block;image-rendering:pixelated;image-rendering:crisp-edges;}
+  #hud{position:fixed;inset:0;pointer-events:none;z-index:1200;}
+  .bar{position:absolute;top:calc(6px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+    width:min(92vw,560px);color:#fff;text-shadow:0 2px 0 rgba(0,0,0,.45);}
+  .row{display:flex;justify-content:space-between;align-items:baseline;font-weight:800;letter-spacing:.04em;}
+  .row .big{font-size:clamp(17px,4.6vw,26px);}
+  .row .small{font-size:clamp(11px,3vw,14px);opacity:.92;font-weight:700;}
+  #quotaWrap{height:12px;background:rgba(0,0,0,.42);border:2px solid rgba(255,255,255,.55);border-radius:7px;margin-top:4px;overflow:hidden;}
+  #quotaFill{height:100%;width:0%;background:linear-gradient(90deg,#57e389,#b6ff5e);transition:width .18s ease-out;}
+  #tierPips{position:absolute;top:calc(64px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);
+    color:#aef7c1;font-size:clamp(11px,3vw,14px);font-weight:800;letter-spacing:.14em;text-shadow:0 2px 0 rgba(0,0,0,.5);white-space:nowrap;}
+  #combo{position:absolute;top:34%;left:50%;transform:translate(-50%,-50%) scale(1);color:#ffe95e;
+    font-size:clamp(24px,7vw,44px);font-weight:900;letter-spacing:.03em;opacity:0;
+    text-shadow:0 3px 0 rgba(0,0,0,.5),0 0 22px rgba(255,200,40,.55);white-space:nowrap;}
+  #banner{position:absolute;top:22%;left:50%;transform:translate(-50%,-50%);color:#fff;text-align:center;
+    font-weight:900;opacity:0;text-shadow:0 3px 0 rgba(0,0,0,.55);white-space:nowrap;}
+  #banner .b1{font-size:clamp(26px,8vw,52px);letter-spacing:.05em;}
+  #banner .b2{font-size:clamp(13px,3.6vw,20px);font-weight:700;opacity:.95;margin-top:2px;}
+  #overlay{position:fixed;inset:0;z-index:1300;display:flex;align-items:center;justify-content:center;
+    background:rgba(6,10,24,.55);color:#fff;text-align:center;padding:20px;box-sizing:border-box;}
+  #overlay .card{max-width:520px;}
+  #overlay h1{font-size:clamp(30px,9vw,58px);margin:0 0 6px;letter-spacing:.04em;font-weight:900;
+    text-shadow:0 4px 0 rgba(0,0,0,.5);}
+  #overlay p{font-size:clamp(14px,4vw,18px);line-height:1.45;margin:6px 0;font-weight:600;}
+  #overlay .go{display:inline-block;margin-top:14px;background:#57e389;color:#0b2413;font-weight:900;
+    padding:12px 26px;border-radius:999px;font-size:clamp(16px,4.4vw,20px);box-shadow:0 4px 0 #2c9e57;}
+  .hidden{display:none !important;}
+</style>
+</head>
+<body>
+<div id="wrap"><canvas id="cv" width="1280" height="720"></canvas></div>
+<div id="hud">
+  <div class="bar">
+    <div class="row"><span class="big" id="score">0</span><span class="small" id="dayLabel">DAY 1</span><span class="big" id="timer">75</span></div>
+    <div id="quotaWrap"><div id="quotaFill"></div></div>
+    <div class="row"><span class="small" id="quotaLabel">QUOTA 0 / 600</span><span class="small" id="haulLabel">HAUL 0</span></div>
+  </div>
+  <div id="tierPips">BEAM LV 1</div>
+  <div id="combo"></div>
+  <div id="banner"><div class="b1" id="bannerTitle"></div><div class="b2" id="bannerSub"></div></div>
+</div>
+<div id="overlay">
+  <div class="card">
+    <h1>UFO vs FARM</h1>
+    <p>The hole is in the SKY. Hover over the farm and hold the <b>BEAM</b> to lift
+       everything up into your ship — chickens first, cows when your beam grows,
+       the whole barn roof if you get strong enough.</p>
+    <p>Farmer Otis fights back: he shoos his animals and throws pitchforks.
+       Get hit and you drop your cargo. Fill the quota before sundown!</p>
+    <p>Move: WASD / arrows / stick / mouse &nbsp;·&nbsp; BEAM: hold SPACE or A</p>
+    <div class="go" id="startBtn">START ABDUCTING</div>
+  </div>
+</div>
+<script type="module">
+import { TouchController, isTouchDevice } from './gptouch.js';
+
+// ============================================================ UFO vs FARM
+// Inverse-hole abduction: the hole is in the sky. Hold the beam, lift the
+// farm into your ship, outgrow your beam, dodge Farmer Otis's pitchforks.
+// Assets: Stampede creature sheets, Midnight Carnival Farmer Otis,
+// PHD pickup/truck + tractor, Derby-saucer-derived side UFO, generated barn.
+const W = 1280, H = 720, GROUND = 648;
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+// FULL-BLEED VIEW (Cherie, Dec 6): the canvas fills the whole phone screen —
+// no letterbox bars. Width-locked scale; any extra vertical space EXPANDS the
+// view (more sky above, more foreground grass below) instead of black bars.
+let VIEW = { s: 1, vh: H, oy: 0, extraBelow: 0 };
+function fit() {
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.max(2, Math.round(innerWidth * dpr));
+  cv.height = Math.max(2, Math.round(innerHeight * dpr));
+  cv.style.width = innerWidth + 'px'; cv.style.height = innerHeight + 'px';
+  ctx.imageSmoothingEnabled = false;
+  const s = cv.width / W;
+  const vh = cv.height / s;
+  const extra = vh - H;
+  VIEW = { s, vh, oy: extra * 0.82, extraBelow: extra * 0.18 };
+}
+addEventListener('resize', fit); fit();
+document.addEventListener('gesturestart', e => e.preventDefault());
+document.addEventListener('dblclick', e => e.preventDefault());
+
+// ---------- assets ----------
+const IMG = {};
+function loadImg(name, src) { return new Promise(res => { const i = new Image(); i.onload = () => { IMG[name] = i; res(); }; i.onerror = () => res(); i.src = src; }); }
+let CREATURES = {}, FARMER = null;
+async function loadAll() {
+  CREATURES = await (await fetch('assets/creatures.json')).json();
+  FARMER = await (await fetch('assets/farmer.json')).json();
+  await Promise.all([
+    ...Object.keys(CREATURES).map(k => loadImg(k, 'assets/' + k + '.png')),
+    loadImg('farmer', 'assets/farmer.png'), loadImg('ufo', 'assets/ufo.png'),
+    loadImg('barn', 'assets/barn.png'), loadImg('barn_roof', 'assets/barn_roof.png'),
+    loadImg('haybale', 'assets/haybale.png'), loadImg('barrel', 'assets/barrel.png'),
+    loadImg('pickup', 'assets/pickup.png'), loadImg('tractor', 'assets/tractor.png'),
+  ]);
+}
+
+// ---------- audio (tiny synth) ----------
+let AC = null;
+function audio() {
+  if (!AC) { try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { } }
+  if (AC && AC.state === 'suspended') AC.resume();
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch (e) { }
+  return AC;
+}
+function beep(f0, f1, dur, type = 'sine', vol = 0.16, when = 0) {
+  const ac = audio(); if (!ac) return;
+  const t = ac.currentTime + when, o = ac.createOscillator(), g = ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(30, f1), t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(ac.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+const sfx = {
+  capture(combo) { beep(500 + combo * 40, 1250 + combo * 60, 0.16, 'sine', 0.18); beep(760 + combo * 40, 1500, 0.2, 'triangle', 0.1, 0.05); },
+  big() { beep(180, 720, 0.35, 'sawtooth', 0.12); beep(90, 240, 0.4, 'square', 0.08, 0.03); },
+  hit() { beep(300, 60, 0.22, 'sawtooth', 0.2); },
+  throw_() { beep(900, 300, 0.14, 'sine', 0.07); },
+  tier() { [523, 659, 784, 1046].forEach((f, i) => beep(f, f, 0.14, 'triangle', 0.14, i * 0.07)); },
+  day() { [392, 523, 659, 784].forEach((f, i) => beep(f, f * 1.01, 0.16, 'triangle', 0.15, i * 0.09)); },
+  over() { [440, 349, 262, 196].forEach((f, i) => beep(f, f * 0.98, 0.22, 'triangle', 0.14, i * 0.13)); },
+};
+let beamOsc = null, beamGain = null;
+function beamHum(on) {
+  const ac = audio(); if (!ac) return;
+  if (on && !beamOsc) {
+    beamOsc = ac.createOscillator(); beamGain = ac.createGain();
+    beamOsc.type = 'sawtooth'; beamOsc.frequency.value = 55;
+    beamGain.gain.value = 0.0; beamGain.gain.linearRampToValueAtTime(0.035, ac.currentTime + 0.15);
+    const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 320;
+    beamOsc.connect(f).connect(beamGain).connect(ac.destination); beamOsc.start();
+  } else if (!on && beamOsc) {
+    const o = beamOsc, g = beamGain; beamOsc = null;
+    g.gain.linearRampToValueAtTime(0.0, ac.currentTime + 0.1);
+    setTimeout(() => { try { o.stop(); } catch (e) { } }, 160);
+  }
+}
+
+// ---------- input ----------
+const keys = {};
+addEventListener('keydown', e => { keys[e.code] = true; if (['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','Space'].includes(e.code)) e.preventDefault(); startFromInput(); });
+addEventListener('keyup', e => { keys[e.code] = false; });
+let TC = null;
+if (isTouchDevice()) TC = new TouchController({ zIndex: 1250, buttons: [{ id: 'a', label: 'BEAM' }, { id: 'b', label: '•' }] });
+let mouse = { x: W / 2, y: 200, down: false, active: false };
+function canvasPos(e) { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * VIEW.vh - VIEW.oy }; }
+cv.addEventListener('pointermove', e => { const p = canvasPos(e); mouse.x = p.x; mouse.y = p.y; mouse.active = true; });
+cv.addEventListener('pointerdown', e => { const p = canvasPos(e); mouse.x = p.x; mouse.y = p.y; mouse.down = true; mouse.active = true; audio(); startFromInput(); });
+addEventListener('pointerup', () => { mouse.down = false; });
+
+// ---------- game state ----------
+const TIERS = [ // beam grows with haul mass — the inverse-hole growth curve
+  { need: 0,  power: 2.6, width: 104 },
+  { need: 12, power: 3.7, width: 116 },
+  { need: 30, power: 5.3, width: 144 },
+  { need: 55, power: 7.3, width: 174 },
+  { need: 90, power: 9.8, width: 208 },
+];
+const SPECIES = ['chicken', 'duck', 'cat', 'dog', 'pig', 'sheep', 'cow', 'horse'];
+const G = {
+  state: 'title', // title | play | dayclear | over
+  day: 1, time: 75, dayLen: 75, score: 0, quota: 600,
+  haulMass: 0, haulCount: 0, combo: 0, comboT: 0, bestCombo: 0,
+  tier: 0, shake: 0, hitstop: 0, t: 0, wind: 0, windGust: 0,
+  roofTaken: false, bannerT: 0,
+};
+const ufo = { x: W / 2, y: 190, vx: 0, vy: 0, tilt: 0, beam: false, beamOn: 0, stun: 0 };
+let animals = [], props = [], forks = [], parts = [], floaters = [];
+const farmer = { x: 900, y: GROUND, vx: 0, dir: 1, phase: 0, state: 'idle', throwCd: 2.5, windup: 0, target: null };
+
+function dayConfig(d) {
+  return {
+    len: 75, quota: 500 + d * 350 + (d - 1) * (d - 1) * 60,
+    maxAnimals: Math.min(9 + d, 16), farmerSpeed: 118 + d * 16,
+    throwCd: Math.max(1.15, 2.6 - d * 0.22), wind: d >= 3 ? (d - 2) * 14 : 0,
+  };
+}
+function tierFor(mass) { let t = 0; TIERS.forEach((tt, i) => { if (mass >= tt.need) t = i; }); return t; }
+
+// ---------- spawning ----------
+let spawnT = 0;
+function spawnAnimal(forceSpecies) {
+  const pool = SPECIES.filter(s => CREATURES[s]);
+  const sid = forceSpecies || pool[Math.floor(Math.random() * pool.length)];
+  const fromLeft = Math.random() < 0.5;
+  animals.push({
+    kind: 'animal', sid, x: fromLeft ? -60 : W + 60, y: GROUND - 4 + Math.random() * 14,
+    vx: 0, dir: fromLeft ? 1 : -1, phase: Math.random() * 4, state: 'wander',
+    wt: 1 + Math.random() * 2.5, lift: 0, riseY: 0, spin: 0, stun: 0, panic: 0,
+    cfg: CREATURES[sid].cfg,
+  });
+}
+function makeProp(kind, x, img, dispH, mass, value) {
+  const im = IMG[img]; const w = dispH * im.width / im.height;
+  return { kind, img, x, y: GROUND, w, h: dispH, mass, value, lift: 0, riseY: 0, spin: 0, state: 'idle', taken: false };
+}
+function resetProps() {
+  props = [
+    makeProp('haybale', 210, 'haybale', 44, 2, 15), makeProp('haybale', 330, 'haybale', 44, 2, 15),
+    makeProp('barrel', 470, 'barrel', 46, 2, 15), makeProp('barrel', 640, 'barrel', 46, 2, 15),
+    makeProp('haybale', 760, 'haybale', 44, 2, 15),
+    makeProp('truck', 120, 'pickup', 62, 9, 150),
+    makeProp('tractor', 700, 'tractor', 74, 8, 120),
+    { kind: 'roof', img: 'barn_roof', x: 1052, y: GROUND - 215, w: 400, h: 115, mass: 14, value: 500, lift: 0, riseY: 0, spin: 0, state: 'idle', taken: false },
+  ];
+}
+function startDay(d) {
+  const cfg = dayConfig(d);
+  G.day = d; G.time = cfg.len; G.dayLen = cfg.len; G.quota = cfg.quota;
+  G.score = d === 1 ? 0 : G.score; G.haulMass = 0; G.tier = 0; G.combo = 0;
+  G.roofTaken = false; animals = []; forks = []; floaters = [];
+  farmer.x = 900; farmer.throwCd = 2.5; farmer.state = 'idle';
+  resetProps();
+  for (let i = 0; i < 6; i++) { spawnAnimal(); const a = animals[animals.length - 1]; a.x = 120 + Math.random() * (W - 240); }
+  spawnT = 1.2; G.state = 'play';
+  showBanner('DAY ' + d, 'QUOTA ' + cfg.quota + (cfg.wind ? ' · WINDY' : ''));
+  sfx.day();
+}
+function showBanner(t, s) {
+  document.getElementById('bannerTitle').textContent = t;
+  document.getElementById('bannerSub').textContent = s || '';
+  G.bannerT = 2.2;
+}
+function showCombo(txt) {
+  const el = document.getElementById('combo');
+  el.textContent = txt; el.style.opacity = 1;
+  el.style.transform = 'translate(-50%,-50%) scale(1.12)';
+  setTimeout(() => { el.style.transform = 'translate(-50%,-50%) scale(1)'; }, 90);
+  clearTimeout(showCombo._t); showCombo._t = setTimeout(() => { el.style.opacity = 0; }, 750);
+}
+function floater(x, y, txt, col = '#fff') { floaters.push({ x, y, txt, col, t: 1.1 }); }
+function puff(x, y, n = 6, col = 'rgba(214,196,150,') {
+  for (let i = 0; i < n; i++) parts.push({ x: x + (Math.random() - 0.5) * 26, y: y - Math.random() * 6, vx: (Math.random() - 0.5) * 60, vy: -20 - Math.random() * 40, t: 0.5 + Math.random() * 0.4, r: 3 + Math.random() * 5, col });
+}
+function sparkle(x, y) { parts.push({ x, y, vx: (Math.random() - 0.5) * 24, vy: 30 + Math.random() * 50, t: 0.4, r: 2 + Math.random() * 2, col: 'rgba(160,255,190,' }); }
+
+// ---------- capture / scoring ----------
+function capture(e) {
+  const mult = 1 + Math.min(G.combo, 12) * 0.25;
+  const pts = Math.round(e.cfg ? e.cfg.value * mult : e.value * mult);
+  G.score += pts; G.haulCount++;
+  G.haulMass += e.cfg ? e.cfg.mass : e.mass;
+  G.combo++; G.comboT = 2.6; G.bestCombo = Math.max(G.bestCombo, G.combo);
+  floater(ufo.x, ufo.y + 66, '+' + pts, e.kind === 'roof' ? '#ffe95e' : '#c8ffd9');
+  if (G.combo >= 3) showCombo('COMBO ×' + (1 + Math.min(G.combo, 12) * 0.25).toFixed(2).replace(/\.?0+$/, '') + '  (' + G.combo + ' CHAIN)');
+  if (e.kind === 'roof') { G.hitstop = 0.26; G.shake = 15; G.roofTaken = true; e.taken = true; sfx.big(); showBanner('THE WHOLE ROOF!', '+500 · LEGENDARY HAUL'); }
+  else if ((e.cfg && e.cfg.mass >= 6) || e.mass >= 8) { G.hitstop = Math.max(G.hitstop, 0.07); G.shake = Math.max(G.shake, 5); sfx.big(); }
+  else sfx.capture(G.combo);
+  const nt = tierFor(G.haulMass);
+  if (nt > G.tier) { G.tier = nt; showBanner('BEAM UPGRADE!', 'POWER ' + TIERS[nt].power.toFixed(1) + ' · WIDER BEAM'); sfx.tier(); }
+  e.state = 'gone';
+}
+function dropCargo() {
+  for (const e of [...animals, ...props]) {
+    if (e.state === 'rising') { e.state = 'falling'; e.spin = 0; }
+    if (e.state === 'sucking') { e.state = e.kind === 'animal' ? 'wander' : 'idle'; e.lift = 0; }
+  }
+}
+
+// ---------- update ----------
+function beamGeom() {
+  const sway = G.wind ? Math.sin(G.t * 0.9) * G.wind * 0.55 + Math.sin(G.t * 2.7) * G.wind * 0.2 : 0;
+  return { topX: ufo.x, botX: ufo.x + sway, halfW: TIERS[G.tier].width / 2, topY: ufo.y + 52, botY: GROUND + 6 };
+}
+function update(dt) {
+  G.t += dt;
+  if (G.bannerT > 0) { G.bannerT -= dt; document.getElementById('banner').style.opacity = Math.min(1, G.bannerT); }
+  if (G.hitstop > 0) { G.hitstop -= dt; return; } // freeze-frame juice; HUD timers exempt below
+  if (G.state !== 'play') return;
+  G.time -= dt;
+  if (G.time <= 0) {
+    if (G.score >= G.quota) { G.state = 'dayclear'; showBanner('DAY ' + G.day + ' CLEAR!', 'BONUS +250'); G.score += 250; setTimeout(() => { if (G.state === 'dayclear') startDay(G.day + 1); }, 2100); }
+    else { G.state = 'over'; sfx.over(); showGameOver(); }
+    beamHum(false); return;
+  }
+  const cfg = dayConfig(G.day);
+  // combo decay
+  if (G.comboT > 0) { G.comboT -= dt; if (G.comboT <= 0) G.combo = 0; }
+  // spawner keeps the farm stocked
+  spawnT -= dt;
+  const alive = animals.filter(a => a.state !== 'gone').length;
+  if (spawnT <= 0 && alive < cfg.maxAnimals) { spawnAnimal(); spawnT = 1.4 + Math.random() * 1.6; }
+  // ---- UFO movement: eased, banked ----
+  let ix = 0, iy = 0;
+  if (keys.ArrowLeft || keys.KeyA) ix -= 1; if (keys.ArrowRight || keys.KeyD) ix += 1;
+  if (keys.ArrowUp || keys.KeyW) iy -= 1; if (keys.ArrowDown || keys.KeyS) iy += 1;
+  let beamKey = keys.Space || keys.KeyJ || keys.KeyZ;
+  if (TC) { const ti = TC.getInput(); if (ti) { if (Math.abs(ti.x) > 0.12) ix = ti.x; if (Math.abs(ti.y) > 0.12) iy = ti.y; if (ti.a) beamKey = true; } }
+  if (mouse.active && !TC) { // desktop: saucer drifts toward the mouse
+    const dx = mouse.x - ufo.x, dy = mouse.y - ufo.y;
+    if (Math.abs(dx) > 14) ix = Math.max(-1, Math.min(1, dx / 90));
+    if (Math.abs(dy) > 14) iy = Math.max(-1, Math.min(1, dy / 90));
+    if (mouse.down) beamKey = true;
+  }
+  const ACC = 1500, MAXV = 430;
+  if (ufo.stun > 0) { ufo.stun -= dt; ix *= 0.25; iy *= 0.25; }
+  ufo.vx += ix * ACC * dt; ufo.vy += iy * ACC * dt;
+  ufo.vx -= ufo.vx * Math.min(1, 3.2 * dt); ufo.vy -= ufo.vy * Math.min(1, 3.2 * dt);
+  ufo.vx = Math.max(-MAXV, Math.min(MAXV, ufo.vx)); ufo.vy = Math.max(-MAXV, Math.min(MAXV, ufo.vy));
+  ufo.x += ufo.vx * dt + (G.wind ? Math.sin(G.t * 0.7) * 4 * dt : 0);
+  ufo.y += ufo.vy * dt + Math.sin(G.t * 2.1) * 9 * dt;
+  ufo.x = Math.max(70, Math.min(W - 70, ufo.x)); ufo.y = Math.max(84, Math.min(400, ufo.y));
+  ufo.tilt += ((ufo.vx * 0.00055) - ufo.tilt) * Math.min(1, 10 * dt);
+  ufo.beam = beamKey; G.beamOn = ufo.beam ? Math.min(1, (G.beamOn || 0) + dt * 6) : Math.max(0, (G.beamOn || 0) - dt * 9);
+  beamHum(ufo.beam && G.state === 'play');
+  const bg = beamGeom(), power = TIERS[G.tier].power;
+  // ---- suction & lifting ----
+  const liftables = [...animals, ...props].filter(e => e.state !== 'gone' && e.state !== 'rising' && e.state !== 'falling');
+  for (const e of liftables) {
+    const ex = e.x, ey = e.kind === 'roof' ? GROUND : e.y;
+    const inBeam = ufo.beam && Math.abs(ex - (bg.botX + (bg.topX - bg.botX) * (ey - bg.botY) / (bg.topY - bg.botY))) < bg.halfW && ey > ufo.y;
+    const mass = e.cfg ? e.cfg.mass : e.mass;
+    if (inBeam && power >= mass * 0.55) {
+      e.lift += dt * power / mass;
+      if (e.kind === 'animal') { e.state = 'sucking'; e.panic = 1; }
+      if (Math.random() < dt * 9) sparkle(ex + (Math.random() - 0.5) * 30, ey - Math.random() * 40);
+      if (e.lift >= 1) { e.state = 'rising'; e.spin = Math.random() * 6.28; if (e.kind === 'animal') puff(ex, GROUND, 5); }
+    } else {
+      if (e.state === 'sucking') { e.state = e.kind === 'animal' ? 'wander' : 'idle'; }
+      e.lift = Math.max(0, e.lift - dt * 1.6);
+    }
+  }
+  // rising: spiral up into the ship
+  for (const e of [...animals, ...props]) {
+    if (e.state === 'rising') {
+      e.riseY += dt * (300 + (e.cfg ? e.cfg.mass : e.mass) * 6);
+      e.spin += dt * 5.2;
+      const targetY = e.kind === 'roof' ? GROUND - 100 : e.y;
+      if (targetY - e.riseY <= ufo.y + 58) capture(e);
+    } else if (e.state === 'falling') {
+      e.riseY -= dt * 620;
+      if (e.riseY <= 0) { e.riseY = 0; e.state = e.kind === 'animal' ? 'wander' : 'idle'; e.lift = 0; if (e.kind === 'animal') { e.stun = 0.7; puff(e.x, GROUND, 7); } }
+    }
+  }
+  animals = animals.filter(a => a.state !== 'gone');
+  props = props.filter(p => p.kind === 'roof' || p.state !== 'gone');
+  // ---- animals wander / graze / panic ----
+  for (const a of animals) {
+    if (a.state === 'rising' || a.state === 'falling' || a.state === 'gone') continue;
+    if (a.stun > 0) { a.stun -= dt; continue; }
+    const inBeamNow = ufo.beam && Math.abs(a.x - bg.botX) < bg.halfW + 26;
+    let speed = 0;
+    if (a.state !== 'sucking') {
+      if (inBeamNow || a.panic > 0.35) { // flee the beam!
+        a.dir = a.x < bg.botX ? -1 : 1; speed = 120 + a.cfg.h * 0.5; a.panic = Math.max(a.panic, 0.8);
+        if (Math.random() < dt * 2) puff(a.x, GROUND, 1);
+      } else if (Math.abs(a.x - farmer.x) < 54 && farmer.state !== 'throw') { // shooed by Otis
+        a.dir = a.x < farmer.x ? -1 : 1; speed = 105;
+      } else {
+        a.wt -= dt;
+        if (a.wt <= 0) { a.wt = 1.5 + Math.random() * 3; a.dir = Math.random() < 0.42 ? 0 : (Math.random() < 0.5 ? -1 : 1); }
+        speed = a.dir === 0 ? 0 : 26 + a.cfg.h * 0.22;
+      }
+      if (a.lift > 0.2) speed *= 0.45; // the beam's grip slows escapees — suction should feel sticky
+    }
+    a.panic = Math.max(0, a.panic - dt * 0.5);
+    a.vx = speed * a.dir;
+    a.x += a.vx * dt;
+    if (a.x < 26) { a.x = 26; a.dir = 1; } if (a.x > W - 26) { a.x = W - 26; a.dir = -1; }
+    const sp = a.state === 'sucking' ? 30 : Math.abs(a.vx);
+    a.phase += (sp * dt) / a.cfg.stride * 4; // stride-coupled cycle, Stampede-style
+  }
+  // ---- farmer AI ----
+  updateFarmer(dt, cfg, bg);
+  // ---- pitchforks ----
+  for (const f of forks) {
+    f.vy += 900 * dt; f.x += f.vx * dt; f.y += f.vy * dt; f.rot += dt * 11;
+    if (Math.abs(f.x - ufo.x) < 74 && Math.abs(f.y - ufo.y) < 40) {
+      f.dead = true; ufo.stun = 0.65; G.shake = Math.max(G.shake, 7); G.hitstop = Math.max(G.hitstop, 0.09);
+      G.combo = 0; dropCargo(); sfx.hit(); floater(ufo.x, ufo.y - 60, 'CARGO LOST!', '#ff9d8a');
+    }
+    if (f.y > GROUND + 30) f.dead = true;
+  }
+  forks = forks.filter(f => !f.dead);
+  // ---- particles & floaters ----
+  for (const p of parts) { p.t -= dt; p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 60 * dt; }
+  parts = parts.filter(p => p.t > 0);
+  for (const f of floaters) { f.t -= dt; f.y -= 34 * dt; }
+  floaters = floaters.filter(f => f.t > 0);
+  G.shake = Math.max(0, G.shake - dt * 26);
+}
+
+function updateFarmer(dt, cfg, bg) {
+  // Otis defends: chase the animal the beam is working on, else patrol the herd.
+  let targetX = null;
+  const victim = [...animals, ...props].find(e => e.state === 'sucking' || e.state === 'rising' || (e.lift && e.lift > 0.05));
+  if (victim) targetX = victim.x;
+  else if (ufo.beam) targetX = bg.botX;
+  else { // patrol toward the most valuable animal near the beam side
+    let best = null, bd = 1e9;
+    for (const a of animals) { const d = Math.abs(a.x - farmer.x); if (d < bd) { bd = d; best = a; } }
+    if (best) targetX = best.x;
+  }
+  if (farmer.state === 'throw') {
+    farmer.windup -= dt;
+    if (farmer.windup <= 0) {
+      farmer.state = 'idle'; farmer.throwCd = cfg.throwCd * (0.85 + Math.random() * 0.3);
+      const dx = ufo.x - farmer.x, dy = ufo.y - (GROUND - 84);
+      const T = 0.78; // flight time — lead the saucer a touch
+      forks.push({ x: farmer.x + farmer.dir * 18, y: GROUND - 84, vx: (dx + ufo.vx * T * 0.45) / T, vy: dy / T - 0.5 * 900 * T, rot: 0 });
+      sfx.throw_();
+    }
+    return;
+  }
+  farmer.throwCd -= dt;
+  if (targetX !== null && targetX !== undefined) {
+    const dx = targetX - farmer.x;
+    farmer.dir = dx >= 0 ? 1 : -1;
+    const sp = Math.abs(dx) > 12 ? cfg.farmerSpeed : 0;
+    farmer.vx = sp * farmer.dir;
+    farmer.x += farmer.vx * dt;
+    farmer.phase += (Math.abs(farmer.vx) * dt) / 46 * 4;
+    // in range of the saucer's column and off cooldown? THROW.
+    if (farmer.throwCd <= 0 && Math.abs(ufo.x - farmer.x) < 300 && ufo.y > 120) {
+      farmer.state = 'throw'; farmer.windup = 0.28; farmer.dir = ufo.x >= farmer.x ? 1 : -1;
+    }
+  } else { farmer.vx = 0; }
+  farmer.x = Math.max(40, Math.min(W - 40, farmer.x));
+}
+
+// ---------- drawing ----------
+function drawCreature(a) {
+  const meta = CREATURES[a.sid]; if (!meta || !IMG[a.sid]) return;
+  const fi = ((Math.floor(a.phase) % 4) + 4) % 4;
+  const fr = meta.frames[fi]; const [cx, cy, cw, ch] = fr.crop;
+  const scale = a.cfg.h / ch;
+  const w = cw * scale, h = ch * scale;
+  const rising = a.state === 'rising' || a.state === 'falling';
+  const liftY = a.riseY || 0;
+  const spiralX = rising ? Math.cos(a.spin) * Math.max(4, 46 - liftY * 0.16) : 0;
+  const shrink = rising ? Math.max(0.55, 1 - liftY * 0.0011) : 1;
+  // shadow (shrinks/fades with height — the Stampede trick)
+  const shScale = Math.max(0.35, 1 - liftY * 0.0022);
+  ctx.fillStyle = 'rgba(20,40,16,' + (0.30 * shScale) + ')';
+  ctx.beginPath(); ctx.ellipse(a.x + spiralX * 0.4, GROUND + 8, w * 0.42 * shScale, 6 * shScale, 0, 0, 6.29); ctx.fill();
+  ctx.save();
+  ctx.translate(a.x + spiralX, a.y - liftY);
+  if (rising) ctx.rotate(Math.sin(a.spin) * 0.38);
+  ctx.scale((a.dir < 0 ? -1 : 1) * shrink, shrink);
+  if (a.state === 'sucking') ctx.rotate(Math.sin(G.t * 31) * 0.03);
+  ctx.drawImage(IMG[a.sid], cx, cy, cw, ch, -w / 2, -h, w, h);
+  ctx.restore();
+  if (a.lift > 0.04 && a.state !== 'rising') { // suction progress ring
+    ctx.strokeStyle = 'rgba(140,255,170,.9)'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.arc(a.x, a.y - a.cfg.h - 12 - liftY, 11, -1.57, -1.57 + a.lift * 6.29); ctx.stroke();
+  }
+}
+function drawProp(p) {
+  if (p.taken) return;
+  const im = IMG[p.img]; if (!im) return;
+  const rising = p.state === 'rising' || p.state === 'falling';
+  const liftY = p.riseY || 0;
+  const spiralX = rising ? Math.cos(p.spin) * Math.max(3, 40 - liftY * 0.13) : 0;
+  const shrink = rising ? Math.max(0.5, 1 - liftY * 0.001) : 1;
+  if (p.kind !== 'roof') {
+    const shScale = Math.max(0.35, 1 - liftY * 0.0022);
+    ctx.fillStyle = 'rgba(20,40,16,' + (0.28 * shScale) + ')';
+    ctx.beginPath(); ctx.ellipse(p.x + spiralX * 0.4, GROUND + 8, p.w * 0.42 * shScale, 6 * shScale, 0, 0, 6.29); ctx.fill();
+  }
+  ctx.save();
+  ctx.translate(p.x + spiralX, (p.kind === 'roof' ? p.y + p.h : GROUND) - liftY);
+  if (rising) ctx.rotate(Math.sin(p.spin) * (p.kind === 'roof' ? 0.1 : 0.4));
+  ctx.scale(shrink, shrink);
+  ctx.drawImage(im, -p.w / 2, -p.h, p.w, p.h);
+  ctx.restore();
+  if (p.lift > 0.04 && p.state !== 'rising') {
+    ctx.strokeStyle = 'rgba(140,255,170,.9)'; ctx.lineWidth = 4;
+    const cy = (p.kind === 'roof' ? p.y + 30 : GROUND - p.h - 12) - liftY;
+    ctx.beginPath(); ctx.arc(p.x, cy, 11, -1.57, -1.57 + p.lift * 6.29); ctx.stroke();
+  }
+}
+function drawFarmer() {
+  if (!FARMER || !IMG.farmer) return;
+  const throwing = farmer.state === 'throw';
+  const row = throwing ? 4 : (farmer.dir >= 0 ? 3 : 2);
+  const fi = throwing ? 0 : ((Math.floor(farmer.phase) % 4) + 4) % 4;
+  const bb = FARMER.rows[row][fi]; if (!bb) return;
+  const [bx, by, bx2, by2] = bb; const cw = bx2 - bx, ch = by2 - by;
+  const HGT = 96, scale = HGT / ch, w = cw * scale;
+  ctx.fillStyle = 'rgba(20,40,16,.3)';
+  ctx.beginPath(); ctx.ellipse(farmer.x, GROUND + 8, 26, 6, 0, 0, 6.29); ctx.fill();
+  ctx.drawImage(IMG.farmer, bx, by, cw, ch, farmer.x - (bx + cw / 2) * scale, GROUND - by2 * scale, w, ch * scale);
+  if (throwing) { // wind-up tell
+    ctx.fillStyle = '#ffdf5e'; ctx.font = '900 26px system-ui'; ctx.textAlign = 'center';
+    ctx.fillText('!', farmer.x, GROUND - 118 + Math.sin(G.t * 30) * 2);
+  }
+}
+function gradeColors() {
+  const p = 1 - G.time / G.dayLen; // 0 day -> 1 dusk over the round
+  const lerp = (a, b, t) => a + (b - a) * t;
+  const mix = (c1, c2, t) => [lerp(c1[0], c2[0], t) | 0, lerp(c1[1], c2[1], t) | 0, lerp(c1[2], c2[2], t) | 0];
+  return {
+    skyTop: mix([86, 164, 232], [52, 44, 104], p), skyBot: mix([178, 224, 248], [250, 150, 84], p),
+    hill: mix([96, 176, 92], [58, 84, 66], p), field: mix([110, 188, 84], [70, 116, 62], p),
+    dark: p,
+  };
+}
+function draw() {
+  const gc = gradeColors();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  ctx.setTransform(VIEW.s, 0, 0, VIEW.s, 0, 0);
+  ctx.save();
+  ctx.translate(0, VIEW.oy);
+  if (G.shake > 0) ctx.translate((Math.random() - 0.5) * G.shake, (Math.random() - 0.5) * G.shake * 0.7);
+  const topY = -VIEW.oy - 24, botY = H + VIEW.extraBelow + 24;
+  // sky
+  const sky = ctx.createLinearGradient(0, topY, 0, GROUND);
+  sky.addColorStop(0, `rgb(${gc.skyTop})`); sky.addColorStop(1, `rgb(${gc.skyBot})`);
+  ctx.fillStyle = sky; ctx.fillRect(-20, topY, W + 40, GROUND - topY);
+  // sun -> setting sun (rides near the top of the expanded sky)
+  const sunX = 1080 - gc.dark * 260, sunY = -VIEW.oy + 92 + gc.dark * 210;
+  ctx.fillStyle = gc.dark > 0.55 ? '#ffb35e' : '#fff3a0';
+  ctx.beginPath(); ctx.arc(sunX, sunY, 40, 0, 6.29); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.75)';
+  for (let i = 0; i < 5; i++) { const cx = ((i * 317 + 90 - G.t * 4) % (W + 200)) - 100; const cy = -VIEW.oy + 74 + (i % 3) * 44; ctx.beginPath(); ctx.ellipse(cx, cy, 52, 15, 0, 0, 6.29); ctx.ellipse(cx + 34, cy + 8, 38, 12, 0, 0, 6.29); ctx.fill(); }
+  // hills + field
+  ctx.fillStyle = `rgb(${gc.hill})`;
+  ctx.beginPath(); ctx.moveTo(0, GROUND); ctx.quadraticCurveTo(240, 470, 560, 560); ctx.quadraticCurveTo(880, 630, 1280, 520); ctx.lineTo(1280, GROUND); ctx.fill();
+  ctx.fillStyle = `rgb(${gc.field})`; ctx.fillRect(-20, GROUND - 26, W + 40, botY - (GROUND - 26));
+  ctx.fillStyle = 'rgba(60,120,44,.5)';
+  for (let i = 0; i < 40; i++) { const gx = (i * 173) % W; ctx.fillRect(gx, GROUND + 16 + (i * 37) % Math.max(44, Math.round(VIEW.extraBelow) + 74), 26, 4); }
+  // fence
+  ctx.fillStyle = '#8a6844';
+  for (let x = 16; x < W; x += 64) ctx.fillRect(x, GROUND - 44, 7, 46);
+  ctx.fillRect(0, GROUND - 40, W, 6); ctx.fillRect(0, GROUND - 20, W, 6);
+  // barn (roof hole shows once the roof is gone)
+  if (IMG.barn) {
+    const bw = 400, bh = bw * IMG.barn.height / IMG.barn.width;
+    ctx.drawImage(IMG.barn, 1052 - bw / 2, GROUND - bh + 6, bw, bh);
+    if (G.roofTaken) { ctx.fillStyle = 'rgba(24,12,8,.88)'; ctx.fillRect(1052 - 128, GROUND - bh + 16, 200, 74); }
+  }
+  // entities sorted by ground y for depth
+  const ents = [...props.filter(p => p.kind !== 'roof'), ...animals];
+  const roof = props.find(p => p.kind === 'roof');
+  if (roof && !roof.taken) drawProp(roof);
+  ents.sort((a, b) => (a.y || GROUND) - (b.y || GROUND));
+  for (const e of ents) { if (e.kind === 'animal') drawCreature(e); else drawProp(e); }
+  drawFarmer();
+  // pitchforks
+  for (const f of forks) {
+    ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rot);
+    ctx.strokeStyle = '#9aa2ad'; ctx.lineWidth = 4; ctx.beginPath(); ctx.moveTo(-13, 0); ctx.lineTo(13, 0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(13, -8); ctx.lineTo(13, 8); ctx.moveTo(8, -9); ctx.lineTo(8, 9); ctx.moveTo(18, -9); ctx.lineTo(18, 9); ctx.stroke();
+    ctx.strokeStyle = '#7a4a22'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-26, 0); ctx.lineTo(-12, 0); ctx.stroke();
+    ctx.restore();
+  }
+  // beam — the sky-hole
+  if (G.beamOn > 0.03) {
+    const bg = beamGeom(); const a = G.beamOn;
+    const flick = 0.86 + Math.sin(G.t * 23) * 0.05 + Math.sin(G.t * 47) * 0.04;
+    const grd = ctx.createLinearGradient(0, bg.topY, 0, bg.botY);
+    grd.addColorStop(0, 'rgba(150,255,180,' + (0.34 * a * flick) + ')');
+    grd.addColorStop(1, 'rgba(120,255,170,' + (0.13 * a * flick) + ')');
+    ctx.fillStyle = grd;
+    ctx.beginPath();
+    ctx.moveTo(bg.topX - 26, bg.topY);
+    ctx.lineTo(bg.botX - bg.halfW + Math.sin(G.t * 9) * 5, bg.botY);
+    ctx.lineTo(bg.botX + bg.halfW + Math.cos(G.t * 7.3) * 5, bg.botY);
+    ctx.lineTo(bg.topX + 26, bg.topY); ctx.closePath(); ctx.fill();
+    ctx.fillStyle = 'rgba(170,255,200,' + (0.30 * a) + ')';
+    ctx.beginPath(); ctx.ellipse(bg.botX, bg.botY - 2, bg.halfW, 11, 0, 0, 6.29); ctx.fill();
+    if (gc.dark > 0.4) { // at dusk the beam is a real light in the world
+      const lg = ctx.createRadialGradient(bg.botX, bg.botY - 60, 10, bg.botX, bg.botY - 60, 300);
+      lg.addColorStop(0, 'rgba(140,255,180,' + (0.16 * a * gc.dark) + ')'); lg.addColorStop(1, 'rgba(140,255,180,0)');
+      ctx.fillStyle = lg; ctx.fillRect(bg.botX - 300, bg.botY - 360, 600, 380);
+    }
+  }
+  // UFO
+  if (IMG.ufo) {
+    const uw = 176, uh = uw * IMG.ufo.height / IMG.ufo.width;
+    ctx.fillStyle = 'rgba(10,20,30,.25)';
+    ctx.beginPath(); ctx.ellipse(ufo.x, GROUND + 8, 62, 8, 0, 0, 6.29); ctx.fill();
+    ctx.save(); ctx.translate(ufo.x, ufo.y + Math.sin(G.t * 2.1) * 4); ctx.rotate(ufo.tilt);
+    if (ufo.stun > 0) ctx.rotate(Math.sin(G.t * 40) * 0.05);
+    ctx.drawImage(IMG.ufo, -uw / 2, -uh / 2, uw, uh);
+    ctx.restore();
+  }
+  // particles & floaters
+  for (const p of parts) { ctx.fillStyle = p.col + Math.max(0, p.t * 1.6) + ')'; ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.29); ctx.fill(); }
+  ctx.textAlign = 'center'; ctx.font = '900 21px system-ui';
+  for (const f of floaters) { ctx.globalAlpha = Math.min(1, f.t); ctx.fillStyle = f.col; ctx.fillText(f.txt, f.x, f.y); }
+  ctx.globalAlpha = 1;
+  // dusk vignette
+  if (gc.dark > 0.25) { ctx.fillStyle = 'rgba(16,14,48,' + ((gc.dark - 0.25) * 0.30) + ')'; ctx.fillRect(-20, topY, W + 40, botY - topY); }
+  ctx.restore();
+}
+
+// ---------- HUD / screens ----------
+const el = id => document.getElementById(id);
+function hud() {
+  el('score').textContent = G.score;
+  el('dayLabel').textContent = 'DAY ' + G.day;
+  el('timer').textContent = Math.max(0, Math.ceil(G.time));
+  el('timer').style.color = G.time < 11 ? '#ff9d8a' : '#fff';
+  el('quotaLabel').textContent = 'QUOTA ' + Math.min(G.score, G.quota) + ' / ' + G.quota;
+  el('quotaFill').style.width = Math.min(100, G.score / G.quota * 100) + '%';
+  el('haulLabel').textContent = 'HAUL ' + G.haulCount + ' · MASS ' + Math.round(G.haulMass);
+  el('tierPips').textContent = 'BEAM LV ' + (G.tier + 1) + ' / 5 · POWER ' + TIERS[G.tier].power.toFixed(1);
+}
+function showGameOver() {
+  const ov = el('overlay');
+  ov.querySelector('h1').textContent = 'SUNDOWN!';
+  ov.querySelectorAll('p')[0].innerHTML = 'You reached <b>Day ' + G.day + '</b> with a haul worth <b>' + G.score + '</b> points (' + G.haulCount + ' abducted, best chain ×' + G.bestCombo + '). The quota was ' + G.quota + ' — Farmer Otis keeps the rest of his farm… this time.';
+  ov.querySelectorAll('p')[1].textContent = 'Tip: chain quick lifts to raise your combo multiplier, and grow your beam on light animals before going for cows, the truck, and the barn roof.';
+  el('startBtn').textContent = 'PLAY AGAIN';
+  ov.classList.remove('hidden');
+}
+let started = false;
+function startFromInput() {
+  if (!started) return; // start only via the button/first gesture after load
+}
+function begin() {
+  audio();
+  el('overlay').classList.add('hidden');
+  started = true;
+  G.score = 0; G.haulCount = 0; G.bestCombo = 0;
+  startDay(1);
+}
+el('startBtn').addEventListener('click', begin);
+el('overlay').addEventListener('pointerdown', e => { if (e.target === el('overlay')) begin(); });
+
+// ---------- main loop ----------
+let last = 0;
+function frame(ts) {
+  requestAnimationFrame(frame);
+  const dt = window.__freeze ? 0 : Math.min(0.033, (ts - last) / 1000 || 0.016); last = ts;
+  update(dt); draw(); hud();
+}
+loadAll().then(() => {
+  // attract mode: a stocked farm behind the title card
+  resetProps();
+  for (let i = 0; i < 7; i++) { spawnAnimal(); const a = animals[animals.length - 1]; a.x = 100 + Math.random() * (W - 200); }
+  G.state = 'title';
+  requestAnimationFrame(frame);
+});
+window.__game = { G, ufo, farmer, get animals() { return animals; }, get props() { return props; }, get forks() { return forks; }, startDay, begin };
+</script>
+</body>
+</html>
