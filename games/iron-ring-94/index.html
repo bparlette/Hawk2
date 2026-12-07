@@ -1108,6 +1108,12 @@ const sfx = new SoundEngine();
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && sfx.ctx && sfx.ctx.state !== 'running') sfx.ctx.resume().catch(() => {});
 });
+// Phase 2 iOS-audio gap closure: a page restored from the back/forward cache
+// (pageshow) or a refocused window can come back with a suspended/interrupted
+// context even though visibilitychange already fired — re-init + resume there
+// too, so voices/music never start muted on iPhone.
+window.addEventListener('pageshow', () => { sfx.init(); if (sfx.ctx && sfx.ctx.state !== 'running') sfx.ctx.resume().catch(() => {}); });
+window.addEventListener('focus', () => { if (sfx.ctx && sfx.ctx.state !== 'running') sfx.ctx.resume().catch(() => {}); });
 window.__dbg = window.__dbg || {};
 Object.defineProperty(window.__dbg, 'audio', { enumerable: true, get: () => ({
   state: sfx.ctx ? sfx.ctx.state : 'no-context',
@@ -1121,6 +1127,44 @@ Object.defineProperty(window.__dbg, 'audio', { enumerable: true, get: () => ({
 // shuffle-bag picker and enumerate pools without playing a full bout.
 window.__dbg.boothPick = (c, e, f) => { const x = BOOTH.pick(BOOTH.chan(c), BOOTH.norm(e), BOOTH.norm(f || '')); return x ? x.file : null; };
 window.__dbg.boothPools = () => Object.keys(BOOTH.clips).map(k => k + '=' + BOOTH.clips[k].length).sort();
+
+// ============================================================
+// PERF TIERS (Phase 2): one startup benchmark, three density tiers.
+// ============================================================
+const PERF = (() => {
+  let ms = 999;
+  try {
+    const c = document.createElement('canvas'); c.width = W; c.height = 224;
+    const x = c.getContext('2d');
+    // best of 3 runs: the minimum is the cleanest read of raw canvas cost
+    // (a single run can be poisoned by a momentary GC/load spike at boot)
+    ms = 999;
+    for (let run = 0; run < 3; run++) {
+    const t0 = performance.now();
+    for (let i = 0; i < 48; i++) {
+      const g = x.createRadialGradient(192, 110, 4, 192, 110, 190);
+      g.addColorStop(0, 'rgba(255,228,176,0.22)'); g.addColorStop(1, 'rgba(255,200,130,0)');
+      x.fillStyle = g; x.fillRect(0, 0, W, 224);
+      x.fillStyle = '#161229'; x.fillRect((i * 7) % W, (i * 13) % 200, 60, 12);
+      x.globalCompositeOperation = 'lighter'; x.fillRect(0, 0, W, 40);
+      x.globalCompositeOperation = 'source-over';
+    }
+    x.getImageData(0, 0, 4, 4); // force rasterization before the clock stops
+    ms = Math.min(ms, performance.now() - t0);
+    }
+  } catch (e) { /* benchmark failure -> safest tier */ }
+  let tier = ms <= 26 ? 'high' : (ms <= 70 ? 'medium' : 'low');
+  try {
+    const q = new URLSearchParams(location.search).get('perf');
+    if (q === 'high' || q === 'medium' || q === 'low') tier = q;
+  } catch (e) {}
+  const T = {
+    high:   { crowdStep: 0, flashCap: 12, superParticles: 26 },
+    medium: { crowdStep: 2, flashCap: 7,  superParticles: 18 },
+    low:    { crowdStep: 4, flashCap: 4,  superParticles: 12 }
+  }[tier];
+  return { tier, benchMs: Math.round(ms * 10) / 10, crowdStep: T.crowdStep, flashCap: T.flashCap, superParticles: T.superParticles };
+})();
 
 // ============================================================
 // 3. ROSTER & 2.5D ARENA THEMES
@@ -1146,6 +1190,10 @@ const PLAYER_CONFIG = {
 const ROSTER_BASE = [
   {
     id: 'rico',
+    // DEPRECATED (Cherie, Dec 7 2026): kept in full — data/art/voice/music
+    // hooks stay wired; unreachable via LADDER filter below. To reactivate:
+    // remove this flag and re-add the id to LADDER.
+    deprecated: true,
     name: 'RICO SALAZAR',
     nick: '"METRO" RICO',
     weight: '154 LBS',
@@ -1168,6 +1216,10 @@ const ROSTER_BASE = [
   },
   {
     id: 'bruno',
+    // DEPRECATED (Cherie, Dec 7 2026): kept in full — data/art/voice/music
+    // hooks stay wired; unreachable via LADDER filter below. To reactivate:
+    // remove this flag and re-add the id to LADDER.
+    deprecated: true,
     name: 'BRUNO KOVACS',
     nick: '"BRICKHOUSE"',
     weight: '228 LBS',
@@ -1190,6 +1242,10 @@ const ROSTER_BASE = [
   },
   {
     id: 'kenji',
+    // DEPRECATED (Cherie, Dec 7 2026): kept in full — data/art/voice/music
+    // hooks stay wired; unreachable via LADDER filter below. To reactivate:
+    // remove this flag and re-add the id to LADDER.
+    deprecated: true,
     name: 'KENJI SATO',
     nick: '"SILK" SATO',
     weight: '168 LBS',
@@ -1328,7 +1384,8 @@ const NEWCOMERS = [
           band: [44, 60], bandBare: [26, 44], kit: [['jab', 3, 0], ['cross', 3, 24], ['hook', 2, 0], ['body', 1, 0], ['uppercut', 1, 0]] }
   },
   {
-    id: 'mori', name: 'KENZO TAKAHASHI', nick: '"IRON CRANE"',
+    id: 'mori', name: 'KENZO TAKAHASHI', // DEPRECATED (Cherie, Dec 7 2026): see rico note in ROSTER_BASE — data/art/voice hooks stay, unreachable via LADDER. Reactivate: clear flag + re-add 'mori' to LADDER.
+    deprecated: true, nick: '"IRON CRANE"',
     weight: '162 LBS', record: '31-1 (22 KO)', venue: 'TOKYO NEON DOME', arena: 'tokyo',
     style: 'KICKS & CHOPS • LONGEST LEGS • COUNTER-FIGHTER',
     stats: { spd: 8, pwr: 6, chin: 6 },
@@ -1517,9 +1574,17 @@ const NEWCOMERS = [
 ];
 
 // Championship ladder — escalating difficulty, Viktor stays the title bout.
-const LADDER = ['rico', 'chuckles', 'bruno', 'snake', 'mori', 'duke', 'kowalchuk',
-                'yamanaka', 'cometa', 'kenji', 'buck', 'aldric', 'rx94', 'nana', 'strongman', 'viktor'];
-const OPPONENTS = LADDER.map(id => ROSTER_BASE.concat(NEWCOMERS).find(o => o.id === id));
+// Phase 2 (Cherie, Dec 7 2026): rico (Salazar), bruno (Kovacs), kenji (Sato)
+// and mori (Takahashi) are DEPRECATED — flagged on their roster entries and
+// removed from this ladder, so they vanish from the select grid, the circuit
+// and every mode. Their data/art/voice/music hooks remain in the game.
+// The ladder renumbers cleanly over the 12 remaining opponents; Viktor is
+// still the title bout. (The .filter is a belt-and-braces guard: any future
+// deprecated entry dropped back into LADDER is still excluded.)
+const LADDER = ['chuckles', 'snake', 'duke', 'kowalchuk',
+                'yamanaka', 'cometa', 'buck', 'aldric', 'rx94', 'nana', 'strongman', 'viktor'];
+const _ALL_FIGHTERS = ROSTER_BASE.concat(NEWCOMERS);
+const OPPONENTS = LADDER.map(id => _ALL_FIGHTERS.find(o => o.id === id)).filter(o => o && !o.deprecated);
 const BASE_STYLES = {
   rico: 'BOXER • QUICK HANDS • LIGHT HITTER',
   bruno: 'BOXER • HEAVY HANDS • IRON CHIN',
@@ -1710,6 +1775,33 @@ function wasPressed(codes) {
   return false;
 }
 
+// ---- Measured input shaping (Phase 2, THE STANDARD) ----
+// deadzone: stick travel below 18% reads as zero (no drift).
+// curve: shaped = sign * ((mag - dz) / (1 - dz)) ^ 1.6 — the first half of
+// the throw commands only ~34% speed, so fine positioning is real; full
+// throw is still full speed. accel/decel: velocity may change by at most
+// 950 / 1500 units per second^2 — a capped response rate, no 0->88 snap.
+const INPUT_CFG = { deadzone: 0.18, curve: 1.6, accel: 950, decel: 1500 };
+function shapeAxis(v) {
+  const a = Math.abs(v);
+  if (a <= INPUT_CFG.deadzone) return 0;
+  const t = (a - INPUT_CFG.deadzone) / (1 - INPUT_CFG.deadzone);
+  return Math.sign(v) * Math.pow(Math.min(1, t), INPUT_CFG.curve);
+}
+function shapeStick(x, y) {
+  // Shape by magnitude (direction preserved), not per-axis, so diagonals
+  // keep their angle and only the throw is curved.
+  const m = Math.hypot(x, y);
+  if (m <= INPUT_CFG.deadzone || m < 1e-6) return { x: 0, y: 0 };
+  const s = shapeAxis(Math.min(1, m)) / m;
+  return { x: x * s, y: y * s };
+}
+function approachVel(cur, target, dt) {
+  const rate = Math.abs(target) < Math.abs(cur) ? INPUT_CFG.decel : INPUT_CFG.accel;
+  const d = target - cur, maxD = rate * dt;
+  return cur + Math.max(-maxD, Math.min(maxD, d));
+}
+
 const BIND = {
   left:  ['ArrowLeft', 'KeyA'],
   right: ['ArrowRight', 'KeyD'],
@@ -1732,34 +1824,34 @@ document.getElementById('screenWrap').addEventListener('mousedown', (e) => {
   const rect = canvas.getBoundingClientRect();
   const cx = ((e.clientX - rect.left) / rect.width) * W;
   const cy = ((e.clientY - rect.top) / rect.height) * H;
+  const hit = r => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h;
 
   if (game.screen === 'title') {
-    if (cy >= 100 && cy <= 122) {
-      game.titleMenuIdx = 0;
-      startSelectedMode();
-    } else if (cy >= 124 && cy <= 148) {
-      game.titleMenuIdx = 1;
-      startSelectedMode();
-    } else {
-      startSelectedMode();
+    if (settingsOpen) {
+      const rows = settingsRows();
+      for (let i = 0; i < rows.length; i++) {
+        if (hit(settingsRowRect(i))) { rows[i].act(); sfx.sfxSelect(); return; }
+      }
+      settingsOpen = false;
+      return;
     }
-  } else if (game.screen === 'select') {
-    {
-      for (let i = 0; i < OPPONENTS.length; i++) {
-        const r = selectCardRect(i);
-        if (cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) {
-          if (game.selectIndex === i) {
-            startBout(i, false);
-          } else {
-            game.selectIndex = i;
-            game.arena = ARENAS[OPPONENTS[i].arena];
-            sfx.sfxSelect();
-          }
-          return;
-        }
+    for (let i = 0; i < 3; i++) {
+      if (hit(titleBtnRect(i))) {
+        game.titleMenuIdx = i;
+        if (i === 2) { settingsOpen = true; sfx.sfxSelect(); }
+        else startSelectedMode();
+        return;
       }
     }
-    startBout(game.selectIndex, false);
+  } else if (game.screen === 'select') {
+    if (hit(selectFightRect())) { startBout(game.selectIndex, false); return; }
+    for (let i = 0; i < OPPONENTS.length; i++) {
+      if (hit(selectCardRect(i))) {
+        if (game.selectIndex === i) startBout(i, false);
+        else { game.selectIndex = i; game.arena = ARENAS[OPPONENTS[i].arena]; sfx.sfxSelect(); }
+        return;
+      }
+    }
   } else if (game.screen === 'tale') {
     game.stateTimer = 0.01;
   } else if (game.screen === 'between') {
@@ -1837,6 +1929,7 @@ function createFighter(cfg, isPlayer) {
     state: 'idle', // idle, walk, attack, guard, parry, dash, hit, dizzy, fall, down, getup, win
     stateTimer: 0,
     animTime: Math.random() * 4,
+    strideDist: 0, // Phase 2 footwork sync: cumulative distance travelled (drives the step cycle)
     move: null,
     movePhase: 'startup', // startup, active, recovery
     moveHit: false,
@@ -2064,7 +2157,7 @@ function updateProps(dt) {
 }
 
 function spawnHitParticles(wx, wz, wy, kind, dir) {
-  const count = kind === 'super' ? 26 : (kind === 'heavy' ? 16 : 9);
+  const count = kind === 'super' ? PERF.superParticles : (kind === 'heavy' ? 16 : 9); // PERF tier scales super bursts
   const colors = kind === 'super'
     ? ['#fff7b2', '#ffcf33', '#ff4757', '#ffffff']
     : (kind === 'heavy' ? ['#ffffff', '#ffe066', '#ff8c33', '#b8ebff'] : ['#ffffff', '#d4f6ff', '#ffe899']);
@@ -2864,8 +2957,14 @@ function updatePlayerInput(f, opp, dt) {
     return;
   }
 
-  const moveX = (isDown(BIND.right) ? 1 : 0) - (isDown(BIND.left) ? 1 : 0);
-  const moveZ = (isDown(BIND.down) ? 1 : 0) - (isDown(BIND.up) ? 1 : 0);
+  // Analog touch stick (window.__IR_TOUCH, set by the gptouch bridge) wins
+  // over the digital keys whenever it is deflected; the keys are the fallback.
+  const _touch = window.__IR_TOUCH || { x: 0, y: 0 };
+  const _shaped = shapeStick(_touch.x || 0, _touch.y || 0);
+  const _analog = _shaped.x !== 0 || _shaped.y !== 0;
+  const moveX = _analog ? _shaped.x : (isDown(BIND.right) ? 1 : 0) - (isDown(BIND.left) ? 1 : 0);
+  const moveZ = _analog ? _shaped.y : (isDown(BIND.down) ? 1 : 0) - (isDown(BIND.up) ? 1 : 0);
+  const moveDirX = Math.sign(moveX), moveDirZ = Math.sign(moveZ); // discrete uses (dash, cross/hook pick)
 
   // ---- Auto-combo assist (toggle: toolbar COMBO button / G) ----
   // While a string is live, Jab taps are buffered from any attack phase and
@@ -2898,14 +2997,14 @@ function updatePlayerInput(f, opp, dt) {
       startMove(f, 'jab');
       return;
     }
-    if (wasPressed(BIND.heavy) && moveZ > 0) {
+    if (wasPressed(BIND.heavy) && moveDirZ > 0) {
       f.comboStep = 3;
       startMove(f, f.sp >= 100 ? 'super' : 'uppercut');
       return;
     }
     if (wasPressed(BIND.heavy)) {
       f.comboStep = 3;
-      startMove(f, moveX === f.facing ? 'cross' : 'hook');
+      startMove(f, moveDirX === f.facing ? 'cross' : 'hook');
       return;
     }
     if (wasPressed(BIND.upper)) {
@@ -2924,7 +3023,7 @@ function updatePlayerInput(f, opp, dt) {
 
   // Dash / slip step
   if (wasPressed(BIND.dash)) {
-    startDash(f, moveX, moveZ);
+    startDash(f, moveDirX, moveDirZ);
     return;
   }
 
@@ -2941,9 +3040,9 @@ function updatePlayerInput(f, opp, dt) {
       f.guardHoldTime = 0;
     }
     f.guardHoldTime += dt;
-    // Slow guard shuffle
-    f.vx = moveX * 26;
-    f.vz = moveZ * 20;
+    // Slow guard shuffle (same shaped input, rate-capped)
+    f.vx = approachVel(f.vx, moveX * 26, dt);
+    f.vz = approachVel(f.vz, moveZ * 20, dt);
     return;
   } else if (f.state === 'guard') {
     f.state = 'idle';
@@ -2965,7 +3064,7 @@ function updatePlayerInput(f, opp, dt) {
   // Down + Heavy = the uppercut (the crouch IS the wind-up) — mirrors the
   // dedicated Upper key / A+B chord, which stay exactly as shipped. On touch
   // this is stick-down + B through the same keyboard bridge.
-  if (wasPressed(BIND.heavy) && moveZ > 0) {
+  if (wasPressed(BIND.heavy) && moveDirZ > 0) {
     f.comboStep = 1;
     f.autoStr = null;
     startMove(f, f.sp >= 100 ? 'super' : 'uppercut');
@@ -2974,7 +3073,7 @@ function updatePlayerInput(f, opp, dt) {
   if (wasPressed(BIND.heavy)) {
     f.comboStep = 1;
     f.autoStr = null;
-    startMove(f, moveX === f.facing ? 'cross' : 'hook');
+    startMove(f, moveDirX === f.facing ? 'cross' : 'hook');
     return;
   }
   if (wasPressed(BIND.jab)) {
@@ -2987,19 +3086,22 @@ function updatePlayerInput(f, opp, dt) {
     return;
   }
 
-  // 2.5D Footwork
+  // 2.5D Footwork — shaped input (deadzone + curve) with capped accel/decel:
+  // velocity eases toward the commanded speed instead of snapping to it.
   const wob = f.wobble > 0 ? KD.wobSpeed : 1;
   const spdX = 88 * wob;
   const spdZ = 66 * wob;
   if (moveX !== 0 || moveZ !== 0) {
-    const len = Math.hypot(moveX, moveZ);
-    f.vx = (moveX / len) * spdX;
-    f.vz = (moveZ / len) * spdZ;
+    const mag = Math.hypot(moveX, moveZ);
+    const cmag = Math.min(1, mag); // partial stick throw = partial speed; keys command full
+    f.vx = approachVel(f.vx, (moveX / mag) * spdX * cmag, dt);
+    f.vz = approachVel(f.vz, (moveZ / mag) * spdZ * cmag, dt);
     f.state = 'walk';
   } else {
-    f.vx *= 0.72;
-    f.vz *= 0.72;
-    f.state = 'idle';
+    f.vx = approachVel(f.vx, 0, dt);
+    f.vz = approachVel(f.vz, 0, dt);
+    if (Math.abs(f.vx) < 2 && Math.abs(f.vz) < 2) { f.vx = 0; f.vz = 0; f.state = 'idle'; }
+    else f.state = 'walk';
   }
 }
 
@@ -3447,8 +3549,10 @@ function updateAI(f, opp, dt) {
   applyAIMove(f, mx, mz, dt, mult);
 }
 
+const STRIDE_LEN = 44; // world units per full stride cycle (footwork sync)
 function updateFighter(f, opp, dt) {
   f.animTime += dt;
+  const _px0 = f.x, _pz0 = f.z; // footwork sync: displacement is measured at the integration step below
   if (f.flashTimer > 0) f.flashTimer -= dt;
   if (f.clinchAnim > 0) f.clinchAnim -= dt;
   if (f.clinchShotCd > 0) f.clinchShotCd -= dt;
@@ -3699,6 +3803,10 @@ function updateFighter(f, opp, dt) {
   // Apply velocity & ring bounds + rope bounce physics
   f.x += f.vx * dt;
   f.z += f.vz * dt;
+  // Footwork sync: accumulate the distance actually travelled this frame
+  // (z travel is foreshortened on screen, so it counts at 0.8x). The draw
+  // pose derives its step phase from this — no travel, no steps, no slide.
+  f.strideDist = (f.strideDist || 0) + Math.hypot(f.x - _px0, (f.z - _pz0) * 0.8);
 
   if (f.x < RING_LEFT) {
     const impact = Math.abs(f.vx);
@@ -4115,7 +4223,7 @@ function update(dt) {
       crowdFlashes.push({ x: game.camX * 0.5 + Math.random() * W, y: 40 + Math.random() * Math.max(10, MAT_Y_BACK - 60), life: 0.08 + Math.random() * 0.08 });
     }
   }
-  if (crowdFlashes.length < 12 && Math.random() < (0.03 + crowdExcitement * 0.25 + Math.abs(momF) * 0.12)) {
+  if (crowdFlashes.length < PERF.flashCap && Math.random() < (0.03 + crowdExcitement * 0.25 + Math.abs(momF) * 0.12)) {
     const biased = Math.random() < Math.abs(momF);
     const half = momF > 0 ? 0 : 1;
     crowdFlashes.push({
@@ -4129,15 +4237,20 @@ function update(dt) {
     if (crowdFlashes[i].life <= 0) crowdFlashes.splice(i, 1);
   }
 
-  // Title screen
+  // Title screen (Phase 2: three big options — Circuit / Exhibition / Settings)
   if (game.screen === 'title') {
     game.titleDemoTime += dt;
     game.camX = (WORLD_W - W) * 0.5 + Math.sin(game.titleDemoTime * 0.45) * 95;
-    if (wasPressed(BIND.up) || wasPressed(BIND.down)) {
-      game.titleMenuIdx = 1 - game.titleMenuIdx;
-      sfx.sfxSelect();
+    if (settingsOpen) {
+      if (wasPressed(BIND.ok) || wasPressed(BIND.guard)) { settingsOpen = false; sfx.sfxSelect(); }
+      return;
     }
-    if (wasPressed(BIND.ok)) startSelectedMode();
+    if (wasPressed(BIND.down)) { game.titleMenuIdx = (game.titleMenuIdx + 1) % 3; sfx.sfxSelect(); }
+    else if (wasPressed(BIND.up)) { game.titleMenuIdx = (game.titleMenuIdx + 2) % 3; sfx.sfxSelect(); }
+    if (wasPressed(BIND.ok)) {
+      if (game.titleMenuIdx === 2) { settingsOpen = true; sfx.sfxSelect(); }
+      else startSelectedMode();
+    }
     return;
   }
 
@@ -4948,7 +5061,7 @@ function drawArenaBackground(camX) {
     const ry = 66 + row * 12;
     pxRect(0, ry + 7, W, 5, row % 2 === 0 ? '#161229' : '#1d1736');
     const par = 0.42 + row * 0.08;
-    const step = 12 + (row % 3);
+    const step = 12 + (row % 3) + PERF.crowdStep; // PERF tier: fewer fans on weaker devices
     const off = -((camX * par) % step);
     for (let x = off - step; x < W + step; x += step) {
       const seed = Math.abs(Math.floor((x + camX * par) / step) * 31 + row * 17);
@@ -5880,6 +5993,7 @@ function drawFighterBody(f, camX, p) {
 
   // Compute dynamic animation offsets
   const t = f.animTime;
+  const stridePh = (f.strideDist || 0) * (Math.PI * 2 / STRIDE_LEN); // step phase from distance travelled, NOT the clock
   let bob = Math.sin(t * 7.5) * 1.4;
   let stride = 0;
   let lean = 0;
@@ -5893,8 +6007,8 @@ function drawFighterBody(f, camX, p) {
   const layRot = f.state === 'fall' ? -0.95 : (f.state === 'down' ? -1.48 : 0);
 
   if (f.state === 'walk') {
-    bob = Math.abs(Math.sin(t * 11)) * -2.2;
-    stride = Math.sin(t * 11) * 5;
+    bob = Math.abs(Math.sin(stridePh)) * -2.2;
+    stride = Math.sin(stridePh) * 5;
     lean = 1.5;
   } else if (f.state === 'dash') {
     bob = 2;
@@ -5904,6 +6018,7 @@ function drawFighterBody(f, camX, p) {
     backHand = { x: -2, y: -29 * Hmod };
   } else if (f.state === 'guard') {
     bob = 2;
+    stride = Math.sin(stridePh) * 1.6; // guard shuffle steps with travel too
     lean = -1;
     frontHand = { x: 9 * Wmod, y: -39 * Hmod };
     backHand = { x: 5 * Wmod, y: -38 * Hmod };
@@ -6468,6 +6583,16 @@ function drawPortrait(x, y, cfg, hurt, flip) {
   ctx.strokeRect(x + 0.5, y + 0.5, 21, 21);
 }
 
+// Phase 2: the 22x22 pixel portrait drawn at an integer-ish scale — the
+// select screen's big tiles and featured display are this, scaled up.
+function drawPortraitScaled(x, y, cfg, scale, hurt, flip) {
+  ctx.save();
+  ctx.translate(Math.round(x), Math.round(y));
+  ctx.scale(scale, scale);
+  drawPortrait(0, 0, cfg, hurt, flip);
+  ctx.restore();
+}
+
 function drawHUD() {
   const p1 = game.p1;
   const p2 = game.p2;
@@ -6629,11 +6754,51 @@ function drawHUD() {
 const titleDemoP1 = createFighter(PLAYER_CONFIG, true);
 const titleDemoP2 = createFighter(OPPONENTS[OPPONENTS.length - 1], false);
 
+// ============================================================
+// MENUS (Phase 2 — Cherie's Pillowfort rule: less is more).
+// ONE start screen, three LARGE touch-friendly buttons, big
+// readable text everywhere, no sub-menu maze. Every feature
+// stays reachable: Circuit + Exhibition here, Sound/CRT/TV/
+// Auto-Combo in the SETTINGS panel below (and still on the top
+// toolbar + the M/T/B/G keys, exactly as before).
+// ============================================================
+let settingsOpen = false;
+function titleBtnRect(i) {
+  const w = Math.min(330, W - 28), h = FILL_VIEW ? 58 : 34;
+  const y0 = FILL_VIEW ? Math.round(H * 0.42) : 98;
+  return { x: Math.round((W - w) / 2), y: y0 + i * (h + (FILL_VIEW ? 14 : 8)), w, h };
+}
+function settingsRowRect(i) {
+  const w = Math.min(336, W - 24), h = FILL_VIEW ? 56 : 30;
+  const y0 = FILL_VIEW ? Math.round(H * 0.28) : 52;
+  return { x: Math.round((W - w) / 2), y: y0 + i * (h + (FILL_VIEW ? 12 : 7)), w, h };
+}
+function settingsRows() {
+  return [
+    { label: 'SOUND',         val: () => sfx.enabled ? 'ON' : 'OFF', act: () => { sfx.init(); sfx.toggle(); } },
+    { label: 'CRT SCANLINES', val: () => crtOn ? 'ON' : 'OFF',       act: () => toggleCrt() },
+    { label: 'TV BROADCAST',  val: () => tvOn ? 'ON' : 'OFF',        act: () => toggleTv() },
+    { label: 'AUTO-COMBO',    val: () => autoCombo ? 'ON' : 'OFF',   act: () => toggleAuto() },
+    { label: 'BACK',          val: () => '',                         act: () => { settingsOpen = false; } }
+  ];
+}
+function drawBigButton(r, label, sel, accent) {
+  pxRect(r.x, r.y, r.w, r.h, sel ? '#2d2254' : 'rgba(18,14,34,0.88)');
+  ctx.strokeStyle = sel ? '#ffd54a' : (accent || '#4a3f75');
+  ctx.lineWidth = sel ? 3 : 2;
+  ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+  ctx.font = 'bold ' + (FILL_VIEW ? 17 : 11) + 'px monospace';
+  ctx.fillStyle = sel ? '#ffe873' : '#e6e0ff';
+  ctx.textAlign = 'center';
+  ctx.fillText(label, W / 2, r.y + r.h / 2 + (FILL_VIEW ? 6 : 4));
+}
+
 function drawTitleScreen() {
   const t = performance.now() * 0.001;
   titleDemoP1.x = RING_CENTER - 36 + Math.sin(t * 0.9) * 38;
   titleDemoP1.z = 54 + Math.cos(t * 1.1) * 18;
   titleDemoP1.animTime = t;
+  titleDemoP1.strideDist = t * 34; // demo men pace the ring: steps follow their travel
   titleDemoP1.state = Math.sin(t * 3.1) > 0.72 ? 'attack' : 'walk';
   titleDemoP1.move = MOVES.cross;
   titleDemoP1.moveKey = 'cross';
@@ -6642,6 +6807,7 @@ function drawTitleScreen() {
   titleDemoP2.x = titleDemoP1.x + 62;
   titleDemoP2.z = 54 - Math.cos(t * 1.1) * 14;
   titleDemoP2.animTime = t + 1.2;
+  titleDemoP2.strideDist = t * 30;
   titleDemoP2.state = Math.sin(t * 3.1) > 0.78 ? 'guard' : 'walk';
 
   drawArenaBackground(game.camX);
@@ -6658,124 +6824,209 @@ function drawTitleScreen() {
   ctx.fillRect(0, 0, W, H);
 
   ctx.textAlign = 'center';
-
   // 16-bit Metallic Logo
-  ctx.font = 'bold 30px monospace';
+  const logoY = FILL_VIEW ? Math.round(H * 0.20) : 66;
+  ctx.font = 'bold ' + (FILL_VIEW ? 40 : 30) + 'px monospace';
   ctx.fillStyle = '#160812';
-  ctx.fillText("IRON RING '94", W / 2 + 3, 69);
-  const grad = ctx.createLinearGradient(0, 42, 0, 72);
+  ctx.fillText("IRON RING '94", W / 2 + 3, logoY + 3);
+  const grad = ctx.createLinearGradient(0, logoY - 30, 0, logoY + 6);
   grad.addColorStop(0, '#fff7bd');
   grad.addColorStop(0.5, '#ffbb29');
   grad.addColorStop(1, '#d9322b');
   ctx.fillStyle = grad;
-  ctx.fillText("IRON RING '94", W / 2, 66);
+  ctx.fillText("IRON RING '94", W / 2, logoY);
 
-  ctx.font = 'bold 9px monospace';
-  ctx.fillStyle = '#54f0ff';
-  ctx.fillText('16-BIT 2.5D SIDE-SCROLLER BOXING CHAMPIONSHIP', W / 2, 82);
-
-  // Menu options
-  const opts = ['CHAMPIONSHIP CIRCUIT (' + OPPONENTS.length + ' BOUTS)', 'EXHIBITION BOUT (SELECT FIGHTER)'];
-  for (let i = 0; i < opts.length; i++) {
-    const sel = i === game.titleMenuIdx;
-    const y = 114 + i * 24;
-    pxRect(W / 2 - 118, y - 13, 236, 19, sel ? '#2d2254' : 'rgba(18,14,34,0.8)');
-    ctx.strokeStyle = sel ? '#ffd54a' : '#4a3f75';
-    ctx.lineWidth = 1;
-    ctx.strokeRect(W / 2 - 117.5, y - 12.5, 235, 18);
-    ctx.font = 'bold 10px monospace';
-    ctx.fillStyle = sel ? '#ffe873' : '#b8b0d8';
-    ctx.fillText((sel ? '> ' : '  ') + opts[i] + (sel ? ' <' : '  '), W / 2, y);
+  if (!settingsOpen) {
+    ctx.font = 'bold ' + (FILL_VIEW ? 13 : 9) + 'px monospace';
+    ctx.fillStyle = '#54f0ff';
+    ctx.fillText('16-BIT 2.5D BOXING CHAMPIONSHIP', W / 2, logoY + (FILL_VIEW ? 30 : 16));
   }
 
-  // Blink prompt
-  if (Math.floor(t * 2.5) % 2 === 0) {
-    ctx.font = 'bold 9px monospace';
+  if (settingsOpen) {
+    ctx.font = 'bold ' + (FILL_VIEW ? 22 : 14) + 'px monospace';
+    ctx.fillStyle = '#ffe052';
+    ctx.fillText('SETTINGS', W / 2, FILL_VIEW ? Math.round(H * 0.24) : 40);
+    const rows = settingsRows();
+    ctx.textAlign = 'left';
+    for (let i = 0; i < rows.length; i++) {
+      const r = settingsRowRect(i);
+      pxRect(r.x, r.y, r.w, r.h, 'rgba(18,14,34,0.92)');
+      ctx.strokeStyle = '#4a3f75'; ctx.lineWidth = 2;
+      ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+      ctx.font = 'bold ' + (FILL_VIEW ? 16 : 11) + 'px monospace';
+      ctx.fillStyle = '#e6e0ff';
+      ctx.fillText(rows[i].label, r.x + 16, r.y + r.h / 2 + (FILL_VIEW ? 6 : 4));
+      ctx.textAlign = 'right';
+      ctx.fillStyle = '#ffe873';
+      ctx.fillText(rows[i].val(), r.x + r.w - 16, r.y + r.h / 2 + (FILL_VIEW ? 6 : 4));
+      ctx.textAlign = 'left';
+    }
+    ctx.textAlign = 'center';
+    ctx.font = 'bold ' + (FILL_VIEW ? 13 : 9) + 'px monospace';
     ctx.fillStyle = '#ffffff';
-    ctx.fillText('PRESS ENTER OR CLICK TO STEP INTO THE RING', W / 2, 180);
+    ctx.fillText('TAP A ROW TO CHANGE IT', W / 2, settingsRowRect(rows.length - 1).y + settingsRowRect(0).h + (FILL_VIEW ? 44 : 26));
+    return;
   }
 
-  ctx.font = '8px monospace';
+  // Three LARGE buttons — the whole menu.
+  const opts = [
+    'CHAMPIONSHIP CIRCUIT (' + OPPONENTS.length + ' BOUTS)',
+    'EXHIBITION — PICK YOUR FIGHT',
+    'SETTINGS'
+  ];
+  for (let i = 0; i < opts.length; i++) {
+    drawBigButton(titleBtnRect(i), opts[i], i === game.titleMenuIdx);
+  }
+
+  ctx.font = 'bold ' + (FILL_VIEW ? 13 : 9) + 'px monospace';
+  ctx.fillStyle = '#ffffff';
+  const hintY = titleBtnRect(2).y + titleBtnRect(0).h + (FILL_VIEW ? 52 : 30);
+  if (Math.floor(t * 2.5) % 2 === 0) ctx.fillText('TAP A BUTTON — OR PRESS ENTER', W / 2, hintY);
+
+  ctx.font = (FILL_VIEW ? 11 : 8) + 'px monospace';
   ctx.fillStyle = '#9e94c4';
-  ctx.fillText('SIDESTEP UP/DOWN ON THE 2.5D MAT • PARRY WITH SPACE • CHAIN JAB-HOOK-UPPERCUT', W / 2, 206);
+  ctx.fillText('MOVE: STICK / WASD • JAB: A • CROSS: B • GUARD: HOLD B', W / 2, FILL_VIEW ? H - 26 : 206);
 }
 
-// Exhibition select: a grid of compact cards (one shared layout for drawing
-// AND click/tap hit-testing) plus a detail panel for the highlighted fighter.
-const SELECT_COLS = 8;
+// Exhibition select — FLAGSHIP REBUILD (Phase 2). The old select used only
+// the top ~40% of the phone screen (two rows of tiny heads over an empty
+// crowd void). This layout spreads across the FULL stage height: a grid of
+// BIG portrait tiles, a large featured-fighter panel for the highlighted
+// pick (portrait art showcased big — Neon supplies new art later; the
+// existing portraits scale up cleanly as placeholders), and one large
+// FIGHT button. One shared layout drives drawing AND hit-testing.
+const SELECT_COLS = 4;
 const _selRect = { x: 0, y: 0, w: 0, h: 0 };
+function selectGridTop() { return FILL_VIEW ? 78 : 34; }
 function selectCardRect(i) {
-  const cw = 44, ch = 38, gap = 3;
-  const startX = Math.round((W - (SELECT_COLS * cw + (SELECT_COLS - 1) * gap)) / 2);
-  _selRect.x = startX + (i % SELECT_COLS) * (cw + gap);
-  _selRect.y = 42 + Math.floor(i / SELECT_COLS) * (ch + gap);
+  const gap = FILL_VIEW ? 6 : 3;
+  const cw = Math.floor((W - 20 - (SELECT_COLS - 1) * gap) / SELECT_COLS);
+  const ch = FILL_VIEW ? 92 : 36;
+  _selRect.x = 10 + (i % SELECT_COLS) * (cw + gap);
+  _selRect.y = selectGridTop() + Math.floor(i / SELECT_COLS) * (ch + gap);
   _selRect.w = cw;
   _selRect.h = ch;
   return _selRect;
 }
+function selectGridBottom() {
+  const rows = Math.ceil(OPPONENTS.length / SELECT_COLS);
+  return selectGridTop() + rows * (FILL_VIEW ? 92 : 36) + (rows - 1) * (FILL_VIEW ? 6 : 3);
+}
+function selectFightRect() {
+  const h = FILL_VIEW ? 58 : 22;
+  return { x: 10, y: H - h - 6, w: W - 20, h };
+}
+function selectPanelRect() {
+  const top = selectGridBottom() + (FILL_VIEW ? 12 : 4);
+  const fr = selectFightRect();
+  return { x: 10, y: top, w: W - 20, h: Math.max(30, fr.y - top - (FILL_VIEW ? 12 : 4)) };
+}
+function wrapText(str, maxChars) {
+  const words = String(str).split(' ');
+  const lines = [];
+  let cur = '';
+  for (const wd of words) {
+    if ((cur + ' ' + wd).trim().length > maxChars && cur) { lines.push(cur); cur = wd; }
+    else cur = (cur + ' ' + wd).trim();
+  }
+  if (cur) lines.push(cur);
+  return lines;
+}
 
 function drawSelectScreen() {
   drawArenaBackground(RING_CENTER - W / 2);
-  ctx.fillStyle = 'rgba(10, 8, 22, 0.82)';
+  ctx.fillStyle = 'rgba(10, 8, 22, 0.84)';
   ctx.fillRect(0, 0, W, H);
 
   ctx.textAlign = 'center';
-  ctx.font = 'bold 14px monospace';
+  ctx.font = 'bold ' + (FILL_VIEW ? 24 : 14) + 'px monospace';
   ctx.fillStyle = '#ffe052';
-  ctx.fillText('SELECT OPPONENT', W / 2, 22);
-  ctx.font = '8px monospace';
+  ctx.fillText('SELECT OPPONENT', W / 2, FILL_VIEW ? 40 : 16);
+  ctx.font = 'bold ' + (FILL_VIEW ? 13 : 8) + 'px monospace';
   ctx.fillStyle = '#a89fd4';
-  ctx.fillText('ARROWS / STICK TO PICK — ENTER / A TO FIGHT', W / 2, 34);
+  ctx.fillText('YOU FIGHT AS DANNY "KID" VEGA', W / 2, FILL_VIEW ? 64 : 28);
 
+  // --- grid of BIG portrait tiles ---
   for (let i = 0; i < OPPONENTS.length; i++) {
     const o = OPPONENTS[i];
     const r = selectCardRect(i);
     const sel = i === game.selectIndex;
     pxRect(r.x, r.y, r.w, r.h, sel ? '#2a2052' : '#161229');
     ctx.strokeStyle = sel ? '#ffd54a' : '#403666';
-    ctx.lineWidth = sel ? 2 : 1;
-    ctx.strokeRect(r.x + 0.5, r.y + 0.5, r.w - 1, r.h - 1);
-    drawPortrait(r.x + r.w / 2 - 11, r.y + 3, o, false, true);
+    ctx.lineWidth = sel ? 3 : 1;
+    ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
+    const ps = FILL_VIEW ? 3 : 1.25; // portrait scale: 66px tiles on phone
+    drawPortraitScaled(r.x + r.w / 2 - 11 * ps, r.y + (FILL_VIEW ? 5 : 3), o, ps, false, true);
     ctx.textAlign = 'center';
-    ctx.font = 'bold 6px monospace';
+    ctx.font = 'bold ' + (FILL_VIEW ? 10 : 6) + 'px monospace';
     ctx.fillStyle = sel ? '#ffe673' : '#d0cae8';
-    ctx.fillText(o.name.split(' ').pop().slice(0, 9), r.x + r.w / 2, r.y + 34);
+    ctx.fillText(o.name.split(' ').pop().slice(0, 10), r.x + r.w / 2, r.y + r.h - (FILL_VIEW ? 8 : 4));
   }
 
-  // Detail panel
+  // --- featured fighter panel: the highlighted pick, LARGE ---
   const o = OPPONENTS[game.selectIndex];
-  const py = 126;
-  pxRect(10, py, W - 20, 66, '#161229');
+  const p = selectPanelRect();
+  pxRect(p.x, p.y, p.w, p.h, '#161229');
   ctx.strokeStyle = '#ffd54a';
-  ctx.lineWidth = 1;
-  ctx.strokeRect(10.5, py + 0.5, W - 21, 65);
-  drawPortrait(18, py + 8, o, false, true);
-  ctx.textAlign = 'left';
-  ctx.font = 'bold 9px monospace';
-  ctx.fillStyle = '#ffe673';
-  ctx.fillText(o.name, 46, py + 14);
-  ctx.font = '7px monospace';
-  ctx.fillStyle = '#54f0ff';
-  ctx.fillText(o.nick + '  ' + o.weight, 46, py + 24);
-  ctx.fillStyle = '#b4acd4';
-  ctx.fillText(o.record, 46, py + 34);
-  ctx.fillStyle = '#ffcf9a';
-  ctx.fillText(o.style || '', 18, py + 46);
-  ctx.fillStyle = '#ffffff';
-  ctx.fillText('VENUE: ' + o.venue + '   BOUT ' + (game.selectIndex + 1) + '/' + OPPONENTS.length, 18, py + 58);
-  const labels = [['SPD', o.stats.spd, '#42e368'], ['PWR', o.stats.pwr, '#ff5c5c'], ['CHN', o.stats.chin, '#ffcf33']];
-  for (let k = 0; k < 3; k++) {
-    const sy = py + 8 + k * 11;
-    ctx.fillStyle = '#c4bce6';
-    ctx.fillText(labels[k][0], W - 96, sy + 6);
-    pxRect(W - 74, sy + 1, 58, 5, '#0c0917');
-    pxRect(W - 73, sy + 2, Math.round(56 * (labels[k][1] / 10)), 3, labels[k][2]);
+  ctx.lineWidth = 2;
+  ctx.strokeRect(p.x + 1, p.y + 1, p.w - 2, p.h - 2);
+  if (FILL_VIEW) {
+    const ps = 4; // 88px featured portrait
+    drawPortraitScaled(p.x + 14, p.y + 14, o, ps, false, true);
+    const tx = p.x + 14 + 22 * ps + 16;
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 17px monospace';
+    ctx.fillStyle = '#ffe673';
+    ctx.fillText(o.name, tx, p.y + 34);
+    ctx.font = 'bold 12px monospace';
+    ctx.fillStyle = '#54f0ff';
+    ctx.fillText(o.nick, tx, p.y + 56);
+    ctx.font = '11px monospace';
+    ctx.fillStyle = '#c8c0e8';
+    ctx.fillText(o.weight + '  •  ' + o.record, tx, p.y + 78);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('BOUT ' + (game.selectIndex + 1) + ' OF ' + OPPONENTS.length, tx, p.y + 100);
+    // flow layout under the portrait: style, venue, then stat bars — a
+    // running cursor, so the block can never collide with itself
+    let fy = p.y + 22 * ps + 28;
+    ctx.fillStyle = '#ffcf9a';
+    ctx.font = '11px monospace';
+    const styleLines = wrapText(o.style || '', 34).slice(0, 2);
+    styleLines.forEach((ln) => { ctx.fillText(ln, p.x + 14, fy); fy += 15; });
+    ctx.fillStyle = '#c8c0e8';
+    ctx.fillText('VENUE: ' + o.venue, p.x + 14, fy + 4);
+    fy += 25;
+    // stat bars, big
+    const labels = [['SPD', o.stats.spd, '#42e368'], ['PWR', o.stats.pwr, '#ff5c5c'], ['CHN', o.stats.chin, '#ffcf33']];
+    const bw = 190;
+    for (let k = 0; k < 3; k++) {
+      const sy = fy + k * 22;
+      ctx.font = 'bold 12px monospace';
+      ctx.fillStyle = '#c4bce6';
+      ctx.fillText(labels[k][0], p.x + 14, sy + 11);
+      pxRect(p.x + 58, sy, bw, 12, '#0c0917');
+      pxRect(p.x + 59, sy + 1, Math.round((bw - 2) * (labels[k][1] / 10)), 10, labels[k][2]);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(String(labels[k][1]), p.x + 62 + bw, sy + 11);
+    }
+  } else {
+    const ps = 1.5;
+    drawPortraitScaled(p.x + 8, p.y + Math.max(2, (p.h - 33) / 2), o, ps, false, true);
+    const tx = p.x + 46;
+    ctx.textAlign = 'left';
+    ctx.font = 'bold 11px monospace';
+    ctx.fillStyle = '#ffe673';
+    ctx.fillText(o.name + '  ' + o.nick, tx, p.y + 13);
+    ctx.font = '8px monospace';
+    ctx.fillStyle = '#c8c0e8';
+    ctx.fillText(o.weight + ' • ' + o.record + ' • BOUT ' + (game.selectIndex + 1) + '/' + OPPONENTS.length + ' • ' + o.venue, tx, p.y + 24);
+    ctx.fillStyle = '#ffcf9a';
+    ctx.fillText((o.style || '') + '   SPD ' + o.stats.spd + ' · PWR ' + o.stats.pwr + ' · CHN ' + o.stats.chin, tx, p.y + 35);
   }
 
-  ctx.textAlign = 'center';
-  ctx.font = 'bold 9px monospace';
-  ctx.fillStyle = '#ffe052';
-  ctx.fillText('PRESS ENTER OR CLICK TO START BOUT', W / 2, 208);
+  // --- one big FIGHT button ---
+  const fr = selectFightRect();
+  drawBigButton(fr, 'FIGHT — ' + o.name, true, '#ff4757');
 }
 
 function drawTaleScreen() {
@@ -6797,7 +7048,7 @@ function drawTaleScreen() {
   pxRect(22, 58, 140, 118, '#1a1530');
   ctx.strokeStyle = '#ff4757'; ctx.strokeRect(22.5, 58.5, 139, 117);
   drawPortrait(81, 68, p1, false, false);
-  ctx.font = 'bold 10px monospace'; ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 12px monospace'; ctx.fillStyle = '#ffffff';
   ctx.fillText(p1.name, 92, 108);
   ctx.font = '8px monospace'; ctx.fillStyle = '#ff9494';
   ctx.fillText(p1.nick, 92, 120);
@@ -6815,7 +7066,7 @@ function drawTaleScreen() {
   pxRect(W - 162, 58, 140, 118, '#1a1530');
   ctx.strokeStyle = '#38a6ff'; ctx.strokeRect(W - 161.5, 58.5, 139, 117);
   drawPortrait(W - 103, 68, p2, false, true);
-  ctx.font = 'bold 10px monospace'; ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 12px monospace'; ctx.fillStyle = '#ffffff';
   ctx.fillText(p2.name, W - 92, 108);
   ctx.font = '8px monospace'; ctx.fillStyle = '#70d6ff';
   ctx.fillText(p2.nick, W - 92, 120);
@@ -7398,6 +7649,15 @@ function drawRingLight(camX) {
     ctx.closePath();
     ctx.fill();
   }
+  // crowd falloff: outside the pool the house goes dark (multiply, so the
+  // lit canvas is untouched and everything beyond it falls to black)
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  const fg = ctx.createRadialGradient(c.sx, c.groundY - 26 * c.scale, rx * 0.35, c.sx, c.groundY - 26 * c.scale, rx * 2.15);
+  fg.addColorStop(0, '#ffffff'); fg.addColorStop(0.55, '#cfc8bd'); fg.addColorStop(1, '#4a4552');
+  ctx.fillStyle = fg;
+  ctx.fillRect(c.sx - rx * 2.3, c.groundY - 340 * c.scale, rx * 4.6, 340 * c.scale + ry * 4);
+  ctx.restore();
   // pool on the canvas
   ctx.translate(c.sx, c.groundY);
   ctx.scale(1, ry / rx);
@@ -7499,7 +7759,7 @@ function loop(now) {
 }
 
 // Test / probe hook (read-only use by tools; harmless in play)
-window.__IR = { REPLAY, setTv, setAuto, getAuto: () => autoCombo, CRWD, THROWS, spawnSweatMist, enterClinch, BOOTH, KD, FX, BLOOD, splatBlood, drawScreenFX, updateFX, sfx, triggerKnockdown, drawRingsideForeground, drawFighter, startMove, project, PRESS, startPress, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
+window.__IR = { REPLAY, setTv, setAuto, PERF, INPUT_CFG, shapeAxis, shapeStick, updatePlayerInput, STRIDE_LEN, getAuto: () => autoCombo, CRWD, THROWS, spawnSweatMist, enterClinch, BOOTH, KD, FX, BLOOD, splatBlood, drawScreenFX, updateFX, sfx, triggerKnockdown, drawRingsideForeground, drawFighter, startMove, project, PRESS, startPress, game, OPPONENTS, MOVES, props, startBout, beginRound, createFighter, applyAIMove, separateFighters, updateFighter };
 
 // Auto-focus canvas on load
 canvas.focus();
@@ -7601,6 +7861,7 @@ function fireChord() {
 
 function pollTouch() {
   const ti = tc.getInput();
+  window.__IR_TOUCH = { x: ti.x, y: ti.y }; // Phase 2: raw analog vector for the game's shaped-input path
   const now = performance.now();
   const mag = Math.hypot(ti.x, ti.y);
 
