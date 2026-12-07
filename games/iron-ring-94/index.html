@@ -5388,76 +5388,135 @@ function drawRingForegroundRopes(camX) {
 }
 
 // ============================================================
-// 12. DETAILED 16-BIT PIXEL ART BOXER & REFEREE SPRITES
+// 12. HIGH-CRAFT 2D ARCADE BOXER & REFEREE SPRITES + ART ASSETS
 // ============================================================
+const ART_TITLE_POSTER = new Image();
+let ART_TITLE_READY = false;
+ART_TITLE_POSTER.onload = () => { ART_TITLE_READY = true; };
+ART_TITLE_POSTER.src = 'assets/art/title_poster.jpg';
+
+const ART_PORTRAITS = {};
+const ART_PORTRAIT_IDS = [
+  'danny', 'viktor', 'chuckles', 'strongman', 'snake', 'duke',
+  'kowalchuk', 'yamanaka', 'cometa', 'buck', 'aldric', 'rx94',
+  'nana', 'rico', 'bruno', 'kenji', 'mori'
+];
+for (const pid of ART_PORTRAIT_IDS) {
+  const img = new Image();
+  img.src = 'assets/portraits/' + pid + '.jpg';
+  ART_PORTRAITS[pid] = img;
+}
+
 function drawBox(x, y, w, h, fill, outline = '#120d1a', hi = null, sh = null) {
   const rx = Math.round(x), ry = Math.round(y), rw = Math.round(w), rh = Math.round(h);
+  const rad = Math.min(2.6, Math.min(rw, rh) * 0.28);
+  const useRound = rw >= 5 && rh >= 5;
   if (outline) {
     ctx.fillStyle = outline;
-    ctx.fillRect(rx - 1, ry - 1, rw + 2, rh + 2);
+    if (useRound) {
+      ctx.beginPath(); ctx.roundRect(rx - 1, ry - 1, rw + 2, rh + 2, rad + 0.8); ctx.fill();
+    } else {
+      ctx.fillRect(rx - 1, ry - 1, rw + 2, rh + 2);
+    }
   }
   ctx.fillStyle = fill;
-  ctx.fillRect(rx, ry, rw, rh);
+  if (useRound) {
+    ctx.beginPath(); ctx.roundRect(rx, ry, rw, rh, rad); ctx.fill();
+  } else {
+    ctx.fillRect(rx, ry, rw, rh);
+  }
+  if (SHADOW_PASS) return;
   // LIGHT_FLIP keeps the key light on the same SCREEN side whichever way the
   // sprite faces (the sprite is mirrored by ctx.scale(facing, 1))
-  const hw = Math.max(1, Math.floor(rw * 0.35)), sw = Math.max(1, Math.floor(rw * 0.3));
-  if (hi && rw >= 3) {
-    ctx.fillStyle = hi;
-    ctx.fillRect(LIGHT_FLIP ? rx + rw - hw : rx, ry, hw, Math.max(1, rh - 1));
-  }
-  if (sh && rw >= 3) {
-    ctx.fillStyle = sh;
-    ctx.fillRect(LIGHT_FLIP ? rx : rx + rw - sw, ry + 1, sw, Math.max(1, rh - 1));
+  const hw = Math.max(1, Math.floor(rw * 0.36)), sw = Math.max(1, Math.floor(rw * 0.30));
+  if ((hi || sh) && rw >= 3) {
+    ctx.save();
+    ctx.beginPath();
+    if (useRound) ctx.roundRect(rx, ry, rw, rh, rad); else ctx.rect(rx, ry, rw, rh);
+    ctx.clip();
+    if (hi) {
+      ctx.fillStyle = hi;
+      ctx.fillRect(LIGHT_FLIP ? rx + rw - hw : rx, ry, hw, Math.max(1, rh - 1));
+      // crisp top-edge specular rim
+      ctx.fillStyle = 'rgba(255,252,235,0.22)';
+      ctx.fillRect(LIGHT_FLIP ? rx + rw - Math.max(1, hw - 1) : rx, ry, Math.max(1, hw - 1), 1.5);
+    }
+    if (sh) {
+      ctx.fillStyle = sh;
+      ctx.fillRect(LIGHT_FLIP ? rx : rx + rw - sw, ry + 1, sw, Math.max(1, rh - 1));
+      ctx.fillStyle = 'rgba(10,6,20,0.24)';
+      ctx.fillRect(rx, ry + rh - 1.5, rw, 1.5);
+    }
+    ctx.restore();
   }
 }
 let LIGHT_FLIP = false;
 
 function drawGlove(x, y, size, pal, flashWhite, cuff = true) {
-  const r = Math.round(size);
+  const r = Math.max(2.5, size);
+  const cx = Math.round(x), cy = Math.round(y);
   const c0 = flashWhite ? '#ffffff' : pal[0];
   const c1 = flashWhite ? '#ffffff' : pal[1];
   const c2 = flashWhite ? '#ffffff' : pal[2];
-  // Outline
+  // Contoured leather glove silhouette (preserves crisp shadow silhouette too)
   ctx.fillStyle = '#120d1a';
-  ctx.fillRect(Math.round(x - r - 1), Math.round(y - r - 1), r * 2 + 2, r * 2 + 2);
-  // Main leather
+  ctx.beginPath(); ctx.ellipse(cx, cy, r + 1.3, r * 0.96 + 1.3, 0, 0, Math.PI * 2); ctx.fill();
   ctx.fillStyle = c0;
-  ctx.fillRect(Math.round(x - r), Math.round(y - r), r * 2, r * 2);
-  // Specular highlight
-  ctx.fillStyle = c2;
-  ctx.fillRect(Math.round(LIGHT_FLIP ? x : x - r + 1), Math.round(y - r + 1), Math.max(2, r - 1), Math.max(2, r - 1));
-  // Bottom shadow & wrist tape
+  ctx.beginPath(); ctx.ellipse(cx, cy, r, r * 0.94, 0, 0, Math.PI * 2); ctx.fill();
+  if (SHADOW_PASS) return;
+  // Leather core shadow + specular knuckle dome highlight
+  ctx.save();
+  ctx.beginPath(); ctx.ellipse(cx, cy, r, r * 0.94, 0, 0, Math.PI * 2); ctx.clip();
   ctx.fillStyle = c1;
-  ctx.fillRect(Math.round(x - r), Math.round(y + 1), r * 2, Math.max(1, r - 1));
-  if (cuff) {
+  ctx.fillRect(cx - r, cy + r * 0.12, r * 2, r);
+  ctx.fillStyle = c2;
+  ctx.beginPath(); ctx.ellipse(cx + (LIGHT_FLIP ? r * 0.25 : -r * 0.25), cy - r * 0.32, r * 0.55, r * 0.36, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.45)';
+  ctx.beginPath(); ctx.ellipse(cx + (LIGHT_FLIP ? r * 0.28 : -r * 0.28), cy - r * 0.42, r * 0.28, r * 0.16, 0, 0, Math.PI * 2); ctx.fill();
+  // Thumb crease line
+  ctx.strokeStyle = 'rgba(18,13,26,0.55)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.arc(cx + r * 0.15, cy + r * 0.1, r * 0.52, -0.4, 1.3); ctx.stroke();
+  ctx.restore();
+  if (cuff && !flashWhite) {
+    // Contrasting wrist cuff & white laces
+    ctx.fillStyle = '#120d1a';
+    ctx.fillRect(Math.round(cx - r * 0.95), Math.round(cy + r * 0.42), Math.round(r * 1.15), Math.max(2.5, r * 0.48));
     ctx.fillStyle = '#eef2fa';
-    ctx.fillRect(Math.round(x - r), Math.round(y + r - 2), Math.max(2, r), 2);
+    ctx.fillRect(Math.round(cx - r * 0.85), Math.round(cy + r * 0.5), Math.round(r * 0.95), Math.max(1.6, r * 0.32));
   }
 }
 
 function drawLimbSegment(x1, y1, x2, y2, thickness, fill, hi, sh) {
-  const steps = Math.max(3, Math.ceil(Math.hypot(x2 - x1, y2 - y1) / 2.2));
-  const r = thickness * 0.5;
-  ctx.fillStyle = '#120d1a';
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const x = Math.round(x1 + (x2 - x1) * t - r - 1);
-    const y = Math.round(y1 + (y2 - y1) * t - r - 1);
-    ctx.fillRect(x, y, Math.round(thickness + 2), Math.round(thickness + 2));
+  const ang = Math.atan2(y2 - y1, x2 - x1);
+  const nx = -Math.sin(ang), ny = Math.cos(ang);
+  ctx.save();
+  ctx.lineCap = 'round';
+  // Bold arcade ink contour
+  ctx.strokeStyle = '#120d1a';
+  ctx.lineWidth = thickness + 2.2;
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  // Base muscle/cloth fill
+  ctx.strokeStyle = fill;
+  ctx.lineWidth = thickness;
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  if (!SHADOW_PASS) {
+    // Directional anatomical rim highlight & core shadow
+    const side = LIGHT_FLIP ? 1 : -1;
+    const off = thickness * 0.22;
+    ctx.strokeStyle = hi;
+    ctx.lineWidth = Math.max(1.2, thickness * 0.34);
+    ctx.beginPath();
+    ctx.moveTo(x1 + nx * off * side, y1 + ny * off * side);
+    ctx.lineTo(x2 + nx * off * side, y2 + ny * off * side);
+    ctx.stroke();
+    ctx.strokeStyle = sh;
+    ctx.lineWidth = Math.max(1.2, thickness * 0.32);
+    ctx.beginPath();
+    ctx.moveTo(x1 - nx * off * side, y1 - ny * off * side);
+    ctx.lineTo(x2 - nx * off * side, y2 - ny * off * side);
+    ctx.stroke();
   }
-  for (let i = 0; i <= steps; i++) {
-    const t = i / steps;
-    const x = Math.round(x1 + (x2 - x1) * t - r);
-    const y = Math.round(y1 + (y2 - y1) * t - r);
-    ctx.fillStyle = fill;
-    ctx.fillRect(x, y, Math.round(thickness), Math.round(thickness));
-    const lw = Math.max(1, Math.round(thickness * 0.4)), lh = Math.max(1, Math.round(thickness * 0.45));
-    const far = Math.round(thickness * 0.6);
-    ctx.fillStyle = hi;
-    ctx.fillRect(LIGHT_FLIP ? x + far : x, y, lw, lh);
-    ctx.fillStyle = sh;
-    ctx.fillRect(LIGHT_FLIP ? x : x + far, y + Math.round(thickness * 0.55), lw, lh);
-  }
+  ctx.restore();
 }
 
 // ---- Outfit look tables (built once per roster row, no per-frame allocation) ----
@@ -6344,6 +6403,21 @@ function drawFighterBody(f, camX, p) {
   const torH = 18 * Hmod;
   const tx = -torW / 2 + lean * 0.65;
   drawTorso(f, O, L, tx, shY, torW, torH, hipY, t, flash, sk0, sk1, sk2, T0, T1, T2);
+  // Sculpted arcade pectoral & abdominal muscle definition on bare-chested fighters
+  if (!SHADOW_PASS && !flash && L.bareChest && O !== 'robot' && O !== 'knight') {
+    ctx.save();
+    ctx.fillStyle = sk2;
+    ctx.globalAlpha = 0.55;
+    ctx.fillRect(Math.round(tx + torW * 0.16), Math.round(shY + torH * 0.34), Math.round(torW * 0.68), 1.4);
+    ctx.fillRect(Math.round(tx + torW * 0.48), Math.round(shY + torH * 0.14), 1.2, Math.round(torH * 0.52));
+    ctx.fillRect(Math.round(tx + torW * 0.28), Math.round(shY + torH * 0.54), Math.round(torW * 0.44), 1.1);
+    ctx.fillRect(Math.round(tx + torW * 0.30), Math.round(shY + torH * 0.72), Math.round(torW * 0.40), 1.1);
+    ctx.fillStyle = sk0;
+    ctx.globalAlpha = 0.5;
+    ctx.fillRect(Math.round(tx + torW * 0.2), Math.round(shY + torH * 0.16), Math.round(torW * 0.26), 2);
+    ctx.fillRect(Math.round(tx + torW * 0.55), Math.round(shY + torH * 0.16), Math.round(torW * 0.24), 2);
+    ctx.restore();
+  }
 
   // ---- Head, face & headgear ----
   const hx = -4 + lean * 0.85 + headX;
@@ -6415,27 +6489,40 @@ function drawFighterBody(f, camX, p) {
     ctx.fillRect(Math.round(gx), Math.round(gy - gs), 1, gs * 2 + 1);
   }
 
-  // ---- Punch Motion Streaks ----
-  if (trailType) {
+  // ---- Punch Motion Smears & Sweat Spray (skipped during SHADOW_PASS for clean silhouettes) ----
+  if (trailType && !SHADOW_PASS) {
     ctx.save();
-    ctx.globalAlpha = 0.72;
+    ctx.lineCap = 'round';
     if (trailType === 'jab' || trailType === 'cross') {
       const y0 = -38 * Hmod;
-      ctx.fillStyle = trailType === 'cross' ? '#ffe066' : '#ffffff';
-      ctx.fillRect(8, Math.round(y0 - 2), trailType === 'cross' ? 20 : 15, 2);
-      ctx.fillRect(4, Math.round(y0 + 1), trailType === 'cross' ? 22 : 14, 1);
+      const len = trailType === 'cross' ? 28 : 20;
+      const g = ctx.createLinearGradient(0, y0, len + 10, y0);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0.55, trailType === 'cross' ? 'rgba(255,210,80,0.72)' : 'rgba(220,245,255,0.65)');
+      g.addColorStop(1, 'rgba(255,255,255,0.95)');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.moveTo(4, y0 - 1.5); ctx.lineTo(len + 10, y0 - 4.5); ctx.lineTo(len + 10, y0 + 4.5); ctx.lineTo(4, y0 + 1.5);
+      ctx.closePath(); ctx.fill();
+      // white-hot core streak + sweat droplets
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(10, Math.round(y0 - 0.8), len - 2, 1.6);
+      ctx.fillStyle = 'rgba(225,248,255,0.85)';
+      ctx.fillRect(len + 5, Math.round(y0 - 6), 2, 1.5);
+      ctx.fillRect(len + 8, Math.round(y0 + 5), 1.8, 1.5);
     } else if (trailType === 'hook') {
-      ctx.strokeStyle = '#ffcf54';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(8, -34 * Hmod, 20, -1.2, 0.35);
-      ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,190,65,0.52)'; ctx.lineWidth = 6.5;
+      ctx.beginPath(); ctx.arc(8, -34 * Hmod, 22, -1.35, 0.42); ctx.stroke();
+      ctx.strokeStyle = '#fff9d6'; ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.arc(8, -34 * Hmod, 22, -1.0, 0.38); ctx.stroke();
     } else if (trailType === 'uppercut' || trailType === 'super') {
-      ctx.strokeStyle = trailType === 'super' ? '#ff3b5c' : '#ffe866';
-      ctx.lineWidth = trailType === 'super' ? 5 : 3;
-      ctx.beginPath();
-      ctx.arc(10, -34 * Hmod, 20, 0.8, -1.1, true);
-      ctx.stroke();
+      const isSup = trailType === 'super';
+      ctx.strokeStyle = isSup ? 'rgba(255,55,95,0.68)' : 'rgba(255,220,85,0.58)';
+      ctx.lineWidth = isSup ? 9 : 6;
+      ctx.beginPath(); ctx.arc(10, -34 * Hmod, 22, 0.9, -1.25, true); ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = isSup ? 3.2 : 2.2;
+      ctx.beginPath(); ctx.arc(10, -34 * Hmod, 22, 0.5, -1.2, true); ctx.stroke();
     }
     ctx.restore();
   }
@@ -6533,6 +6620,31 @@ function drawParticlesAndPopups(camX) {
 // ============================================================
 function drawPortrait(x, y, cfg, hurt, flip) {
   pxRect(x, y, 22, 22, '#0d0a17');
+  const art = cfg && cfg.id ? ART_PORTRAITS[cfg.id] : null;
+  if (art && art.complete && art.naturalWidth > 0) {
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    ctx.beginPath();
+    ctx.rect(x + 1, y + 1, 20, 20);
+    ctx.clip();
+    if (flip) {
+      ctx.translate(x + 21, y + 1);
+      ctx.scale(-1, 1);
+      ctx.drawImage(art, 0, 0, 20, 20);
+    } else {
+      ctx.drawImage(art, x + 1, y + 1, 20, 20);
+    }
+    if (hurt) {
+      ctx.fillStyle = 'rgba(220, 28, 48, 0.42)';
+      ctx.fillRect(0, 0, 22, 22);
+    }
+    ctx.restore();
+    // Crisp arcade gold bevel frame
+    ctx.strokeStyle = hurt ? '#ff4757' : '#ffd54a';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x + 0.5, y + 0.5, 21, 21);
+    return;
+  }
   pxRect(x + 1, y + 1, 20, 20, hurt ? '#591622' : '#262042');
   ctx.save();
   ctx.translate(x + 11, y + 12);
@@ -6783,63 +6895,114 @@ function settingsRows() {
   ];
 }
 function drawBigButton(r, label, sel, accent) {
-  pxRect(r.x, r.y, r.w, r.h, sel ? '#2d2254' : 'rgba(18,14,34,0.88)');
-  ctx.strokeStyle = sel ? '#ffd54a' : (accent || '#4a3f75');
-  ctx.lineWidth = sel ? 3 : 2;
-  ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
-  ctx.font = 'bold ' + (FILL_VIEW ? 17 : 11) + 'px monospace';
-  ctx.fillStyle = sel ? '#ffe873' : '#e6e0ff';
+  ctx.save();
+  const gr = ctx.createLinearGradient(r.x, r.y, r.x, r.y + r.h);
+  if (sel) {
+    gr.addColorStop(0, 'rgba(66, 40, 118, 0.94)');
+    gr.addColorStop(1, 'rgba(26, 16, 54, 0.96)');
+  } else {
+    gr.addColorStop(0, 'rgba(22, 16, 42, 0.88)');
+    gr.addColorStop(1, 'rgba(10, 8, 22, 0.92)');
+  }
+  ctx.fillStyle = gr;
+  ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 6); ctx.fill();
+  // top chrome bevel highlight
+  ctx.fillStyle = sel ? 'rgba(255, 232, 115, 0.24)' : 'rgba(255, 255, 255, 0.08)';
+  ctx.fillRect(r.x + 4, r.y + 2, r.w - 8, 2);
+  ctx.strokeStyle = sel ? '#ffd54a' : (accent || '#5a4e8c');
+  ctx.lineWidth = sel ? 2.5 : 1.6;
+  ctx.beginPath(); ctx.roundRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2, 5); ctx.stroke();
+  ctx.font = 'bold ' + (FILL_VIEW ? 16 : 11) + 'px monospace';
+  ctx.fillStyle = '#0e0818';
   ctx.textAlign = 'center';
+  ctx.fillText(label, W / 2 + 1, r.y + r.h / 2 + (FILL_VIEW ? 7 : 5));
+  ctx.fillStyle = sel ? '#ffe873' : '#ece8ff';
   ctx.fillText(label, W / 2, r.y + r.h / 2 + (FILL_VIEW ? 6 : 4));
+  ctx.restore();
 }
 
 function drawTitleScreen() {
   const t = performance.now() * 0.001;
-  titleDemoP1.x = RING_CENTER - 36 + Math.sin(t * 0.9) * 38;
-  titleDemoP1.z = 54 + Math.cos(t * 1.1) * 18;
-  titleDemoP1.animTime = t;
-  titleDemoP1.strideDist = t * 34; // demo men pace the ring: steps follow their travel
-  titleDemoP1.state = Math.sin(t * 3.1) > 0.72 ? 'attack' : 'walk';
-  titleDemoP1.move = MOVES.cross;
-  titleDemoP1.moveKey = 'cross';
-  titleDemoP1.movePhase = Math.sin(t * 3.1) > 0.85 ? 'active' : 'startup';
+  if (ART_TITLE_READY) {
+    // Poster-grade arcade cabinet key art, cover-fitted for full vertical 390x844 phone fill & desktop
+    ctx.save();
+    ctx.imageSmoothingEnabled = true;
+    const iw = ART_TITLE_POSTER.naturalWidth, ih = ART_TITLE_POSTER.naturalHeight;
+    const sc = Math.max(W / iw, H / ih);
+    const dw = iw * sc, dh = ih * sc;
+    const dx = (W - dw) / 2, dy = (H - dh) / 2;
+    ctx.drawImage(ART_TITLE_POSTER, dx, dy, dw, dh);
+    // Animated energy pulse at the fist clash point
+    const pulse = 0.22 + Math.sin(t * 4.5) * 0.12;
+    const cg = ctx.createRadialGradient(W * 0.5, H * 0.52, 4, W * 0.5, H * 0.52, W * 0.38);
+    cg.addColorStop(0, `rgba(255, 230, 120, ${pulse})`);
+    cg.addColorStop(0.5, `rgba(255, 80, 60, ${pulse * 0.45})`);
+    cg.addColorStop(1, 'rgba(255, 80, 60, 0)');
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.fillStyle = cg; ctx.fillRect(0, 0, W, H);
+    ctx.globalCompositeOperation = 'source-over';
+    // Subtle dark vignette top & bottom so logo & menu buttons read with razor contrast
+    const vg = ctx.createLinearGradient(0, 0, 0, H);
+    vg.addColorStop(0, 'rgba(6, 4, 16, 0.62)');
+    vg.addColorStop(0.24, 'rgba(6, 4, 16, 0.12)');
+    vg.addColorStop(0.56, 'rgba(6, 4, 16, 0.18)');
+    vg.addColorStop(0.76, 'rgba(6, 4, 16, 0.72)');
+    vg.addColorStop(1, 'rgba(6, 4, 16, 0.88)');
+    ctx.fillStyle = vg; ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  } else {
+    titleDemoP1.x = RING_CENTER - 36 + Math.sin(t * 0.9) * 38;
+    titleDemoP1.z = 54 + Math.cos(t * 1.1) * 18;
+    titleDemoP1.animTime = t;
+    titleDemoP1.strideDist = t * 34;
+    titleDemoP1.state = Math.sin(t * 3.1) > 0.72 ? 'attack' : 'walk';
+    titleDemoP1.move = MOVES.cross;
+    titleDemoP1.moveKey = 'cross';
+    titleDemoP1.movePhase = Math.sin(t * 3.1) > 0.85 ? 'active' : 'startup';
 
-  titleDemoP2.x = titleDemoP1.x + 62;
-  titleDemoP2.z = 54 - Math.cos(t * 1.1) * 14;
-  titleDemoP2.animTime = t + 1.2;
-  titleDemoP2.strideDist = t * 30;
-  titleDemoP2.state = Math.sin(t * 3.1) > 0.78 ? 'guard' : 'walk';
+    titleDemoP2.x = titleDemoP1.x + 62;
+    titleDemoP2.z = 54 - Math.cos(t * 1.1) * 14;
+    titleDemoP2.animTime = t + 1.2;
+    titleDemoP2.strideDist = t * 30;
+    titleDemoP2.state = Math.sin(t * 3.1) > 0.78 ? 'guard' : 'walk';
 
-  drawArenaBackground(game.camX);
-  drawRingBackAndMat(game.camX);
-  const demoActors = [
-    { z: titleDemoP1.z, draw: () => drawFighter(titleDemoP1, game.camX) },
-    { z: titleDemoP2.z, draw: () => drawFighter(titleDemoP2, game.camX) }
-  ];
-  demoActors.sort((a, b) => a.z - b.z);
-  for (const act of demoActors) act.draw();
-  drawRingForegroundRopes(game.camX);
+    drawArenaBackground(game.camX);
+    drawRingBackAndMat(game.camX);
+    const demoActors = [
+      { z: titleDemoP1.z, draw: () => drawFighter(titleDemoP1, game.camX) },
+      { z: titleDemoP2.z, draw: () => drawFighter(titleDemoP2, game.camX) }
+    ];
+    demoActors.sort((a, b) => a.z - b.z);
+    for (const act of demoActors) act.draw();
+    drawRingForegroundRopes(game.camX);
 
-  ctx.fillStyle = 'rgba(10, 7, 20, 0.56)';
-  ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(10, 7, 20, 0.56)';
+    ctx.fillRect(0, 0, W, H);
+  }
 
   ctx.textAlign = 'center';
-  // 16-bit Metallic Logo
-  const logoY = FILL_VIEW ? Math.round(H * 0.20) : 66;
-  ctx.font = 'bold ' + (FILL_VIEW ? 40 : 30) + 'px monospace';
+  // Arcade Cabinet Metallic Chrome Logo
+  const logoY = FILL_VIEW ? Math.round(H * 0.16) : 58;
+  ctx.save();
+  ctx.font = 'bold ' + (FILL_VIEW ? 42 : 30) + 'px monospace';
+  ctx.lineWidth = FILL_VIEW ? 6 : 4;
+  ctx.strokeStyle = '#140812';
+  ctx.strokeText("IRON RING '94", W / 2, logoY);
   ctx.fillStyle = '#160812';
   ctx.fillText("IRON RING '94", W / 2 + 3, logoY + 3);
-  const grad = ctx.createLinearGradient(0, logoY - 30, 0, logoY + 6);
-  grad.addColorStop(0, '#fff7bd');
-  grad.addColorStop(0.5, '#ffbb29');
-  grad.addColorStop(1, '#d9322b');
+  const grad = ctx.createLinearGradient(0, logoY - 34, 0, logoY + 6);
+  grad.addColorStop(0, '#fff9cc');
+  grad.addColorStop(0.45, '#ffc433');
+  grad.addColorStop(0.72, '#e6422e');
+  grad.addColorStop(1, '#991220');
   ctx.fillStyle = grad;
   ctx.fillText("IRON RING '94", W / 2, logoY);
+  ctx.restore();
 
   if (!settingsOpen) {
-    ctx.font = 'bold ' + (FILL_VIEW ? 13 : 9) + 'px monospace';
+    ctx.font = 'bold ' + (FILL_VIEW ? 12.5 : 9) + 'px monospace';
     ctx.fillStyle = '#54f0ff';
-    ctx.fillText('16-BIT 2.5D BOXING CHAMPIONSHIP', W / 2, logoY + (FILL_VIEW ? 30 : 16));
+    ctx.fillText('ARCADE 2.5D BOXING CHAMPIONSHIP', W / 2, logoY + (FILL_VIEW ? 26 : 16));
   }
 
   if (settingsOpen) {
@@ -7031,71 +7194,103 @@ function drawSelectScreen() {
 
 function drawTaleScreen() {
   drawArenaBackground(RING_CENTER - W / 2);
-  ctx.fillStyle = 'rgba(9, 7, 18, 0.85)';
+  ctx.fillStyle = 'rgba(7, 5, 16, 0.86)';
   ctx.fillRect(0, 0, W, H);
+  // Diagonal red vs blue corner spotlight wash
+  ctx.save();
+  const rg = ctx.createLinearGradient(0, 0, W, H);
+  rg.addColorStop(0, 'rgba(230, 46, 61, 0.24)');
+  rg.addColorStop(0.5, 'rgba(20, 12, 38, 0.08)');
+  rg.addColorStop(1, 'rgba(41, 180, 255, 0.24)');
+  ctx.fillStyle = rg; ctx.fillRect(0, 0, W, H);
+  ctx.restore();
 
   const p1 = game.p1.cfg;
   const p2 = game.p2.cfg;
   ctx.textAlign = 'center';
-  ctx.font = 'bold 11px monospace';
+  const topY = FILL_VIEW ? Math.round(H * 0.12) : 24;
+  ctx.font = 'bold ' + (FILL_VIEW ? 13 : 11) + 'px monospace';
   ctx.fillStyle = '#54f0ff';
-  ctx.fillText(game.circuitMode ? ('CHAMPIONSHIP BOUT ' + (game.circuitStage + 1) + ' OF ' + OPPONENTS.length) : 'EXHIBITION MAIN EVENT', W / 2, 24);
-  ctx.font = 'bold 14px monospace';
+  ctx.fillText(game.circuitMode ? ('CHAMPIONSHIP BOUT ' + (game.circuitStage + 1) + ' OF ' + OPPONENTS.length) : 'EXHIBITION MAIN EVENT', W / 2, topY);
+  ctx.font = 'bold ' + (FILL_VIEW ? 20 : 14) + 'px monospace';
   ctx.fillStyle = '#ffe052';
-  ctx.fillText(p2.venue, W / 2, 42);
+  ctx.fillText(p2.venue, W / 2, topY + (FILL_VIEW ? 28 : 18));
 
-  // Left box (Player)
-  pxRect(22, 58, 140, 118, '#1a1530');
-  ctx.strokeStyle = '#ff4757'; ctx.strokeRect(22.5, 58.5, 139, 117);
-  drawPortrait(81, 68, p1, false, false);
-  ctx.font = 'bold 12px monospace'; ctx.fillStyle = '#ffffff';
-  ctx.fillText(p1.name, 92, 108);
-  ctx.font = '8px monospace'; ctx.fillStyle = '#ff9494';
-  ctx.fillText(p1.nick, 92, 120);
+  const cardW = FILL_VIEW ? Math.floor(W * 0.44) : 140;
+  const cardH = FILL_VIEW ? 210 : 118;
+  const cardY = FILL_VIEW ? Math.round(H * 0.25) : 58;
+  const ps = FILL_VIEW ? 4.2 : 1.9;
+  const pSize = 22 * ps;
+
+  // Left card (Player — Red Corner)
+  const lx = FILL_VIEW ? 12 : 22;
+  ctx.fillStyle = 'rgba(26, 18, 46, 0.92)';
+  ctx.beginPath(); ctx.roundRect(lx, cardY, cardW, cardH, 6); ctx.fill();
+  ctx.strokeStyle = '#ff4757'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(lx + 1, cardY + 1, cardW - 2, cardH - 2, 5); ctx.stroke();
+  drawPortraitScaled(lx + (cardW - pSize) / 2, cardY + 12, p1, ps, false, false);
+  ctx.font = 'bold ' + (FILL_VIEW ? 13 : 11) + 'px monospace'; ctx.fillStyle = '#ffffff';
+  ctx.fillText(p1.name, lx + cardW / 2, cardY + pSize + (FILL_VIEW ? 32 : 22));
+  ctx.font = 'bold ' + (FILL_VIEW ? 10 : 8) + 'px monospace'; ctx.fillStyle = '#ff9494';
+  ctx.fillText(p1.nick, lx + cardW / 2, cardY + pSize + (FILL_VIEW ? 50 : 34));
   ctx.fillStyle = '#c8c0e8';
-  ctx.fillText(p1.weight + ' • ' + p1.record, 92, 136);
+  ctx.fillText(p1.weight + ' • ' + p1.record, lx + cardW / 2, cardY + pSize + (FILL_VIEW ? 68 : 48));
   ctx.fillStyle = '#42e368';
-  ctx.fillText('RED CORNER', 92, 162);
+  ctx.fillText('RED CORNER', lx + cardW / 2, cardY + cardH - 12);
 
-  // VS
-  ctx.font = 'bold 24px monospace';
+  // VS Metallic Badge
+  ctx.save();
+  ctx.font = 'bold ' + (FILL_VIEW ? 32 : 24) + 'px monospace';
+  ctx.strokeStyle = '#140812'; ctx.lineWidth = 5;
+  ctx.strokeText('VS', W / 2, cardY + cardH / 2 + 10);
   ctx.fillStyle = '#ffe047';
-  ctx.fillText('VS', W / 2, 124);
+  ctx.fillText('VS', W / 2, cardY + cardH / 2 + 10);
+  ctx.restore();
 
-  // Right box (Opponent)
-  pxRect(W - 162, 58, 140, 118, '#1a1530');
-  ctx.strokeStyle = '#38a6ff'; ctx.strokeRect(W - 161.5, 58.5, 139, 117);
-  drawPortrait(W - 103, 68, p2, false, true);
-  ctx.font = 'bold 12px monospace'; ctx.fillStyle = '#ffffff';
-  ctx.fillText(p2.name, W - 92, 108);
-  ctx.font = '8px monospace'; ctx.fillStyle = '#70d6ff';
-  ctx.fillText(p2.nick, W - 92, 120);
+  // Right card (Opponent — Blue Corner)
+  const rx = W - lx - cardW;
+  ctx.fillStyle = 'rgba(26, 18, 46, 0.92)';
+  ctx.beginPath(); ctx.roundRect(rx, cardY, cardW, cardH, 6); ctx.fill();
+  ctx.strokeStyle = '#38a6ff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(rx + 1, cardY + 1, cardW - 2, cardH - 2, 5); ctx.stroke();
+  drawPortraitScaled(rx + (cardW - pSize) / 2, cardY + 12, p2, ps, false, true);
+  ctx.font = 'bold ' + (FILL_VIEW ? 13 : 11) + 'px monospace'; ctx.fillStyle = '#ffffff';
+  ctx.fillText(p2.name, rx + cardW / 2, cardY + pSize + (FILL_VIEW ? 32 : 22));
+  ctx.font = 'bold ' + (FILL_VIEW ? 10 : 8) + 'px monospace'; ctx.fillStyle = '#70d6ff';
+  ctx.fillText(p2.nick, rx + cardW / 2, cardY + pSize + (FILL_VIEW ? 50 : 34));
   ctx.fillStyle = '#c8c0e8';
-  ctx.fillText(p2.weight + ' • ' + p2.record, W - 92, 136);
+  ctx.fillText(p2.weight + ' • ' + p2.record, rx + cardW / 2, cardY + pSize + (FILL_VIEW ? 68 : 48));
   ctx.fillStyle = '#38a6ff';
-  ctx.fillText('BLUE CORNER', W - 92, 162);
+  ctx.fillText('BLUE CORNER', rx + cardW / 2, cardY + cardH - 12);
 
-  ctx.font = '8px monospace';
-  ctx.fillStyle = '#bfb6e0';
-  ctx.fillText('3 ROUNDS • 3 KNOCKDOWN TKO RULE • PRESS ENTER TO SKIP', W / 2, 202);
+  ctx.font = 'bold ' + (FILL_VIEW ? 11 : 8) + 'px monospace';
+  ctx.fillStyle = '#d4cceb';
+  ctx.fillText('3 ROUNDS • 3 KNOCKDOWN TKO • TAP / ENTER TO SKIP', W / 2, FILL_VIEW ? cardY + cardH + 46 : 202);
 }
 
 function drawBetweenScreen() {
-  ctx.fillStyle = '#110e21';
+  ctx.fillStyle = '#0e0a1d';
   ctx.fillRect(0, 0, W, H);
-  pxRect(18, 16, W - 36, H - 32, '#1a1533');
-  ctx.strokeStyle = '#ffd54a';
-  ctx.strokeRect(18.5, 16.5, W - 37, H - 33);
+  ctx.fillStyle = 'rgba(24, 18, 48, 0.94)';
+  ctx.beginPath(); ctx.roundRect(16, 16, W - 32, H - 32, 8); ctx.fill();
+  ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.roundRect(17, 17, W - 34, H - 34, 7); ctx.stroke();
 
   ctx.textAlign = 'center';
-  ctx.font = 'bold 14px monospace';
+  const hdrY = FILL_VIEW ? 62 : 42;
+  ctx.font = 'bold ' + (FILL_VIEW ? 18 : 14) + 'px monospace';
   ctx.fillStyle = '#ffe052';
-  ctx.fillText('CORNER BREAK — END OF ROUND ' + game.round, W / 2, 42);
+  ctx.fillText('CORNER BREAK — END OF ROUND ' + game.round, W / 2, hdrY);
 
   const p1 = game.p1, p2 = game.p2;
-  ctx.font = 'bold 9px monospace';
-  ctx.fillStyle = '#42e368'; ctx.fillText(p1.cfg.name, 110, 70);
-  ctx.fillStyle = '#ff9f2e'; ctx.fillText(p2.cfg.name, W - 110, 70);
+  const ps = FILL_VIEW ? 2.8 : 1.4;
+  drawPortraitScaled(FILL_VIEW ? 48 : 88, hdrY + 14, p1.cfg, ps, false, false);
+  drawPortraitScaled(W - (FILL_VIEW ? 48 : 88) - 22 * ps, hdrY + 14, p2.cfg, ps, false, true);
+
+  const nameY = hdrY + 22 * ps + (FILL_VIEW ? 34 : 26);
+  ctx.font = 'bold ' + (FILL_VIEW ? 12 : 9) + 'px monospace';
+  ctx.fillStyle = '#42e368'; ctx.fillText(p1.cfg.name, FILL_VIEW ? 78 : 110, nameY);
+  ctx.fillStyle = '#ff9f2e'; ctx.fillText(p2.cfg.name, W - (FILL_VIEW ? 78 : 110), nameY);
 
   const rows = [
     ['PUNCHES LANDED', p1.punchesLanded, p2.punchesLanded],
@@ -7103,17 +7298,17 @@ function drawBetweenScreen() {
     ['KNOCKDOWNS SUFFERED', p1.knockdownsTotal, p2.knockdownsTotal],
     ['HP RECOVERED', '+28%', '+28%']
   ];
-  ctx.font = '8px monospace';
+  ctx.font = 'bold ' + (FILL_VIEW ? 11 : 8) + 'px monospace';
   rows.forEach(([label, v1, v2], idx) => {
-    const y = 96 + idx * 20;
+    const y = nameY + (FILL_VIEW ? 38 : 22) + idx * (FILL_VIEW ? 32 : 20);
     ctx.fillStyle = '#a89fd4'; ctx.fillText(label, W / 2, y);
-    ctx.fillStyle = '#ffffff'; ctx.fillText(String(v1), 110, y);
-    ctx.fillText(String(v2), W - 110, y);
+    ctx.fillStyle = '#ffffff'; ctx.fillText(String(v1), FILL_VIEW ? 78 : 110, y);
+    ctx.fillText(String(v2), W - (FILL_VIEW ? 78 : 110), y);
   });
 
-  ctx.font = 'bold 9px monospace';
+  ctx.font = 'bold ' + (FILL_VIEW ? 12 : 9) + 'px monospace';
   ctx.fillStyle = '#54f0ff';
-  ctx.fillText('NEXT ROUND IN ' + Math.ceil(game.stateTimer) + 's  (ENTER TO CONTINUE)', W / 2, 192);
+  ctx.fillText('NEXT ROUND IN ' + Math.ceil(game.stateTimer) + 's  (TAP / ENTER)', W / 2, FILL_VIEW ? H - 46 : 196);
 }
 
 function drawResultScreen() {
