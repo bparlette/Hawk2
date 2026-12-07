@@ -1931,6 +1931,16 @@ function setAuto(on) {
 function toggleAuto() { setAuto(!autoCombo); }
 btnAuto.addEventListener('click', () => { toggleAuto(); canvas.focus(); });
 setAuto(autoCombo);
+
+// BIG HEADS mode (Cherie, Dec 7 2026): Neon's Round-3 friend heads on the
+// 10 mapped fighters (assets/bigheads/). Off by default; remembered with
+// the same ir94_ localStorage pattern as the other settings.
+let bigHeadsOn = false;
+try { bigHeadsOn = localStorage.getItem('ir94_bigheads') === '1'; } catch (e) {}
+function toggleBigHeads() {
+  bigHeadsOn = !bigHeadsOn;
+  try { localStorage.setItem('ir94_bigheads', bigHeadsOn ? '1' : '0'); } catch (e) {}
+}
 canvas.addEventListener('pointerdown', () => { if (REPLAY.on) endReplay(); });
 setTv(tvOn);
 btnMenu.addEventListener('click', () => { sfx.init(); goToTitle(); canvas.focus(); });
@@ -5437,6 +5447,60 @@ for (const pid of ART_PORTRAIT_IDS) {
   ART_PORTRAITS[pid] = img;
 }
 
+// ============================================================
+// BIG HEADS (Neon Round 3 — mounted per Cherie, Dec 7 2026).
+// 22x24 transparent PNG heads for the 10 mapped fighters. When
+// BIG HEADS is ON, drawHeadAuto draws the sprite at the neck in
+// place of the code-drawn head: same anchor (hx, hy) the stock
+// head uses, so the idle bob, leans, hit recoil and the rigid
+// fall/down rotation all carry the sprite with the body. The
+// silhouette shadow pass re-runs this same draw, so the big head
+// is in the shadow too. A white-silhouette twin of each sprite is
+// pre-rendered so the hit-flash still reads pure white. Facing is
+// inherited from the body transform (ctx is pre-scaled by facing),
+// which mirrors the sprite exactly like the stock art.
+// ============================================================
+const BIG_HEAD_FILES = {
+  danny: 'danny', viktor: 'volkov', strongman: 'otto', snake: 'cruz',
+  mori: 'kenzo', duke: 'tank', yamanaka: 'oshima', cometa: 'relampago',
+  buck: 'mercer', aldric: 'vane'
+};
+const BIG_HEADS = {};
+for (const fid of Object.keys(BIG_HEAD_FILES)) {
+  const img = new Image();
+  const rec = { img, white: null };
+  img.onload = () => {
+    try {
+      const c = document.createElement('canvas');
+      c.width = img.naturalWidth; c.height = img.naturalHeight;
+      const x = c.getContext('2d');
+      x.drawImage(img, 0, 0);
+      x.globalCompositeOperation = 'source-in';
+      x.fillStyle = '#ffffff';
+      x.fillRect(0, 0, c.width, c.height);
+      rec.white = c;
+    } catch (e) {}
+  };
+  img.src = 'assets/bigheads/' + BIG_HEAD_FILES[fid] + '.png';
+  BIG_HEADS[fid] = rec;
+}
+// Stock face box: 10x11, top-left at (hx, hy), neck line at hy+11.
+// The 22x24 sprite centres on the same face centre (hx+5) and its
+// bottom sits on the same neck line.
+function drawBigHead(f, hx, hy, flash) {
+  const rec = BIG_HEADS[f.cfg.id];
+  const im = (flash && rec.white) ? rec.white : rec.img;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(im, Math.round(hx - 6), Math.round(hy - 13), 22, 24);
+  ctx.restore();
+}
+function drawHeadAuto(f, O, hx, hy, t, flash, sk0, sk1, sk2, T0, T1, T2) {
+  const rec = bigHeadsOn ? BIG_HEADS[f.cfg.id] : null;
+  if (rec && rec.img.complete && rec.img.naturalWidth > 0) { drawBigHead(f, hx, hy, flash); return; }
+  drawHead(f, O, hx, hy, t, flash, sk0, sk1, sk2, T0, T1, T2);
+}
+
 function drawBox(x, y, w, h, fill, outline = '#120d1a', hi = null, sh = null) {
   const rx = Math.round(x), ry = Math.round(y), rw = Math.round(w), rh = Math.round(h);
   const rad = Math.min(2.6, Math.min(rw, rh) * 0.28);
@@ -6452,7 +6516,7 @@ function drawFighterBody(f, camX, p) {
   // ---- Head, face & headgear ----
   const hx = -4 + lean * 0.85 + headX;
   const hy = shY - 12 + headY;
-  drawHead(f, O, hx, hy, t, flash, sk0, sk1, sk2, T0, T1, T2);
+  drawHeadAuto(f, O, hx, hy, t, flash, sk0, sk1, sk2, T0, T1, T2);
 
   // Rim light from the overhead spotlights + sweat sheen when it's hard going
   if (!flash) {
@@ -6494,7 +6558,7 @@ function drawFighterBody(f, camX, p) {
     }
     // Arms-up poses (flex, press lift/hold): the face reads in front of the arms
     if (f.state === 'flex' || (f.state === 'press' && game.press && game.press.phase !== 'slam')) {
-      drawHead(f, O, hx, hy, t, flash, sk0, sk1, sk2, T0, T1, T2);
+      drawHeadAuto(f, O, hx, hy, t, flash, sk0, sk1, sk2, T0, T1, T2);
     }
     if (f.state === 'win') {
       drawBox(backHand.x - 9, backHand.y - 8, 14, 5, '#2b1c14', '#120d1a', '#4f3526', '#140c08');
@@ -6921,6 +6985,7 @@ function settingsRows() {
     { label: 'CRT SCANLINES', val: () => crtOn ? 'ON' : 'OFF',       act: () => toggleCrt() },
     { label: 'TV BROADCAST',  val: () => tvOn ? 'ON' : 'OFF',        act: () => toggleTv() },
     { label: 'AUTO-COMBO',    val: () => autoCombo ? 'ON' : 'OFF',   act: () => toggleAuto() },
+    { label: 'BIG HEADS',     val: () => bigHeadsOn ? 'ON' : 'OFF',  act: () => toggleBigHeads() },
     { label: 'BACK',          val: () => '',                         act: () => { settingsOpen = false; } }
   ];
 }
