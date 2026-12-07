@@ -932,13 +932,13 @@ const VOICE_PRIO = { ref: 3, corner: 2, pbp: 2, colora: 1, colorb: 1 };
 // Flagged in the DONE entry: reads as a real wrestler's catchphrase. Off
 // until the owner rules on it (remove the key to enable).
 const VOICE_BLOCK = new Set([]); // 'grunt|signature|brick' removed Dec 3 (owner order) — the line was reworded to "TOP ROPE TIME, BABY!" so it may play
-// Owner order Dec 3 (late): COMMENTARY OFF for now — just boxing sounds.
-// Booth channels (pbp / colora / colorb) never play; ref, crowd, grunts and
-// SFX stay. Owner verdict on the landed booth lines: too repetitive, too
-// soft and corny — the re-cut must be aggressive, mean, adult-rated.
-const COMMENTARY_OFF = true;
+// Owner order Dec 7: COMMENTARY ON. The aggressive re-cut landed (Algenib
+// won the voice pick Dec 6; 65 verified clips shipped) and the owner ordered
+// the voices pushed to the game. Shuffle-bag playback (see pick()) answers
+// the Dec 3 'too repetitive' verdict: no line repeats until its pool cycles.
+const COMMENTARY_OFF = false;
 const BOOTH = {
-  clips: {}, total: 0, decoded: 0, failed: 0, state: 'idle',
+  clips: {}, bags: {}, nextFree: 0, total: 0, decoded: 0, failed: 0, state: 'idle',
   cur: null, chant: null, grunts: {}, queue: [],
   last: {}, cd: {}, lastLine: -99, log: [], fired: {},
   norm(x) { return String(x || '').toLowerCase().replace(/[^a-z0-9]/g, ''); },
@@ -996,11 +996,18 @@ const BOOTH = {
   },
   pick(chan, ev, fighter) {
     const k1 = chan + '|' + ev + '|' + (fighter || ''), k0 = chan + '|' + ev + '|';
-    const list = ((this.clips[k1] && this.clips[k1].length) ? this.clips[k1] : this.clips[k0] || []).filter(c => c.buf);
+    const lk = (this.clips[k1] && this.clips[k1].length) ? k1 : k0;
+    const list = (this.clips[lk] || []).filter(c => c.buf);
     if (!list.length) return null;
-    const lk = fighter ? k1 : k0;
-    let opts = list.length > 1 ? list.filter(c => c.file !== this.last[lk]) : list;
-    const c = opts[Math.floor(Math.random() * opts.length)];
+    let bag = this.bags[lk];
+    if (!bag || !bag.length || bag.some(c => !list.includes(c))) {
+      bag = list.slice();
+      for (let i = bag.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); const t = bag[i]; bag[i] = bag[j]; bag[j] = t; }
+      // never open a fresh bag with the clip that closed the last one
+      if (bag.length > 1 && bag[bag.length - 1].file === this.last[lk]) { const t = bag[0]; bag[0] = bag[bag.length - 1]; bag[bag.length - 1] = t; }
+      this.bags[lk] = bag;
+    }
+    const c = bag.pop();
     this.last[lk] = c.file;
     return c;
   },
@@ -1039,9 +1046,9 @@ const BOOTH = {
       else { if (opts.queue !== false && this.queue.length < 2) this.queue.push({ chan, ev, opts, at: t }); return 'queued'; }
     }
     const src = c.createBufferSource(); src.buffer = clip.buf;
-    const g = c.createGain(); src.connect(g); g.connect(sfx.voiceBus); src.start();
+    const g = c.createGain(); src.connect(g); g.connect(sfx.voiceBus); src.start(Math.max(t, this.nextFree || 0));
     this.cur = { chan, pr, src, g };
-    src.onended = () => { if (this.cur && this.cur.src === src) { this.cur = null; this.next(); } };
+    src.onended = () => { this.nextFree = this.now() + 0.35; if (this.cur && this.cur.src === src) { this.cur = null; this.next(); } };
     return true;
   },
   cut() {
@@ -1110,6 +1117,10 @@ Object.defineProperty(window.__dbg, 'audio', { enumerable: true, get: () => ({
   booth: BOOTH.state, clips: BOOTH.total, decoded: BOOTH.decoded, decodeFailed: BOOTH.failed,
   speaking: BOOTH.cur ? BOOTH.cur.chan : null, fired: Object.assign({}, BOOTH.fired), lastLines: BOOTH.log.slice(-10)
 }) });
+// QA hooks (same pattern as __dbg.audio): lets a scripted probe exercise the
+// shuffle-bag picker and enumerate pools without playing a full bout.
+window.__dbg.boothPick = (c, e, f) => { const x = BOOTH.pick(BOOTH.chan(c), BOOTH.norm(e), BOOTH.norm(f || '')); return x ? x.file : null; };
+window.__dbg.boothPools = () => Object.keys(BOOTH.clips).map(k => k + '=' + BOOTH.clips[k].length).sort();
 
 // ============================================================
 // 3. ROSTER & 2.5D ARENA THEMES
@@ -2388,8 +2399,17 @@ function voiceGrunt(f, kind) {
   BOOTH.say('grunt', kind, { fighter: f.cfg.id, cd: kind === 'swing' ? 0.7 : 0.4 });
 }
 function voiceRoundStart() {
-  if (game.round !== 1) return;
+  if (game.round !== 1) {
+    // Between rounds, the corner talks: the cut man when the player is
+    // marked up ('CUT ME, MICK!'), corner advice the other rounds.
+    if (game.p1.hp < game.p1.maxHp * 0.65) BOOTH.say('corner', 'cutme', { cd: 0 });
+    else if (Math.random() < 0.5) BOOTH.say('corner', 'sweep', { cd: 0 });
+    return;
+  }
   const o = game.p2.cfg;
+  if (o.id === 'viktor') BOOTH.say('grunt', 'intro', { fighter: 'viktor', cd: 0 });
+  if (o.id === 'cometa') BOOTH.say('grunt', Math.random() < 0.5 ? 'float' : 'greatest', { fighter: 'cometa', cd: 0 });
+  if (o.id === 'duke' && Math.random() < 0.6) BOOTH.say('grunt', 'taunt', { fighter: 'duke', cd: 0 });
   BOOTH.say('ref', 'box', { cd: 0 });
   BOOTH.call(o.id === 'viktor' ? 'starttitle' : 'start', { always: true, cd: 0 });
   if (o.outfit === 'grandma') BOOTH.say('colorb', 'grandma', { cd: 0 });
@@ -2409,6 +2429,8 @@ function voiceCleanHit(atk, def, m, dmg) {
   VSTATE.quiet = 0;
   atk.streak = (atk.streak || 0) + 1; def.streak = 0;
   if (dmg >= 8 || m.kind !== 'light') voiceGrunt(def, 'hit');
+  if (def.cfg.id === 'snake' && dmg >= 14) BOOTH.say('grunt', 'shrug', { fighter: 'snake', cd: 12 });
+  if (atk.cfg.id === 'cometa' && atk.streak === 3) BOOTH.say('grunt', 'greatest', { fighter: 'cometa', cd: 20 });
   if (m.kind === 'super') BOOTH.call('superlanded', { cd: 8 });
   else if (m.kind === 'heavy' && dmg >= 14) BOOTH.call('heavyhit', { cd: 10 });
   if (atk.cfg.ai && atk.cfg.ai.dirty && /LOW BLOW/.test(m.name || '')) BOOTH.call('dirty', { cd: 20 });
@@ -2444,6 +2466,8 @@ function voiceKnockdown(victim, attacker, gasp) {
   // plays if the fight actually ends — see voiceFinish)
   const heavy = victim.knockdownsRound >= 2;
   BOOTH.call(heavy ? 'knockdownheavy' : 'knockdown', { dark: heavy, always: heavy, cd: 0 });
+  if (attacker.cfg.id === 'duke') BOOTH.say('grunt', 'taunt', { fighter: 'duke', cd: 10 });
+  if (Math.random() < 0.35) BOOTH.say('crowd', 'entertained', { cd: 25 });
   if (victim.knockdownsRound === 2) BOOTH.say('crowd', 'yousuck', { cd: 0 });
 }
 function voiceCount(n, down) {
@@ -2459,7 +2483,7 @@ function voiceFinish(winner, method) {
   const loser = winner === game.p1 ? game.p2 : game.p1;
   if (VSTATE.stop && VSTATE.stop.victim === loser) voiceStopResolve('waveoff');
   const dark = game.p2.cfg.id === 'viktor' || method === 'TKO';
-  if (method === 'K.O.') BOOTH.call('ko', { always: true, dark, cd: 0 });
+  if (method === 'K.O.') { BOOTH.call('ko', { always: true, dark, cd: 0 }); if (winner.isPlayer) BOOTH.say('crowd', 'entertained', { cd: 0 }); }
   else if (method === 'TKO') { BOOTH.say('ref', 'waveoff', { cd: 0 }); BOOTH.call('tko', { cd: 0 }); }
   else BOOTH.call('decision', { cd: 0 });
 }
@@ -2489,7 +2513,11 @@ function updateVoiceDirector(dt) {
     if (VSTATE.awayT[i] > 4) { VSTATE.awayT[i] = 0; BOOTH.say('crowd', 'runner', { cd: 25 }); }
   });
   // Finish him: the opponent is dizzy, or nearly out with nothing left
-  if (p2.state === 'dizzy' || (p2.hp < p2.maxHp * 0.15 && p2.stam < 10)) BOOTH.say('crowd', 'finishhim', { cd: 15 });
+  if (p2.state === 'dizzy' || (p2.hp < p2.maxHp * 0.15 && p2.stam < 10)) {
+    BOOTH.say('crowd', 'finishhim', { cd: 15 });
+    BOOTH.say('ref', 'finish', { cd: 15 });
+    if (p2.state === 'dizzy') BOOTH.say('corner', 'sweep', { cd: 25 });
+  }
   // Titan: the building swings to Viktor
   if (p2.cfg.id === 'viktor' && game.crowdMomentum <= -30) BOOTH.say('crowd', 'titan', { cd: 20 });
   // STOP THE FIGHT: booth on top 1.2 s after the chant + corner; survival = guard 2.5 s
@@ -4358,6 +4386,7 @@ function update(dt) {
       sfx.sfxBell(1);
       sfx.sfxCrowd(0.5);
       BOOTH.say('ref', 'boxafterkd', { cd: 0 });
+      BOOTH.call('save', { cd: 0 });
       if (down.saving) {
         // ONE DRAMATIC SAVE: up at nine, the building comes apart
         down.sp = 100;
