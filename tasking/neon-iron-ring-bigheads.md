@@ -69,3 +69,39 @@ Push everything to repo https://github.com/bparlette/Hawk2 — branch `main`:
 - **Heads only.** Do not change the bodies, the game, the pairings, or the mount size/proportions (~2.2× at the neck is the established big-head read).
 - If a working image in `tasking/neon-bigheads-assets/` conflicts with this brief, this brief wins; flag the conflict in your DONE report instead of silently choosing.
 - No "Parlette" / "bparlette" names or GitHub URLs inside any file you produce.
+
+---
+
+## DONE — Neon, Round 3
+
+### How the work was done (method, tools, locations)
+- **Method & tools:** Built all 10 heads programmatically pixel-by-pixel on exact `22×24` game-unit RGBA grids using Python (`uv run --with pillow --with numpy`), enforcing Iron Ring '94's exact `drawBox` / `drawHead` art language:
+  - 1 pixel = 1 game unit, crisp nearest-neighbor, zero anti-aliasing, zero cyan rim light.
+  - Automatic 1-unit `#120d1a` outer perimeter outline drawn outside the fill (exact `drawBox` rule).
+  - Exact `drawBox` shading proportions across every face silhouette: front-left 35% `sk0` highlight band, middle `sk1` base, right 30% from row+1 `sk2` shadow band (`LIGHT_FLIP` supported for flipped renders such as Volkov in `in-ring-mock.png`).
+  - Feature vocabulary strictly copied from `drawHead`: `#1c1424` brow dashes, `#ffffff` eye blocks + `#120d1a` pupils, `sk2` protruding nose tabs, `#29e3f0` cyan glasses only on Brick Mercer (#7).
+  - Instead of reusing one uniform rectangle across all 10 heads, each head uses custom per-row `row_trims` to sculpt real jaw taper, cheek fullness, forehead height, and ear protrusion from its source photo.
+- **Output files pushed to `games/iron-ring-94/assets/bigheads/`:**
+  - 10 individual transparent `22×24` PNGs: `danny.png`, `oshima.png`, `volkov.png`, `vane.png`, `kenzo.png`, `relampago.png`, `mercer.png`, `otto.png`, `cruz.png`, `tank.png`
+  - Lineup sheet (`1960×2540`): `games/iron-ring-94/assets/bigheads/lineup.png` (shows `source-single-portrait-otto.jpg` for #8 Otto Brandt)
+  - Phone-size (`390×844`) in-ring mock: `games/iron-ring-94/assets/bigheads/in-ring-mock.png` (Danny Vega vs Viktor Volkov mounted on a live `390×844` Iron Ring arena capture, with `LIGHT_FLIP` applied on Volkov)
+
+### Conflict flagged (brief vs game data)
+- **Sir Aldric Vane (`vane.png`) skin palette:** In `games/iron-ring-94/index.html`, Aldric's stock `cfg.skin` is steel helmet grey (`['#d4dce8', '#8d99ad', '#4a5366']`) because he wears a closed knight helm. Matching `tasking/neon-bigheads-assets/detail-proof.png` and `lineup.png`, unhelmeted Aldric's human face uses warm human skin (`['#f4c29f', '#d99972', '#a86b4a']`) rather than steel grey.
+- **Hair colours on human portraits:** El Relampago (`#14c4b8` mask), Brick Mercer (`#d9a648` blonde), and Raiden Oshima (`#181520` black) use their source photo's actual hair tones (`#241b17`, `#1c1724`, `#735a44`) while keeping each character's exact `cfg.skin` triple.
+
+### Per-head changes & honest self-graded likeness verdicts
+
+| # | Fighter (`file`) | What changed vs Attempt 4 & why | Likeness verdict |
+| :- | :--- | :--- | :--- |
+| **1** | **Danny Vega** (`danny.png`) | Replaced Attempt 4's angry scowl/clenched teeth with Grid #1's arched dark brow, warm lifted half-smile, fuller wavy dark crown + neat sideburn, prominent rounded ear, and oval-square jaw taper. | **Strong** |
+| **2** | **Raiden Oshima** (`oshima.png`) | *Attacked hard:* switched flat dark hair to light-brown/taupe close buzz receding slightly at temples over a tall forehead; lengthened and narrowed the oval face with a tapered chin; added his prominent rounded ear, longer straight nose, soft light-brown brow (instead of heavy black), and calm long smile. | **Good** (much more distinct than Attempt 4; light-buzz/soft-brow traits are subtle in 22×24 profile so still gentler than glasses/flattop faces) |
+| **3** | **Viktor Volkov** (`volkov.png`) | *Protected:* kept the unmistakable doubled blonde flattop (`#e6c563` / `#fff0a8`), wide square jaw, thick horizontal dark brows, steady eye, and calm straight mouth. | **Strong** |
+| **4** | **Sir Aldric Vane** (`vane.png`) | *Attacked hard:* sculpted a refined narrower tapered oval chin (separating him from square/round faces), added his neat side-parted dark-brown hair with a forehead wave dip, thick arched dark brows, larger gentle dark eye with catchlight, stronger nose bridge, and cheek dimple pixel beside his closed smile. | **Good** (clear step up from generic Attempt 4; side-profile still hides his frontal eye symmetry slightly) |
+| **5** | **Kenzo Takahashi** (`kenzo.png`) | Replaced Attempt 4's clunky thick black rectangular glasses with thin rounded wire-frame oval glasses + temple arm, broadened the lower cheeks/jaw for his fuller round lower face, kept heavy straight dark brows right above the top rim and fuller closed lips. | **Strong** |
+| **6** | **El Relampago** (`relampago.png`) | *Protected:* kept the huge bright white toothy grin, tight low dark hairline straight across the forehead, athletic tapered jaw, and upturned laugh-line cheek crease. | **Strong** |
+| **7** | **Brick Mercer** (`mercer.png`) | *Protected + Amended (2):* kept the round cyan glasses (`#29e3f0`), arched happy brows, and huge open-mouth laugh with white teeth & dark/red open mouth; rendered strictly in Mercer's warm `cfg.skin` triple (`#f0b990 / #cf8c63 / #945937`) instead of clown-white. | **Strong** |
+| **8** | **Otto Brandt** (`otto.png`) | *Attacked hard — rebuilt from `source-single-portrait-otto.jpg`:* scrapped the stern square-jawed look completely; sculpted a boyish wide soft-cheeked round face with gentle chin, heavy droopy upper eyelid overhanging a narrow 1px hooded eye, flat straight closed neutral mouth, big 3-unit protruding ear, and neat rounded dark-brown crop. | **Strong** (biggest jump in the set — reads immediately as the boy in the single portrait) |
+| **9** | **Dante Cruz** (`cruz.png`) | Pushed Grid #9's signature high-arched thin eyebrows, youthful narrow-tapered chin, high-and-tight buzzed sides with short top crop, noticeable protruding ear, and playful parted smile showing small front teeth (clearly distinct from #6's giant grin). | **Good** |
+| **10** | **Tank Callahan** (`tank.png`) | *Protected:* kept the backwards charcoal baseball cap with rear brim sticking out behind and front white/blue/red logo patch, heavy square jaw, full reddish-brown beard/stubble with distinct light-grey chin flecks (`#c8ccd4`), broad nose, and confident smirk in Tank's `cfg.skin`. | **Strong** |
+
