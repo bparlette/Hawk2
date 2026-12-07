@@ -925,7 +925,8 @@ class SoundEngine {
 // Channels: pbp, colora (hype), colorb (menace), ref, corner, crowd, grunt.
 // Rules: one voice line at a time (ref > corner = pbp > color: a higher
 // priority line cuts a lower one; commentary yields to the ref); never the
-// same clip twice in a row; per-event cooldowns; chants duck under voices;
+// same clip twice in a row, and (Dec 7 rule) never again within 4 fights;
+// per-event cooldowns; chants duck under voices;
 // the crowd count-along layers under the ref. No clip for an event =
 // silent fallback (the event is still logged in __dbg.audio).
 const VOICE_PRIO = { ref: 3, corner: 2, pbp: 2, colora: 1, colorb: 1 };
@@ -936,11 +937,31 @@ const VOICE_BLOCK = new Set([]); // 'grunt|signature|brick' removed Dec 3 (owner
 // won the voice pick Dec 6; 65 verified clips shipped) and the owner ordered
 // the voices pushed to the game. Shuffle-bag playback (see pick()) answers
 // the Dec 3 'too repetitive' verdict: no line repeats until its pool cycles.
+// Dec 7 the owner tightened it further: no saying may repeat in any of the
+// last 4 fights — see the fight/lastUsed filter inside BOOTH.pick().
 const COMMENTARY_OFF = false;
 const BOOTH = {
   clips: {}, bags: {}, nextFree: 0, total: 0, decoded: 0, failed: 0, state: 'idle',
   cur: null, chant: null, grunts: {}, queue: [],
   last: {}, cd: {}, lastLine: -99, log: [], fired: {},
+  // Owner rule (Dec 7, 2026): NO repeated sayings across fights. A clip
+  // that played in fight N is ineligible until fight N+4 — it must not
+  // have been used in any of the last 4 fights. The filter runs before
+  // the shuffle-bag draw; if NO clip in a pool is eligible, the event
+  // stays silent (no fallback repeat, ever). History persists across
+  // page loads via localStorage (same ir94_ pattern as other settings).
+  fight: 0, lastUsed: {},
+  histLoad() {
+    try {
+      const h = JSON.parse(localStorage.getItem('ir94_voice_hist') || 'null');
+      if (h) { this.fight = +h.fight || 0; this.lastUsed = h.lastUsed || {}; }
+    } catch (e) {}
+  },
+  histSave() {
+    try { localStorage.setItem('ir94_voice_hist', JSON.stringify({ fight: this.fight, lastUsed: this.lastUsed })); } catch (e) {}
+  },
+  beginFight() { this.fight++; this.histSave(); },
+  eligible(c) { const u = this.lastUsed[c.file]; return u === undefined || this.fight - u >= 4; },
   norm(x) { return String(x || '').toLowerCase().replace(/[^a-z0-9]/g, ''); },
   chan(x) {
     const c = this.norm(x);
@@ -997,7 +1018,11 @@ const BOOTH = {
   pick(chan, ev, fighter) {
     const k1 = chan + '|' + ev + '|' + (fighter || ''), k0 = chan + '|' + ev + '|';
     const lk = (this.clips[k1] && this.clips[k1].length) ? k1 : k0;
-    const list = (this.clips[lk] || []).filter(c => c.buf);
+    const decoded = (this.clips[lk] || []).filter(c => c.buf);
+    if (!decoded.length) return null;
+    // 4-fight no-repeat filter (owner rule, Dec 7): the bag draws only
+    // from eligible clips; a fully ineligible pool returns null = silent.
+    const list = decoded.filter(c => this.eligible(c));
     if (!list.length) return null;
     let bag = this.bags[lk];
     if (!bag || !bag.length || bag.some(c => !list.includes(c))) {
@@ -1009,6 +1034,8 @@ const BOOTH = {
     }
     const c = bag.pop();
     this.last[lk] = c.file;
+    this.lastUsed[c.file] = this.fight;
+    this.histSave();
     return c;
   },
   now() { return sfx.ctx ? sfx.ctx.currentTime : performance.now() / 1000; },
@@ -1094,6 +1121,7 @@ const BOOTH = {
     }
   }
 };
+BOOTH.histLoad();
 const PBP_EVENTS = new Set(['start', 'starttitle', 'heavyhit', 'knockdown', 'knockdownheavy', 'count67', 'count89', 'save',
   'supercharged', 'superlanded', 'presshold', 'pressslam', 'robotwindup', 'dive', 'disarm', 'boring', 'comeback', 'dirty', 'ko', 'tko',
   'decision', 'stopfight', 'stopwaveoff', 'stopsurvive']);
@@ -1127,6 +1155,7 @@ Object.defineProperty(window.__dbg, 'audio', { enumerable: true, get: () => ({
 // shuffle-bag picker and enumerate pools without playing a full bout.
 window.__dbg.boothPick = (c, e, f) => { const x = BOOTH.pick(BOOTH.chan(c), BOOTH.norm(e), BOOTH.norm(f || '')); return x ? x.file : null; };
 window.__dbg.boothPools = () => Object.keys(BOOTH.clips).map(k => k + '=' + BOOTH.clips[k].length).sort();
+window.__dbg.boothHist = () => ({ fight: BOOTH.fight, lastUsed: Object.assign({}, BOOTH.lastUsed) });
 
 // ============================================================
 // PERF TIERS (Phase 2): one startup benchmark, three density tiers.
@@ -2303,6 +2332,7 @@ function startSelectedMode() {
 }
 
 function startBout(oppIdx, isCircuit) {
+  BOOTH.beginFight(); // every bout (circuit or exhibition) advances the 4-fight no-repeat clock
   game.circuitMode = isCircuit;
   game.circuitStage = oppIdx;
   const opp = OPPONENTS[oppIdx];
