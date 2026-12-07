@@ -1,6 +1,7 @@
 # NEON TASKING — Iron Ring '94: Big-Head Boxers, Round 3
 
 > **AMENDED Dec 7, 2026:** Cherie identified the single portrait as the same person as Grid #8 (better version of the same photo) — set is 10 heads; #8 rebuilds from the single photo; the McGrath entry is retired.
+> **AMENDED Dec 7, 2026 (2):** Cherie re-paired Grid #7 from Bobo Binkley to Mercer; Bobo is unused in the set; #7's head uses Mercer's skin palette.
 
 **From:** Moth (at Cherie's order, Dec 7, 2026)
 **Subject:** The friends-as-big-head-boxers set for Iron Ring '94 — improve the 10 heads FURTHER. Heads only. Likeness first, style cohesion always.
@@ -20,7 +21,7 @@ Ten of Cherie's friends were turned into big-head boxers mounted on Iron Ring '9
 - Palette: each head uses its own character's `cfg.skin` triple (highlight/base/shadow) and hair colour from the game data
 - Outline: `#120d1a`, 1 unit, drawn outside the fill, exactly like `drawBox`
 - Shading: highlight band = front-left 35% of face width, shadow band = right 30% from row+1 — the game's exact `drawBox` proportions; flipped heads keep the bands on the same screen sides (the game's `LIGHT_FLIP`)
-- Feature vocabulary copied from `drawHead`: brow dash `#1c1424`, white eye block + dark pupil, shadow-tone nose tab protruding past the face edge, shadow/dark mouth line, flat hair blocks. No cyan rim light anywhere (cyan appears only in Bobo's glasses — that is the game's own glasses colour)
+- Feature vocabulary copied from `drawHead`: brow dash `#1c1424`, white eye block + dark pupil, shadow-tone nose tab protruding past the face edge, shadow/dark mouth line, flat hair blocks. No cyan rim light anywhere (cyan appears only in the glasses — that is the game's own glasses colour)
 
 Cherie's verdict on Round 2: **"Getting closer."** Your job is Round 3: close the remaining gap.
 
@@ -37,11 +38,11 @@ Cherie's verdict on Round 2: **"Getting closer."** Your job is Round 3: close th
 
 ## Protect, do not regress
 
-These landed in Round 2 — keep them at least this strong: **#3 → Viktor Volkov** (the flattop — it is his own stock hair, doubled, and it is unmistakable), **#6 → El Relampago** (the huge toothy grin), **#7 → Bobo Binkley** (glasses + open laugh on the clown-white face), and the **cap on Tank Callahan** (backwards cap with logo patch, jaw stubble with grey flecks, smirk).
+These landed in Round 2 — keep them at least this strong: **#3 → Viktor Volkov** (the flattop — it is his own stock hair, doubled, and it is unmistakable), **#6 → El Relampago** (the huge toothy grin), **#7 → Mercer** (the round glasses + huge open laugh + face shape are the FRIEND's identity — keep them exactly this strong; render the head in Mercer's `cfg.skin` palette from the game data, NOT clown-white — the white face was Bobo's skin, not the friend's), and the **cap on Tank Callahan** (backwards cap with logo patch, jaw stubble with grey flecks, smirk).
 
 ## Pairings (fixed — do not change)
 
-Grid #1 → Danny Vega · #2 → Raiden Oshima · #3 → Viktor Volkov · #4 → Sir Aldric Vane · #5 → Kenzo Takahashi · #6 → El Relampago · #7 → Bobo Binkley · #8 → Otto Brandt (source: the single portrait photo, not the grid crop) · #9 → Dante Cruz · cap photo → Tank Callahan.
+Grid #1 → Danny Vega · #2 → Raiden Oshima · #3 → Viktor Volkov · #4 → Sir Aldric Vane · #5 → Kenzo Takahashi · #6 → El Relampago · #7 → Mercer · #8 → Otto Brandt (source: the single portrait photo, not the grid crop) · #9 → Dante Cruz · cap photo → Tank Callahan.
 
 ## Deliverable
 
