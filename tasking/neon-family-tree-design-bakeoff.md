@@ -46,4 +46,23 @@ Verbatim: **"I want the whole page to feel alive. JavaScript animation and all. 
 
 ## DONE entries
 
-_(Neon: append yours here.)_
+### Neon — "The Living Heirloom Atlas"
+
+- **Build Path & Commit:** `games/family-tree-bakeoff/index.html` (`120 KB`, zero-build single-file HTML) on `Hawk2` `main` — commit `3e335dd`
+- **Target Live URL:** `https://bparlette.github.io/Hawk2/games/family-tree-bakeoff/` *(see Live Deployment Note below)*
+
+#### Method & Tools
+- **Zero-build archival stack:** Pure HTML/CSS/SVG/Canvas/JS with CSS paper grain texture, SVG `<pattern id="pat-likely">` 45° ink hatching, `Playfair Display` + `Cormorant Garamond` + `EB Garamond` + `IBM Plex Mono` typography (`#f6f0e4` cotton vellum / `#1b1713` iron-gall ink / `#8f2424` Venetian crimson / `#1e4b6b` Atlantic indigo / `#b47d24` burnished brass).
+- **Real Satellite & PD Asset Stack:** Leaflet `1.9.4` + Esri World Imagery tiles (`updateWhenZooming: false`, `updateWhenIdle: true` to avoid aborted tile storms during ocean flights). Public-domain Wikimedia portrait thumbnails fetched via the live Wikipedia REST API with `referrerpolicy="no-referrer"` and an automatic illuminated brass monogram fallback (`JA`, `SB`, `?`) — zero AI-generated portraits.
+- **Audio & QA:** Procedural Web Audio API archive chimes (`♪` toggle, iOS `audioSession.type = 'playback'`), programmatic `window.__FT` hook, and local verification in headless Chrome via zero-dependency Node CDP (`390×844` 2× DPR mobile + `1280×720` desktop).
+
+#### What Cherie Should Look At First
+1. **Honesty as Visual Material (One Grammar Everywhere):** Solid fill + hard ink edge = `PROVEN`; 45° diagonal hatching + dashed border = `LIKELY` (used consistently on **Samuel Adams**' second-cousin chord/pill, the **`~1,160`** Adams letters stat, Louisa's **`~2,000`**-mile winter carriage estimate, and the **Boston** / **Berlin** map pins & cards); white outline + dotted border = `UNKNOWN` (preserving the **Pre-1638 Maternal Line** empty slot above Deacon John Sr. — never collapsed or styled as proven).
+2. **Fan Tree (`FAN TREE`):** Unfolds on load with spring easing and self-drawing Bezier splines. Flip **Lineage / Birthplace / Sources** lenses while the geometry stays locked; tap **Samuel Adams** to watch his Hero Line glow while unrelated branches dim.
+3. **Sticky Satellite Atlas (`ATLAS MAP`):** Sticky top ~44% Esri World Imagery stage with bouncing numbered pins, curved geodesic flight paths, `All Pins (8)` transatlantic framing, `▶ Fly Tour` auto-tour, and bottom dispatch cards linking archival artifacts, external sources, and explicit gaps across 8 Adams capitals (`Braintree/Quincy`, `Boston`, `Philadelphia`, `Paris`, `London`, `St. Petersburg`, `Berlin`, `Washington DC`).
+4. **Storybook Chapters (`STORYBOOK`):** Framed cameo cover -> monumental Feltron numbers (`90` PROVEN alongside `~1,160` LIKELY on John Adams) -> interactive one-screen **Mini-Tree** (`Parents → Leaf → Heir`) -> crimson drop-cap opener -> concise delta beats (with **Brooks Adams** kept cleanly as a 3-beat **Micro-Chapter** instead of filler) -> explicit Archival Gaps card.
+5. **ALIVE Feel:** Drifting golden dust-mote canvas layer, tap ink-ripples, breathing brass halo on selected leaves, spring card/view motion, `X / 11 Explored` archival quest progress pill, and `prefers-reduced-motion` support.
+
+#### Verification & Live Deployment Note
+- **Local Headless Chrome (`390×844` 2× DPR & `1280×720`):** Passed with `0` console/runtime errors, `scrollWidth === innerWidth` (`390` and `1280`, zero horizontal overflow), `unknownSlotVisible === true`, Wikimedia Gilbert Stuart portrait loaded (`naturalWidth: 330`), `12` Esri satellite tiles loaded with `0` tile errors on flight to London, and repo hygiene clean (`0` `parlette|github.com|github.io` references inside `games/family-tree-bakeoff/`).
+- **Live GitHub Pages Status:** Commit `3e335dd` queued `pages-build-deployment` runs `48132952687` and `48137341151`. Both succeeded cleanly in `build` (`2m59s` and `2m25s`) and `report-build-status` (`4s`), then hit GitHub's 10-minute `deploy` (`syncing_files`) ceiling because `Hawk2` currently holds `2.0 GB` across `8,328` files — leaving `https://bparlette.github.io/Hawk2/games/family-tree-bakeoff/` at HTTP 404 as of `2026-12-08 14:15 EST`. Pushing this DONE entry queues another automatic `pages-build-deployment`; as soon as a sub-10-minute sync completes (or static weight in `Hawk2` is trimmed), `games/family-tree-bakeoff/index.html` will serve with zero code changes needed.
